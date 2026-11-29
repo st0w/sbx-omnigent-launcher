@@ -1843,7 +1843,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--worktree-root` | Host dir for per-run worktrees (required; must equal `sbx.worktree_root`; `OMNI_SBX_WORKTREE_ROOT`). |
 | `--server` | Omnigent server URL (default `http://localhost:6767`; `OMNI_SERVER`). |
 | `--login-home` | On a server with accounts, the `HOME` that `omnigent login` ran with for the runner's account; the runner signs in from that stored login (`OMNI_LOGIN_HOME`; see [Servers with accounts](#servers-with-accounts)). |
-| `--share-with` | Omnigent username to share every session with, so the run shows in that person's web UI (`OMNI_SHARE_WITH`). Planners get edit access, to be answered; every other session is read-only. |
+| `--share-with` | Omnigent username to share every session with, so the run shows in that person's web UI (`OMNI_SHARE_WITH`). Planners get edit access, to be answered; every other session is read-only. Needs `--login-home`. |
 | `--run-id` | Unique run id (default: the pipeline `name`). |
 | `--publish-repo` | Push target for publish (default: `repo`). |
 | `--keep` | Leave the microVMs + worktrees up for inspection instead of tearing down. |
@@ -1906,8 +1906,12 @@ read-only. A server whose sharing is turned off refuses the grant, and the run
 stops at its first session. One whose sharing is limited to read-only refuses
 the planner's edit grant, so the run stops at the planner.
 
-A server without accounts needs none of this: leave `--login-home` out, and
-nothing is sent. `--share-with` there is untested; leave it out.
+A server without accounts needs none of this: leave out `--login-home` and
+`--share-with` (with `run-runner.sh`, leave `OMNI_LOGIN_HOME` and
+`OMNI_SHARE_WITH` unset), and nothing is sent. Its one local user owns and sees
+every session already, so the runner refuses `--share-with` without
+`--login-home`. If the server does have accounts, its first refusal stops the
+run with what to pass.
 
 ## Codex notes
 

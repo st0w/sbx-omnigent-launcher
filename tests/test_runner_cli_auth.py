@@ -19,6 +19,7 @@ from unittest import mock
 import click
 from click.testing import CliRunner, Result
 
+from sbx_omnigent.bearer_transport import ServerNeedsLogin
 from sbx_omnigent.runner import cli, server_client
 from sbx_omnigent.server_auth import LoginFailed, LoginHome
 from sbx_omnigent.swarm_session import READ_ACCESS, SwarmSessionClient
@@ -31,6 +32,7 @@ class _Transport:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, dict[str, str], object]] = []
+        self.refuse = False
 
     def request(
         self,
@@ -43,6 +45,8 @@ class _Transport:
     ) -> tuple[int, bytes]:
         decoded = json.loads(body) if body is not None else None
         self.sent.append((method, url, dict(headers), decoded))
+        if self.refuse:
+            return 401, b'{"detail": "Not authenticated"}'
         if url.endswith('/v1/me'):
             return 200, b'{"user_id": "pipeline", "is_admin": false}'
         return 200, b'{"data": []}'
@@ -114,6 +118,14 @@ class TestSessionClient(_WithLogin):
         self.client(None).list_builtin_agents()
         self.assertEqual(len(self.transport.sent), 1)
         self.assertNotIn('Authorization', self.transport.sent[0][2])
+
+    def test_without_a_login_a_server_with_accounts_names_the_fix(
+        self,
+    ) -> None:
+        self.transport.refuse = True
+        with self.assertRaises(ServerNeedsLogin) as caught:
+            self.client(None).list_builtin_agents()
+        self.assertIn('--login-home', str(caught.exception))
 
     def test_sessions_are_shared_with_the_named_person(self) -> None:
         self.client(None, share_with='alice').share(
@@ -188,6 +200,14 @@ class TestCommand(_WithLogin):
         self.assertIn('--login-home', result.output)
         self.patched['preflight_sbx'].assert_not_called()
 
+    def test_sharing_without_a_login_stops_before_any_preflight(
+        self,
+    ) -> None:
+        result = self.invoke('--share-with', 'alice')
+        self.assertEqual(result.exit_code, 2, result.output)
+        self.assertIn('--login-home', result.output)
+        self.patched['preflight_sbx'].assert_not_called()
+
     def test_the_login_home_reaches_the_session_client(self) -> None:
         make_client = mock.Mock(side_effect=click.Abort)
         self.invoke(
@@ -200,7 +220,8 @@ class TestCommand(_WithLogin):
         client = mock.Mock(name='client')
         make_client = mock.Mock(return_value=client)
         result = self.invoke(
-            '--share-with', 'alice', '--resume',
+            '--login-home', str(self.home), '--share-with', 'alice',
+            '--resume',
             '--skip-disk-check', '--skip-agy-check',
             session_client=make_client,
             read_operator_egress=mock.Mock(return_value=None),
@@ -215,7 +236,8 @@ class TestCommand(_WithLogin):
         )
         self.assertEqual(result.exit_code, 0, result.output)
         make_client.assert_called_once_with(
-            _SERVER, login=None, share_with='alice', auto_approve=True
+            _SERVER, login=LoginHome(self.home), share_with='alice',
+            auto_approve=True,
         )
         drive = self.patched['_drive'].call_args.kwargs
         reclaim = self.patched['reclaim_for_resume'].call_args.kwargs
