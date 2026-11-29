@@ -33,7 +33,7 @@ from sbx_omnigent.runner.resume import (
 )
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.runner.server_client import (
-    machine_client,
+    login_home,
     session_client,
     share_target,
 )
@@ -58,20 +58,14 @@ from sbx_omnigent.worktrees import WorktreeManager
     help='Omnigent server URL.',
 )
 @click.option(
-    '--machine-client-id',
-    envvar='OMNI_MACHINE_CLIENT_ID',
+    '--login-home',
+    'login_home_path',
+    envvar='OMNI_LOGIN_HOME',
     default=None,
-    help="On a server with accounts, the server's "
-    'OMNIGENT_MACHINE_CLIENT_ID. The runner signs in as that machine '
-    'client (Omnigent 0.23.0 or later).',
-)
-@click.option(
-    '--machine-secret-file',
-    envvar='OMNI_MACHINE_SECRET_FILE',
-    default=None,
-    type=click.Path(exists=True, dir_okay=False, resolve_path=True),
-    help="File holding only the machine client's secret, readable by no "
-    'other users. Read at every sign-in, so a rotated secret is used.',
+    type=click.Path(exists=True, file_okay=False, resolve_path=True),
+    help='On a server with accounts, the HOME that `omnigent login` ran '
+    'with for the runner: it signs in as that non-admin account, from '
+    'the login stored in its .omnigent folder.',
 )
 @click.option(
     '--share-with',
@@ -167,8 +161,7 @@ from sbx_omnigent.worktrees import WorktreeManager
 def main(
     config_path: str,
     server: str,
-    machine_client_id: str | None,
-    machine_secret_file: str | None,
+    login_home_path: str | None,
     share_with: str | None,
     canonical_root: str,
     worktree_root: str,
@@ -190,7 +183,7 @@ def main(
     config = pipeline.load_pipeline(config_path)
     client = session_client(
         server,
-        machine=machine_client(machine_client_id, machine_secret_file),
+        login=login_home(login_home_path),
         share_with=share_with,
         auto_approve=not no_auto_approve,
     )

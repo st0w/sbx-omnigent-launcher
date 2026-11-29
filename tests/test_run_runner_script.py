@@ -37,8 +37,7 @@ class _ScriptTest(unittest.TestCase):
             'OMNI_CANONICAL_ROOT': '/srv/canonical',
             'OMNI_WORKTREE_ROOT': '/srv/worktrees',
             'OMNI_SERVER': 'http://127.0.0.1:6767',
-            'OMNI_MACHINE_CLIENT_ID': 'pipeline',
-            'OMNI_MACHINE_SECRET_FILE': '/etc/omni/machine-secret',
+            'OMNI_LOGIN_HOME': '/var/lib/omni/runner-login',
             'OMNI_SHARE_WITH': 'alice',
             'PUBLISH_TOKEN_CMD': '/usr/bin/cat /etc/token',
         }
@@ -69,8 +68,7 @@ class TestTheRunnerIsCalled(_ScriptTest):
         argv = self.runner_argv()
         for flag, value in (
             ('--server', 'http://127.0.0.1:6767'),
-            ('--machine-client-id', 'pipeline'),
-            ('--machine-secret-file', '/etc/omni/machine-secret'),
+            ('--login-home', '/var/lib/omni/runner-login'),
             ('--share-with', 'alice'),
         ):
             with self.subTest(flag=flag):
@@ -89,21 +87,26 @@ class TestItRefuses(_ScriptTest):
         self.assertFalse(self.argv_file.exists())
 
     def test_without_each_of_the_other_settings(self) -> None:
-        for name in (
-            'OMNI_SHARE_WITH', 'OMNI_MACHINE_CLIENT_ID',
-            'OMNI_MACHINE_SECRET_FILE',
-        ):
+        for name in ('OMNI_SHARE_WITH', 'OMNI_LOGIN_HOME'):
             with self.subTest(name=name):
                 result = self.run_script('--run-id', 'demo-1', **{name: None})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(name, result.stderr)
 
-    def test_a_relative_secret_file(self) -> None:
+    def test_a_relative_login_home(self) -> None:
         result = self.run_script(
-            '--run-id', 'demo-1', OMNI_MACHINE_SECRET_FILE='secret'
+            '--run-id', 'demo-1', OMNI_LOGIN_HOME='runner-login'
         )
         self.assertEqual(result.returncode, 2)
-        self.assertIn('OMNI_MACHINE_SECRET_FILE', result.stderr)
+        self.assertIn('OMNI_LOGIN_HOME', result.stderr)
+
+    def test_machine_sign_in_settings_are_not_passed_on(self) -> None:
+        result = self.run_script(
+            '--run-id', 'demo-1', OMNI_MACHINE_CLIENT_ID='pipeline',
+            OMNI_MACHINE_SECRET_FILE='/etc/omni/machine-secret',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('--machine-client-id', self.runner_argv())
 
     def test_a_server_that_is_not_http(self) -> None:
         for server in ('file:///etc/passwd', '127.0.0.1:6767', ' '):

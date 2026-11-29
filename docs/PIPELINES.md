@@ -1842,8 +1842,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--canonical-root` | Host dir for the canonical repo mirrors (required; `OMNI_SBX_CANONICAL_ROOT`). |
 | `--worktree-root` | Host dir for per-run worktrees (required; must equal `sbx.worktree_root`; `OMNI_SBX_WORKTREE_ROOT`). |
 | `--server` | Omnigent server URL (default `http://localhost:6767`; `OMNI_SERVER`). |
-| `--machine-client-id` | On a server with accounts, the server's `OMNIGENT_MACHINE_CLIENT_ID`; the runner signs in as that machine client (`OMNI_MACHINE_CLIENT_ID`; see [Servers with accounts](#servers-with-accounts)). |
-| `--machine-secret-file` | File holding only that client's secret, readable by no other users (`OMNI_MACHINE_SECRET_FILE`). Give both or neither. |
+| `--login-home` | On a server with accounts, the `HOME` that `omnigent login` ran with for the runner's account; the runner signs in from that stored login (`OMNI_LOGIN_HOME`; see [Servers with accounts](#servers-with-accounts)). |
 | `--share-with` | Omnigent username to share every session with, so the run shows in that person's web UI (`OMNI_SHARE_WITH`). Planners get edit access, to be answered; every other session is read-only. |
 | `--run-id` | Unique run id (default: the pipeline `name`). |
 | `--publish-repo` | Push target for publish (default: `repo`). |
@@ -1858,42 +1857,48 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 ## Servers with accounts
 
 A server started with `OMNIGENT_AUTH_ENABLED=1` refuses every request that
-carries no token. The runner signs in as a **machine client**, the OAuth 2.0
-client-credentials grant Omnigent added in 0.23.0, and sends its token with
-every request.
+carries no token. The runner signs in as a **dedicated, non-admin account**,
+from the login `omnigent login` stores, and sends its token with every request.
 
-**On the server**, set three variables before it starts:
+Machine sign-in, the OAuth client-credentials grant Omnigent added in 0.23.0,
+does not work for this. On a server with accounts, the server starts a
+session's VM only when the session's owner is a live account, and a machine
+client is not one, so the first turn is refused with "session no longer has an
+active account owner".
 
-| Variable | Value |
-| --- | --- |
-| `OMNIGENT_MACHINE_CLIENT_ID` | A label of your choosing, e.g. `pipeline-runner`. |
-| `OMNIGENT_MACHINE_CLIENT_SECRET_HASH` | The secret's digest, never the secret: HMAC-SHA256 of the secret keyed by the server's hex-decoded accounts cookie secret, hex-encoded. |
-| `OMNIGENT_MACHINE_SUB` | The account its tokens act as. Give it a fresh name that is no person's account and not an admin: the server refuses to sign in an admin, and every agent's VM acts as the account that owns its session. |
+**Once per server:**
 
-The cookie secret is `OMNIGENT_ACCOUNTS_COOKIE_SECRET` when set, otherwise the
-`accounts-cookie-secret` file in the server's data directory. Generate the
-secret with `secrets.token_urlsafe(32)`, or anything else that has no `+`, `%`
-or spaces in it. Omnigent's `designs/CLIENT_CREDENTIALS.md` has the digest
-recipe. Rotating the cookie secret invalidates the digest, and every token.
+1. As an admin, invite a member in the web UI (Members, then "Invite member",
+   with admin left off), and register the account from the link, for example
+   `pipeline`, with a long random password kept in your password manager.
+2. As the OS user the runner runs as, log in with `HOME` pointed at a folder of
+   its own, using the server URL exactly as the runner will be given it:
 
-**For the runner**, pass the same id and a file holding only the secret:
+   ```bash
+   mkdir -m 700 /path/to/runner-login
+   env HOME=/path/to/runner-login omnigent login http://127.0.0.1:6767
+   ```
 
-```bash
---machine-client-id pipeline-runner --machine-secret-file /path/to/machine-secret
-```
+   `omnigent login` also writes a `server:` default into
+   `$HOME/.omnigent/config.yaml`. That is why it gets a folder of its own: when
+   the runner shares an OS user with the server, the real home holds the
+   server's own config.
+3. Pass that folder to the runner: `--login-home /path/to/runner-login`.
 
-- **The secret file** may be readable by its owner and group, never by other
-  users; the runner refuses one that is. It is read at every sign-in, so a
-  rotated secret is picked up mid-run.
-- **Sign-in happens first.** A refused client stops the run before any
-  preflight, with what to fix: no machine sign-in on the server, a wrong id or
-  secret, or an admin machine account.
-- **Tokens renew themselves.** A token lasts at most an hour, so the runner
-  signs in again two minutes before it expires, and once more if the server
-  refuses one. The endpoint allows about ten sign-ins a minute from one address.
-- **One machine client per server.** Every run on the server shares it.
+- **Sign-in happens first.** Before any preflight, the runner checks that the
+  login exists, that only its owner can read it, and that it is for this exact
+  server URL, then asks the server which account it is. It refuses an admin
+  account, because every agent's VM acts as the account that owns its session.
+- **Tokens renew themselves.** An access token lasts an hour. The runner renews
+  it from the login before it expires, and once more if the server refuses one.
+  The renewal token does not change when used, so several runners can share one
+  login.
+- **A login lasts 30 days**, or whatever the server's
+  `OMNIGENT_GRANT_MAX_LIFETIME_DAYS` says, which also applies to every other
+  login on the server. When it lapses, the runner stops with the command to log
+  in again, and `--resume` continues the run.
 
-The machine account owns every session the runner creates, and the web UI
+The runner's account owns every session the runner creates, and the web UI
 lists only the sessions a person owns or was given. So pass
 `--share-with <username>` to share each session with whoever watches the run:
 a planner with edit access, which answering it takes, and every other session
@@ -1901,7 +1906,7 @@ read-only. A server whose sharing is turned off refuses the grant, and the run
 stops at its first session. One whose sharing is limited to read-only refuses
 the planner's edit grant, so the run stops at the planner.
 
-A server without accounts needs none of this: leave the machine client out, and
+A server without accounts needs none of this: leave `--login-home` out, and
 nothing is sent. `--share-with` there is untested; leave it out.
 
 ## Codex notes

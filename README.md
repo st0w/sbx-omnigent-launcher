@@ -329,7 +329,7 @@ register at startup); model/effort/task/DAG edits are picked up by the runner wi
 no restart. Key runner flags: `--keep` (leave VMs up), `--run-id`,
 `--publish-repo`, `--publish-token-file` / `--publish-token-command`,
 `--no-interactive-plan`, `--no-auto-harvest`, `--resume`,
-`--turn-timeout`, `--server`, `--machine-client-id` / `--machine-secret-file`,
+`--turn-timeout`, `--server`, `--login-home`,
 `--share-with`. Full flag table and the provision-only mode (omit `task:`) are
 in [`docs/PIPELINES.md`](./docs/PIPELINES.md).
 
