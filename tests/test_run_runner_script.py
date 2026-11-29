@@ -79,6 +79,31 @@ class TestTheRunnerIsCalled(_ScriptTest):
         self.assertEqual(self.runner_argv()[-2:], ['--run-id', 'demo-1'])
 
 
+class TestAServerWithoutAccounts(_ScriptTest):
+    def test_no_login_and_no_sharing_are_passed(self) -> None:
+        for value in (None, ''):
+            with self.subTest(value=value):
+                result = self.run_script(
+                    '--run-id', 'demo-1',
+                    OMNI_LOGIN_HOME=value, OMNI_SHARE_WITH=value,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                argv = self.runner_argv()
+                self.assertNotIn('--login-home', argv)
+                self.assertNotIn('--share-with', argv)
+                self.assertEqual(argv[-2:], ['--run-id', 'demo-1'])
+
+    def test_each_is_passed_on_its_own(self) -> None:
+        for name, flag in (
+            ('OMNI_LOGIN_HOME', '--share-with'),
+            ('OMNI_SHARE_WITH', '--login-home'),
+        ):
+            with self.subTest(unset=name):
+                result = self.run_script('--run-id', 'demo-1', **{name: None})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(flag, self.runner_argv())
+
+
 class TestItRefuses(_ScriptTest):
     def test_without_a_server(self) -> None:
         result = self.run_script('--run-id', 'demo-1', OMNI_SERVER=None)
@@ -86,12 +111,6 @@ class TestItRefuses(_ScriptTest):
         self.assertIn('OMNI_SERVER', result.stderr)
         self.assertFalse(self.argv_file.exists())
 
-    def test_without_each_of_the_other_settings(self) -> None:
-        for name in ('OMNI_SHARE_WITH', 'OMNI_LOGIN_HOME'):
-            with self.subTest(name=name):
-                result = self.run_script('--run-id', 'demo-1', **{name: None})
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(name, result.stderr)
 
     def test_a_relative_login_home(self) -> None:
         result = self.run_script(

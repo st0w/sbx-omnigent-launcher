@@ -1,8 +1,10 @@
-"""Send the runner's token with every request to the server.
+"""How the runner's requests reach the server, with a login or without.
 
-Where the token comes from is :mod:`sbx_omnigent.server_auth`'s job;
-this only puts it on each request and renews it once when the server
-refuses it.
+With a login, :class:`BearerTransport` puts its token on each request
+and renews it once when the server refuses it; where the token comes
+from is :mod:`sbx_omnigent.server_auth`'s job. Without one, which is
+all a server without accounts needs, :class:`NoLoginTransport` sends
+nothing extra and turns the server's refusal into the fix.
 """
 
 from __future__ import annotations
@@ -18,6 +20,10 @@ _UNAUTHORIZED = 401
 
 class ServerRefusedToken(SwarmSessionError):
     """The server refused even a freshly renewed token."""
+
+
+class ServerNeedsLogin(SwarmSessionError):
+    """A server with accounts refused a runner that has no login."""
 
 
 class TokenSource(Protocol):
@@ -102,6 +108,68 @@ class BearerTransport:
         return self._inner.iter_lines(
             url, headers=_with(headers, self._token.current()),
             read_timeout=read_timeout,
+        )
+
+
+class NoLoginTransport:
+    """
+    A :class:`~sbx_omnigent.swarm_session.Transport` with no login.
+
+    Sends each request as it is. A server with accounts answers every
+    one with a 401, which on its own reads like a server fault, so the
+    first is raised with what to pass instead.
+
+    :param inner: The transport that does the HTTP.
+    """
+
+    def __init__(self, inner: Transport) -> None:
+        self._inner = inner
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: bytes | None,
+        timeout: float,
+    ) -> tuple[int, bytes]:
+        """
+        Perform a request with no token.
+
+        :param method: HTTP verb.
+        :param url: Absolute URL.
+        :param headers: Request headers.
+        :param body: Raw request body, or ``None``.
+        :param timeout: Socket timeout in seconds.
+        :returns: ``(status_code, response_body)``.
+        :raises ServerNeedsLogin: When the server asks for a login.
+        """
+        status, data = self._inner.request(
+            method, url, headers=headers, body=body, timeout=timeout,
+        )
+        if status == _UNAUTHORIZED:
+            raise ServerNeedsLogin(
+                f'{method} {url} was refused (HTTP 401): the server has '
+                f'accounts, so the runner needs a login. Pass '
+                f'--login-home (OMNI_LOGIN_HOME); see "Servers with '
+                f'accounts" in docs/PIPELINES.md'
+            )
+        return status, data
+
+    def iter_lines(
+        self, url: str, *, headers: dict[str, str], read_timeout: float
+    ) -> Iterator[str]:
+        """
+        Open a streaming GET with no token.
+
+        :param url: Absolute stream URL.
+        :param headers: Request headers.
+        :param read_timeout: Per-read socket timeout.
+        :returns: Iterator of decoded lines.
+        """
+        return self._inner.iter_lines(
+            url, headers=headers, read_timeout=read_timeout
         )
 
 

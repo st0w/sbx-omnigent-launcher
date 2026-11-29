@@ -12,7 +12,10 @@ from pathlib import Path
 
 import click
 
-from sbx_omnigent.bearer_transport import BearerTransport
+from sbx_omnigent.bearer_transport import (
+    BearerTransport,
+    NoLoginTransport,
+)
 from sbx_omnigent.server_auth import (
     LoginHome,
     LoginToken,
@@ -48,6 +51,29 @@ def share_target(
         raise click.BadParameter(str(exc)) from exc
 
 
+def require_login_for_sharing(
+    login: LoginHome | None, share_with: str | None
+) -> None:
+    """
+    Refuse ``--share-with`` without ``--login-home``.
+
+    Sharing gives a person sessions owned by another account. A server
+    without accounts has only its one local user, who sees every
+    session already, so the share would mean nothing there, and the
+    grant is untested against such a server.
+
+    :param login: The login home, or ``None``.
+    :param share_with: The account to share with, or ``None``.
+    :raises click.UsageError: For a share with no login.
+    """
+    if share_with is not None and login is None:
+        raise click.UsageError(
+            '--share-with needs --login-home: sharing applies only on a '
+            'server with accounts, where the runner signs in as its own '
+            'account. On a server without accounts, leave both out'
+        )
+
+
 def login_home(value: str | None) -> LoginHome | None:
     """
     The login home ``--login-home`` names, if it names one.
@@ -74,7 +100,8 @@ def session_client(
     fails in seconds, rather than after the egress check has booted a
     VM. Every request carries the token from then on (see
     :mod:`sbx_omnigent.server_auth`). Without one, nothing is sent,
-    which is all a server without accounts needs.
+    which is all a server without accounts needs, and a server with
+    accounts is named as such at its first refusal.
 
     :param server: The server URL.
     :param login: The login home to sign in from, or ``None``.
@@ -83,9 +110,11 @@ def session_client(
     :returns: The client.
     :raises LoginFailed: When the login is missing, shared with other
         users, expired, or an admin's, with what to fix.
+    :raises ServerNeedsLogin: Later, when a server with accounts
+        refuses a runner given no login.
     """
     inner = UrllibTransport()
-    transport: Transport = inner
+    transport: Transport = NoLoginTransport(inner)
     if login is not None:
         store = OmnigentLoginStore(login)
         check_login_files(login, store, server)

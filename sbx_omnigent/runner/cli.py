@@ -34,6 +34,7 @@ from sbx_omnigent.runner.resume import (
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.runner.server_client import (
     login_home,
+    require_login_for_sharing,
     session_client,
     share_target,
 )
@@ -181,9 +182,11 @@ def main(
 ) -> None:
     """Fire a pipeline.yaml; provision-only when it has no task."""
     config = pipeline.load_pipeline(config_path)
+    login = login_home(login_home_path)
+    require_login_for_sharing(login, share_with)
     client = session_client(
         server,
-        login=login_home(login_home_path),
+        login=login,
         share_with=share_with,
         auto_approve=not no_auto_approve,
     )

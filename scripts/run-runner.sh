@@ -20,15 +20,6 @@
 #
 #   OMNI_LAUNCHER_PY   Python interpreter of the sbx-omnigent-launcher venv.
 #   OMNI_SERVER        http:// or https:// URL of the Omnigent server.
-#   OMNI_LOGIN_HOME    The HOME `omnigent login` ran with for the runner's
-#                      dedicated non-admin account, as the runner's OS
-#                      user: the runner signs in from the login stored in
-#                      its .omnigent folder. A folder of its own, never the
-#                      OS user's real home, which may hold the server's
-#                      config: the login writes a server default there.
-#   OMNI_SHARE_WITH    Omnigent username of the person watching the run.
-#                      Every session is shared with them, so it shows in
-#                      their web UI; planners with edit access, to answer.
 #   OMNI_CANONICAL_ROOT
 #                      Root of the canonical mirrors.
 #   OMNI_WORKTREE_ROOT Root of the run worktrees. Must equal
@@ -38,9 +29,23 @@
 #                      runner on the HOST and passed to git/gh through the
 #                      environment — never into argv, never into a VM.
 #
+# Only on a server with accounts (OMNIGENT_AUTH_ENABLED=1). Leave both
+# unset for a server without accounts, which needs neither:
+#
+#   OMNI_LOGIN_HOME    The HOME `omnigent login` ran with for the runner's
+#                      dedicated non-admin account, as the runner's OS
+#                      user: the runner signs in from the login stored in
+#                      its .omnigent folder. A folder of its own, never the
+#                      OS user's real home, which may hold the server's
+#                      config: the login writes a server default there.
+#   OMNI_SHARE_WITH    Omnigent username of the person watching the run.
+#                      Every session is shared with them, so it shows in
+#                      their web UI; planners with edit access, to answer.
+#                      Needs OMNI_LOGIN_HOME.
+#
 # OMNI_PIPELINE, OMNI_LAUNCHER_PY, OMNI_LOGIN_HOME and the two roots must
-# be ABSOLUTE paths, so nothing depends on the directory the
-# script is started from.
+# be ABSOLUTE paths, so nothing depends on the directory the script is
+# started from.
 #
 # Example (adapt to whatever secret store you use — the runner only cares
 # that the command prints a token):
@@ -49,8 +54,8 @@
 #   export OMNI_PUBLISH_REPO="https://github.com/<org>/<repo>"
 #   export OMNI_LAUNCHER_PY="/path/to/sbx-omnigent-launcher/.venv/bin/python"
 #   export OMNI_SERVER="http://127.0.0.1:6767"
-#   export OMNI_LOGIN_HOME="/path/to/runner-login"
-#   export OMNI_SHARE_WITH="<username>"
+#   export OMNI_LOGIN_HOME="/path/to/runner-login"    # accounts only
+#   export OMNI_SHARE_WITH="<username>"               # accounts only
 #   export OMNI_CANONICAL_ROOT="$HOME/sbx-canonical"
 #   export OMNI_WORKTREE_ROOT="$HOME/sbx-worktrees"
 #   export PUBLISH_TOKEN_CMD='pass show <store>/publish-token'
@@ -122,8 +127,6 @@ set -eu
 : "${OMNI_PUBLISH_REPO:?set OMNI_PUBLISH_REPO to the https://github.com/ URL of the publish repo}"
 : "${OMNI_LAUNCHER_PY:?set OMNI_LAUNCHER_PY to the launcher venv python}"
 : "${OMNI_SERVER:?set OMNI_SERVER to the Omnigent server URL}"
-: "${OMNI_LOGIN_HOME:?set OMNI_LOGIN_HOME to the HOME the runner account logged in with}"
-: "${OMNI_SHARE_WITH:?set OMNI_SHARE_WITH to the Omnigent username watching the run}"
 : "${OMNI_CANONICAL_ROOT:?set OMNI_CANONICAL_ROOT to the canonical mirror root}"
 : "${OMNI_WORKTREE_ROOT:?set OMNI_WORKTREE_ROOT to the worktree root}"
 : "${PUBLISH_TOKEN_CMD:?set PUBLISH_TOKEN_CMD to a command printing a push token}"
@@ -141,7 +144,6 @@ require_absolute() {
 }
 require_absolute OMNI_PIPELINE "$OMNI_PIPELINE"
 require_absolute OMNI_LAUNCHER_PY "$OMNI_LAUNCHER_PY"
-require_absolute OMNI_LOGIN_HOME "$OMNI_LOGIN_HOME"
 require_absolute OMNI_CANONICAL_ROOT "$OMNI_CANONICAL_ROOT"
 require_absolute OMNI_WORKTREE_ROOT "$OMNI_WORKTREE_ROOT"
 
@@ -199,11 +201,20 @@ case $run_id in
     ;;
 esac
 
+# A server with accounts: sign in from the runner account's login, and
+# share each session with the person watching. A server without accounts
+# needs neither, so each is passed only when set.
+if [ -n "${OMNI_SHARE_WITH:-}" ]; then
+  set -- --share-with "$OMNI_SHARE_WITH" "$@"
+fi
+if [ -n "${OMNI_LOGIN_HOME:-}" ]; then
+  require_absolute OMNI_LOGIN_HOME "$OMNI_LOGIN_HOME"
+  set -- --login-home "$OMNI_LOGIN_HOME" "$@"
+fi
+
 exec "$OMNI_LAUNCHER_PY" -m sbx_omnigent.runner \
   -c "$OMNI_PIPELINE" \
   --server "$OMNI_SERVER" \
-  --login-home "$OMNI_LOGIN_HOME" \
-  --share-with "$OMNI_SHARE_WITH" \
   --canonical-root "$OMNI_CANONICAL_ROOT" \
   --worktree-root "$OMNI_WORKTREE_ROOT" \
   --publish-repo "$OMNI_PUBLISH_REPO" \
