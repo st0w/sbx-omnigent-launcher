@@ -27,12 +27,16 @@ still spans both sides of it:
 
 ## Signing in to a server with accounts
 
-The runner signs in to a server with accounts as a machine client, through
-`POST /oauth/token` with `grant_type=client_credentials`
-(`sbx_omnigent/server_auth.py`). That grant is new in **v0.23.0**, so against
-an earlier server with accounts the runner stops at sign-in and says it needs
-0.23.0. Against a server without accounts it sends nothing, as before, on every
-supported release.
+The runner signs in to a server with accounts from the login `omnigent login`
+stores (`sbx_omnigent/server_auth.py`), through `omnigent.cli_auth`:
+`load_token`, `refresh_stored_token`, `stored_token_status` and
+`REFRESH_MIN_REMAINING_SECONDS`, found through `OMNIGENT_DATA_DIR`. All four
+have the same shape in v0.13.0, v0.19.1, v0.20.0 and v0.23.0. It then reads
+`GET /v1/me` to refuse an admin account. Against a server without accounts it
+sends nothing, as before, on every supported release.
+
+It does not use the client-credentials grant v0.23.0 added: in v0.23.0 a
+machine client cannot own a session whose VM the server starts.
 
 It shares each session with `PUT /v1/sessions/{id}/permissions` (body `user_id`,
 `level`), which has the same shape in v0.13.0, v0.20.0 and v0.23.0.
