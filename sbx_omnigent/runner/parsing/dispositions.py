@@ -214,3 +214,60 @@ def parse_blocking_dispositions(
         key = (int(item.group('report')), int(item.group('claim')))
         out[key] = Disposition(verdict=verdict, reason=reason)
     return out
+
+
+#: What a ``duplicate`` names, at the start of its reason as the prompt
+#: asks: ``of B1.2`` for a blocking claim, ``of 4`` for a numbered
+#: finding. Only the start is read: a reason goes on to cite files and
+#: lines, and ``ports.rs:40`` must never read as finding 40.
+_NAMED_CLAIM_RE = re.compile(
+    r'^[ \t]*(?:of[ \t]+)?(?:claim[ \t]+)?'
+    r'B?(?P<report>\d+)\.(?P<claim>\d+)\b[ \t]*[\u2014\u2013:;,.-]*',
+    re.IGNORECASE,
+)
+_NAMED_FINDING_RE = re.compile(
+    r'^[ \t]*(?:of[ \t]+)?(?:finding[ \t]+|number[ \t]+|#)?'
+    r'(?P<n>\d+)\b(?![.:]\d)[ \t]*[\u2014\u2013:;,.-]*',
+    re.IGNORECASE,
+)
+
+
+def named_claim(reason: str) -> tuple[int, int] | None:
+    """
+    The blocking claim a ``duplicate`` reason names first.
+
+    :param reason: The verifier's reason, e.g. ``of B1.2; same race``.
+    :returns: ``(report, claim)``, or ``None`` when it names none.
+    """
+    found = _NAMED_CLAIM_RE.match(reason)
+    if found is None:
+        return None
+    return int(found.group('report')), int(found.group('claim'))
+
+
+def named_finding(reason: str) -> int | None:
+    """
+    The numbered finding a ``duplicate`` reason names first.
+
+    :param reason: The verifier's reason, e.g. ``of 4 — same redirect``.
+    :returns: The finding's presented number, or ``None``.
+    """
+    found = _NAMED_FINDING_RE.match(reason)
+    return int(found.group('n')) if found else None
+
+
+def without_reference(reason: str) -> str:
+    """
+    A ``duplicate`` reason with what it names taken off the front.
+
+    What is left is the verifier's sentence about the defect, which
+    becomes the issue when the claim is filed after all.
+
+    :param reason: The verifier's reason.
+    :returns: The reason from its first word after the reference.
+    """
+    for pattern in (_NAMED_CLAIM_RE, _NAMED_FINDING_RE):
+        found = pattern.match(reason)
+        if found:
+            return reason[found.end():].strip() or reason.strip()
+    return reason.strip()

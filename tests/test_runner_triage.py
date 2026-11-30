@@ -9,6 +9,7 @@ import unittest
 
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
+    DISPOSITION_DUPLICATE,
     DISPOSITION_FILED,
     Disposition,
 )
@@ -127,6 +128,109 @@ class TestRecordingConclusions(_TriageTest):
         ])
 
 
+_REAL = Disposition(DISPOSITION_FILED, 'real')
+_GONE = Disposition(DISPOSITION_ABSENT, 'gone')
+
+
+def _dup(reason: str) -> Disposition:
+    return Disposition(DISPOSITION_DUPLICATE, reason)
+
+
+class TestABlockingClaimKeepsItsSeverity(_TriageTest):
+    """
+    A ``duplicate`` must not turn a blocking defect into a non-blocking
+    one. On 2026-11-30 a blocking claim still present in the shipped
+    code was called a duplicate of a non-blocking finding, and reached
+    the tracker only as non-blocking.
+    """
+
+    def setUp(self) -> None:
+        # The winner's reviewer noted it as non-blocking; the loser's
+        # reviewer blocked on it.
+        self.note = _vote('bugs', findings=('redirects',),
+                          defects=('redirects',))
+        self.block = _vote('sec', verdict='BLOCKING', blocking_report=_REPORT,
+                           target='m0-impl-b')
+        self.other = _vote('bugs', verdict='BLOCKING',
+                           blocking_report=_REPORT, target='m0-impl-b')
+        self.t = self.triage(self.note, self.block, self.other)
+        self.claim = blocking_finding_id(self.block, 1)
+        self.finding = finding_id(self.note, 1)
+
+    def verify(
+        self,
+        findings: dict[int, Disposition],
+        claims: dict[tuple[int, int], Disposition],
+    ) -> int:
+        self.t.record_dispositions(self.t.pending_findings(), findings)
+        return self.t.record_blocking_dispositions(
+            self.t.pending_blocking_reports(), claims,
+        )
+
+    def test_a_duplicate_of_a_finding_that_files_is_filed(self) -> None:
+        kept = self.verify(
+            {1: _REAL}, {(1, 1): _dup('of 1 — google.py:88 follows it')},
+        )
+        self.assertEqual(kept, 1)
+        self.assertTrue(self.t.dispositions[self.claim].files)
+
+    def test_its_issue_states_the_defect_not_the_reference(self) -> None:
+        self.verify(
+            {1: _REAL}, {(1, 1): _dup('of 1 — google.py:88 follows it')},
+        )
+        self.assertEqual(self.t.blocking_claims[self.claim],
+                         'google.py:88 follows it')
+
+    def test_the_finding_it_named_defers_to_it(self) -> None:
+        # Filed once, at the higher severity.
+        self.verify({1: _REAL}, {(1, 1): _dup('of 1 — same')})
+        held = self.t.dispositions[self.finding]
+        self.assertEqual(held.verdict, DISPOSITION_DUPLICATE)
+        self.assertIn(self.claim, held.reason)
+
+    def test_a_finding_with_no_conclusion_defers_too(self) -> None:
+        self.verify({}, {(1, 1): _dup('of 1 — same')})
+        self.assertTrue(self.t.dispositions[self.claim].files)
+        self.assertFalse(self.t.dispositions[self.finding].files)
+
+    def test_a_duplicate_naming_nothing_is_filed(self) -> None:
+        self.assertEqual(self.verify({}, {(1, 1): _dup('same thing')}), 1)
+
+    def test_a_finding_and_claim_naming_each_other_file_once(self) -> None:
+        self.verify({1: _dup('of B1.1')}, {(1, 1): _dup('of 1')})
+        self.assertEqual(
+            (self.t.dispositions[self.claim].files,
+             self.t.dispositions[self.finding].files),
+            (True, False),
+        )
+
+    def test_a_duplicate_of_a_filed_claim_stays_withheld(self) -> None:
+        # Two blocking reviewers raised it; it is filed once.
+        kept = self.verify({}, {(1, 1): _REAL, (2, 1): _dup('of B1.1')})
+        self.assertEqual(kept, 1)
+
+    def test_claims_naming_each_other_both_file(self) -> None:
+        kept = self.verify(
+            {}, {(1, 1): _dup('of B2.1'), (2, 1): _dup('of B1.1')},
+        )
+        self.assertEqual(kept, 2)
+
+    def test_a_duplicate_of_an_absent_claim_stays_withheld(self) -> None:
+        self.assertEqual(
+            self.verify({}, {(1, 1): _GONE, (2, 1): _dup('of B1.1')}), 0,
+        )
+
+    def test_a_duplicate_of_an_absent_finding_stays_withheld(self) -> None:
+        self.assertEqual(
+            self.verify({1: _GONE}, {(1, 1): _dup('of 1')}), 0,
+        )
+        self.assertEqual(self.t.dispositions[self.finding], _GONE)
+
+    def test_any_other_verdict_is_kept_as_given(self) -> None:
+        self.verify({}, {(1, 1): _GONE})
+        self.assertEqual(self.t.dispositions[self.claim], _GONE)
+
+
 class TestTheVerifiersTurn(unittest.TestCase):
     def test_findings_are_numbered_with_where_they_came_from(self) -> None:
         rec = _vote(round_no=2, findings=('a',), defects=('a',))
@@ -143,6 +247,25 @@ class TestTheVerifiersTurn(unittest.TestCase):
         self.assertIn('Report 1 — `sec` blocked `m0-impl-a` in round 1',
                       block)
         self.assertIn('`BLOCKING-DISPOSITIONS:`', block)
+
+
+    def test_a_reports_evidence_is_never_numbered(self) -> None:
+        # On 2026-11-30 "the test suite passed" was filed as a blocking
+        # defect that shipped.
+        block = blocking_block([(_vote(verdict='BLOCKING'), _REPORT)])
+        self.assertIn('EVIDENCE, not a claim. Never number it', block)
+
+    def test_the_blocking_block_names_its_own_verdicts(self) -> None:
+        # It is sent alone when no non-blocking finding is pending.
+        block = blocking_block([(_vote(verdict='BLOCKING'), _REPORT)])
+        for verdict in ('reproduces', 'absent', 'recorded', 'decided',
+                        'duplicate'):
+            self.assertIn(f'`{verdict}`', block)
+
+    def test_a_duplicate_of_a_finding_keeps_the_claim(self) -> None:
+        block = blocking_block([(_vote(verdict='BLOCKING'), _REPORT)])
+        self.assertIn('mark the finding `duplicate — of B<report>.<claim>`',
+                      block)
 
 
 if __name__ == '__main__':

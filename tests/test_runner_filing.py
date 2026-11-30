@@ -19,6 +19,7 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
+    DISPOSITION_DUPLICATE,
     DISPOSITION_FILED,
     Disposition,
 )
@@ -248,6 +249,26 @@ class TestFilingBlockingClaims(_FilingTest):
         (title, _body, _labels), = self.wt.issues
         self.assertIn('withheld', title)
         self.assertIn('Withheld', filer.outcomes[blocking_finding_id(rec, 1)])
+
+    def test_a_blocking_duplicate_of_a_finding_is_filed_as_blocking(
+        self,
+    ) -> None:
+        # 2026-11-30: the blocking claim was withheld as a duplicate of
+        # a non-blocking finding, and shipped tracked as non-blocking.
+        filer = self.filer()
+        note = self.finding('the client follows redirects')
+        self.triage.record_dispositions(
+            self.triage.pending_findings(),
+            {1: Disposition(DISPOSITION_FILED, 'real')},
+        )
+        rec = self.blocked({(1, 1): Disposition(
+            DISPOSITION_DUPLICATE, 'of 1 — google.py:88 follows redirects',
+        )})
+        filer.publish('build', None)
+        bodies = '\n'.join(body for _t, body, _l in self.wt.issues)
+        self.assertIn(finding_marker(blocking_finding_id(rec, 1)), bodies)
+        self.assertIn('**Raised as BLOCKING**', bodies)
+        self.assertNotIn(finding_marker(finding_id(note, 1)), bodies)
 
 
 class TestEachModuleStartsClean(_FilingTest):
