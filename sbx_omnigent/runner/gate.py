@@ -158,7 +158,9 @@ class VerifyGate:
             f'sandbox (this installs a toolchain and builds from clean).'
         )
         return verify.run_verification(
-            name=verify.sandbox_name(run_id, node_id),
+            name=verify.sandbox_name(
+                self.ctx.config.name, run_id, node_id
+            ),
             workspace=workspace,
             # spec.setup, NOT config.setup: the latter is prose
             # addressed to an agent and is not runnable (see

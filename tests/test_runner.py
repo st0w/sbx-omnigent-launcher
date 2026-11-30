@@ -559,7 +559,7 @@ class TestLinear(_Base):
             _LINEAR,
             {'plan': 'P', 'build': 'b', 'review-sec': 'VERDICT: APPROVED'},
         )
-        by_label = {c['title'].split('/', 1)[-1]: c for c in sc.creates}
+        by_label = {c['title'].rsplit('/', 1)[-1]: c for c in sc.creates}
         self.assertEqual(by_label['build']['model'], 'claude-sonnet-5')
         self.assertEqual(by_label['build']['effort'], 'medium')
         self.assertEqual(by_label['review-sec']['model'], 'claude-fable-5')
@@ -608,7 +608,7 @@ class TestLinear(_Base):
             _LINEAR,
             {'plan': 'P', 'build': 'b', 'review-sec': 'VERDICT: APPROVED'},
         )
-        by_label = {c['title'].split('/', 1)[-1]: c for c in sc.creates}
+        by_label = {c['title'].rsplit('/', 1)[-1]: c for c in sc.creates}
         build_wt = by_label['build']['workspace'].split('#')[0]
         sec_ws = by_label['review-sec']['workspace']
         self.assertNotEqual(build_wt, sec_ws.split('#')[0])
@@ -626,7 +626,7 @@ class TestLinear(_Base):
             _LINEAR,
             {'plan': 'P', 'build': 'b', 'review-sec': 'VERDICT: APPROVED'},
         )
-        by_label = {c['title'].split('/', 1)[-1]: c for c in sc.creates}
+        by_label = {c['title'].rsplit('/', 1)[-1]: c for c in sc.creates}
         self.assertEqual(sc.warmed, [by_label['plan']['sid']])
 
     def test_every_first_turn_gets_the_redelivery_net(self) -> None:
@@ -7603,7 +7603,7 @@ class TestPrewarm(_Base):
         # Pre-warming must not double-provision: each writer gets one
         # session (reused at drive time, not recreated).
         _, sc, _ = self._run(_TDD_FULL, dict(_PREWARM_REPLIES))
-        labels = [c['title'].split('/', 1)[-1] for c in sc.creates]
+        labels = [c['title'].rsplit('/', 1)[-1] for c in sc.creates]
         self.assertEqual(labels.count('tests'), 1)
         self.assertEqual(labels.count('build'), 1)
 
@@ -7689,7 +7689,7 @@ class TestPrewarmCanBeTurnedOff(_Base):
     def test_the_run_still_completes(self) -> None:
         result, sc, _wt = self._run(_NO_PREWARM, dict(_PREWARM_REPLIES))
         self.assertEqual(result.status, 'completed')
-        labels = [c['title'].split('/', 1)[-1] for c in sc.creates]
+        labels = [c['title'].rsplit('/', 1)[-1] for c in sc.creates]
         self.assertEqual(labels.count('tests'), 1)
         self.assertEqual(labels.count('build'), 1)
 

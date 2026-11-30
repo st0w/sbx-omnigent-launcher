@@ -177,7 +177,7 @@ class PipelineRunner:
     :param config: The parsed pipeline.
     :param session_client: Managed-session driver.
     :param worktree_manager: Branch-model worktree manager (its
-        ``worktree_root`` MUST equal the server's worktree_root).
+        ``worktree_root`` MUST be inside the server's worktree_root).
     :param run_id: Unique run id (dir + branch component).
     :param agent_ids: ``{agent_name: registered_id}`` (see
         :func:`~sbx_omnigent.runner.agents.resolve_agent_ids`).

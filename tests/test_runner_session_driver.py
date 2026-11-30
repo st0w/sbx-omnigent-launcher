@@ -63,6 +63,7 @@ class _DriverTest(unittest.TestCase):
         self.swap_age: float | None = 60.0
         self.saves = 0
         self.config = mock.Mock()
+        self.config.name = 'app'
         self.config.agents = {
             'build': _agent('claude-native'),
             'plan': _agent(next(iter(agy.AGY_HARNESSES))),
@@ -106,7 +107,7 @@ class TestCreating(_DriverTest):
         self.assertEqual(session, 'sess-1')
         kwargs = self.sessions.create.call_args.kwargs
         self.assertEqual(kwargs['agent_id'], 'ag-build')
-        self.assertEqual(kwargs['title'], 'r1/build')
+        self.assertEqual(kwargs['title'], 'app/r1/build')
         self.assertEqual(kwargs['model_override'], 'claude-sonnet-5')
         self.assertEqual(self.registry.label_of('sess-1'), 'build')
         self.assertEqual(self.registry.worktrees['sess-1'], '/w/build')

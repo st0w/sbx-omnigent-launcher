@@ -140,7 +140,7 @@ class SessionDriver:
                 # Omnigent launches it instead of the default.
                 model=agent.model if credential is None else None,
             ),
-            title=f'{self.ctx.run_id}/{label}',
+            title=f'{self.ctx.config.name}/{self.ctx.run_id}/{label}',
             terminal_launch_args=list(
                 launch_args_for(agent.harness, agent.effort)
             ),

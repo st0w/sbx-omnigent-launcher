@@ -224,6 +224,9 @@ class TestCommand(_WithLogin):
             '--resume',
             '--skip-disk-check', '--skip-agy-check',
             session_client=make_client,
+            pipeline=mock.Mock(
+                **{'load_pipeline.return_value.name': 'p'}
+            ),
             read_operator_egress=mock.Mock(return_value=None),
             WorktreeManager=mock.Mock(
                 **{'return_value.read_run_state.return_value': None}

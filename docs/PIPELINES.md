@@ -339,7 +339,7 @@ If a pipeline has a **`planner`**-templated agent, the plan stage is
 **interactive by default** — a human shapes the plan before any code is written:
 
 1. The planner posts its design and clarifying questions in the Omnigent UI
-   session titled `<name>/plan`.
+   session titled `<pipeline>/<run>/plan`.
 2. You answer there, iterating with the planner. **Nothing downstream runs** —
    the runner blocks (up to 1 hour) until you reply **`APPROVED`** in that
    session.
@@ -941,6 +941,14 @@ this, only `--keep` prevented the deletion, which made resume-after-failure work
 by accident: a run that died standing up one session took a finished module's
 plan, tests, and both implementations with it.)
 
+**Each pipeline's runs have their own folder**, so two pipelines can each have
+a run of the same id: a run's files live in
+`<worktree_root>/runs/<pipeline>/<run>/`, and its sessions are titled
+`<pipeline>/<run>/<node>`. A run started before this layout keeps its folder
+directly under the worktree root, and `--resume` continues it there. A runs
+folder that already belongs to something else, such as an old run or a swarm
+named `runs`, is refused, since removing it would take every run with it.
+
 **Bookkeeping is checkpointed as the run advances**, to `<run>/state.json` —
 which stages finished, the approved plan of record, judge selections, campaign
 position, published chunks. It lives in the run directory, never the repo, so
@@ -977,13 +985,13 @@ no state file (a run predating this, or whose directory was removed) or when
 the state was written by a different `RUN_STATE_VERSION` — better to start
 clean than to resume from something misread.
 
-**A resume only continues its own pipeline's run.** Run ids are not kept apart
-by pipeline, so two pipelines sharing a worktree root can each start a run of the
-same id. The state records the name of the pipeline that started the run, and a
-resume from any other pipeline stops before it reclaims anything: the reclaim
-disposes the microVMs the state lists, which in another pipeline's run are that
-run's live VMs. Resume it with its own pipeline file, or give the new run a
-different `--run-id`.
+**A resume only continues its own pipeline's run.** The state records the name of
+the pipeline that started the run, and a resume from any other pipeline stops
+before it reclaims anything: the reclaim disposes the microVMs the state lists,
+which in another pipeline's run are that run's live VMs. Per-pipeline folders
+already keep new runs apart; this covers runs from before them, which share one
+folder, and a pipeline that was renamed. Resume it with its own pipeline file,
+or give the new run a different `--run-id`.
 
 ## Turn timeout
 

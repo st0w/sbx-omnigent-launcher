@@ -84,16 +84,32 @@ def _run(runner, **kw):
 
 
 class TestSandboxName(unittest.TestCase):
-    def test_sanitizes_and_prefixes(self) -> None:
-        self.assertEqual(
-            sandbox_name('Discover', 'm1-refactor-verify'),
-            'verify-discover-m1-refactor-verify',
+    def test_it_names_the_pipeline_run_and_node(self) -> None:
+        self.assertRegex(
+            sandbox_name('App', 'm6', 'm1-refactor-verify'),
+            r'^verify-app-m6-m1-refactor-verify-[0-9a-f]{6}$',
         )
 
-    def test_truncates_rather_than_rejecting(self) -> None:
-        name = sandbox_name('r' * 80, 'n' * 80)
+    def test_two_pipelines_with_one_run_id_never_share_one(self) -> None:
+        self.assertNotEqual(
+            sandbox_name('app', 'm6', 'm1-verify')[:-7],
+            sandbox_name('data', 'm6', 'm1-verify')[:-7],
+        )
+
+    def test_each_call_is_unique(self) -> None:
+        self.assertNotEqual(
+            sandbox_name('app', 'm6', 'm1-verify'),
+            sandbox_name('app', 'm6', 'm1-verify'),
+        )
+
+    def test_truncates_and_keeps_the_suffix(self) -> None:
+        name = sandbox_name('p' * 80, 'r' * 80, 'n' * 80)
         self.assertLessEqual(len(name), 56)
-        self.assertTrue(name.startswith('verify-'))
+        self.assertRegex(name, r'^verify-p+-[0-9a-f]{6}$')
+
+    def test_it_is_a_safe_sandbox_name(self) -> None:
+        name = sandbox_name('A / b', 'Run $1', 'n;rm')
+        self.assertRegex(name, r'^[a-z0-9-]+$')
 
 
 class TestBuildScript(unittest.TestCase):
