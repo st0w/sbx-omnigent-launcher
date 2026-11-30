@@ -104,13 +104,87 @@ class TestAServerWithoutAccounts(_ScriptTest):
                 self.assertIn(flag, self.runner_argv())
 
 
+class TestTheArguments(_ScriptTest):
+    def test_resume_and_keep_are_passed_on(self) -> None:
+        result = self.run_script('--keep', '--run-id', 'demo-1', '--resume')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.runner_argv()[-4:],
+            ['--run-id', 'demo-1', '--resume', '--keep'],
+        )
+
+    def test_the_run_id_may_be_joined_with_an_equals_sign(self) -> None:
+        result = self.run_script('--run-id=demo-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.runner_argv()[-2:], ['--run-id', 'demo-1'])
+
+    def test_a_setting_from_the_environment_cannot_be_overridden(
+        self,
+    ) -> None:
+        for extra in (
+            ('--server', 'http://198.51.100.7:6767'),
+            ('-c', '/tmp/other.yaml'),
+            ('--publish-token-command', '/bin/echo stolen'),
+            ('--publish-repo', 'https://github.com/other/repo'),
+            ('--worktree-root', '/'),
+            ('--login-home', '/tmp/other-login'),
+            ('--share-with', 'mallory'),
+        ):
+            with self.subTest(flag=extra[0]):
+                result = self.run_script('--run-id', 'demo-1', *extra)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f"refusing '{extra[0]}'", result.stderr)
+        self.assertFalse(self.argv_file.exists())
+
+    def test_the_plan_gate_and_safety_checks_cannot_be_skipped(
+        self,
+    ) -> None:
+        for flag in (
+            '--no-interactive-plan', '--skip-disk-check',
+            '--skip-agy-check', '--skip-codex-check', '--no-auto-harvest',
+        ):
+            with self.subTest(flag=flag):
+                result = self.run_script('--run-id', 'demo-1', flag)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f"refusing '{flag}'", result.stderr)
+        self.assertFalse(self.argv_file.exists())
+
+    def test_a_stray_word_is_refused(self) -> None:
+        result = self.run_script('--run-id', 'demo-1', 'extra')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("refusing 'extra'", result.stderr)
+
+    def test_the_run_id_is_passed_once(self) -> None:
+        result = self.run_script('--run-id', 'demo-1', '--run-id=demo-2')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('once', result.stderr)
+        self.assertFalse(self.argv_file.exists())
+
+    def test_a_run_id_with_no_value_is_refused(self) -> None:
+        result = self.run_script('--run-id')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('needs a value', result.stderr)
+
+    def test_an_unsafe_run_id_is_refused(self) -> None:
+        for run_id in ('', '-x', '.x', 'a/b', '../x', 'a b', '--server'):
+            with self.subTest(run_id=run_id):
+                result = self.run_script('--run-id', run_id)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('campaign id', result.stderr)
+        self.assertFalse(self.argv_file.exists())
+
+    def test_no_run_id_is_refused(self) -> None:
+        result = self.run_script('--resume')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('campaign id', result.stderr)
+
+
 class TestItRefuses(_ScriptTest):
     def test_without_a_server(self) -> None:
         result = self.run_script('--run-id', 'demo-1', OMNI_SERVER=None)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('OMNI_SERVER', result.stderr)
         self.assertFalse(self.argv_file.exists())
-
 
     def test_a_relative_login_home(self) -> None:
         result = self.run_script(
