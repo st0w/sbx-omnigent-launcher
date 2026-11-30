@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import unittest
 
-from sbx_omnigent.runner.parsing.decisions import parse_decisions
+from sbx_omnigent.runner.parsing.decisions import (
+    parse_decisions,
+    parse_referrals_doc,
+)
 from tests.support.plans import plan_with_decisions
 
 
@@ -67,6 +70,71 @@ class TestParseDecisions(unittest.TestCase):
         self.assertEqual(
             parse_decisions('DECISIONS FOR LATER MODULES:\n\nprose'), []
         )
+
+
+_LEDGER = """\
+# Decisions carried forward — mods
+
+## [m0] core
+
+- ids are ULIDs
+
+# Raised by review, for a later module
+
+**Corrected by human ruling:** these described the losing candidate:
+
+- the cache is unbounded
+
+## Raised in [m0] core
+
+- pagination belongs to [m1]
+  - retention too
+
+## A note a person added
+
+- not a referral
+
+## Raised in [m2]
+
+1. exports are streamed
+"""
+
+
+class TestParseReferralsDoc(unittest.TestCase):
+    """A planner sees every module's referrals, not just its run's."""
+
+    def test_reads_each_module_s_referrals_in_order(self) -> None:
+        self.assertEqual(parse_referrals_doc(_LEDGER), [
+            ('m0', 'pagination belongs to [m1]'),
+            ('m0', 'retention too'),
+            ('m2', 'exports are streamed'),
+        ])
+
+    def test_a_decision_is_never_read_as_a_referral(self) -> None:
+        self.assertNotIn(
+            ('m0', 'ids are ULIDs'), parse_referrals_doc(_LEDGER)
+        )
+
+    def test_a_note_above_every_module_belongs_to_none(self) -> None:
+        self.assertNotIn(
+            'the cache is unbounded',
+            [text for _m, text in parse_referrals_doc(_LEDGER)],
+        )
+
+    def test_a_hand_written_section_is_not_a_module_s(self) -> None:
+        self.assertNotIn(
+            'not a referral',
+            [text for _m, text in parse_referrals_doc(_LEDGER)],
+        )
+
+    def test_a_ledger_without_referrals_has_none(self) -> None:
+        self.assertEqual(
+            parse_referrals_doc('## [m0] core\n\n- ids are ULIDs\n'), []
+        )
+
+    def test_no_ledger_has_none(self) -> None:
+        self.assertEqual(parse_referrals_doc(None), [])
+        self.assertEqual(parse_referrals_doc(''), [])
 
 
 if __name__ == '__main__':

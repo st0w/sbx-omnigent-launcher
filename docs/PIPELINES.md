@@ -858,7 +858,12 @@ accident. Three things are threaded deliberately:
   and commits it to `docs/plans/<name>-decisions.md`, which threads forward. So
   a decision you make once, in module 0's session, is not re-litigated in
   module 3 — and you get one reviewable document rather than reconstructing the
-  reasoning from N separate plans.
+  reasoning from N separate plans. A publish only **adds** to that document: it
+  inserts the module's decisions just before `# Raised by review` and its
+  reviewers' referrals at the end, and leaves everything already there, your
+  own edits included, byte for byte. A module whose sections are already there
+  (a resume, say) adds nothing. The next run reads both the decisions and the
+  referrals back, so every later planner sees every earlier module's.
 
 Decisions you already know before the run starts belong in the shared brief
 (`task_file`) instead — the ledger is for what emerges *during* a module.

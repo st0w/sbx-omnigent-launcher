@@ -29,6 +29,31 @@ _DECISIONS_HEADER_RE = re.compile(
 #: reviewer's passing note into a constraint no later module may alter.
 _LEDGER_MODULE_RE = re.compile(r'^##[ \t]+\[([^\]]+)\]', re.M)
 
+#: The top-level heading the referrals section opens with: ``# Raised by
+#: review, for a later module``. Everything from it on is NOT binding.
+_REFERRALS_DIVIDER_RE = re.compile(r'^#[ \t]+Raised by review\b', re.M)
+
+#: Any second-level heading, a module's or one a person wrote.
+_SUBHEAD_RE = re.compile(r'##[ \t]')
+
+#: A referrals subhead: ``## Raised in [m1] Ingestion core``.
+_LEDGER_RAISED_RE = re.compile(r'^##[ \t]+Raised in[ \t]+\[([^\]]+)\]', re.M)
+
+
+def split_at_referrals(text: str) -> tuple[str, str]:
+    """
+    Split a ledger into its decisions and its referrals.
+
+    :param text: The committed ledger.
+    :returns: ``(decisions, referrals)``: everything before the
+        ``# Raised by review`` heading, and the heading onward. The
+        second is ``''`` when the ledger has no referrals section.
+    """
+    divider = _REFERRALS_DIVIDER_RE.search(text)
+    if divider is None:
+        return text, ''
+    return text[: divider.start()], text[divider.start():]
+
 
 def parse_decisions_doc(text: str | None) -> list[tuple[str, str]]:
     """
@@ -77,6 +102,42 @@ def parse_decisions_doc(text: str | None) -> list[tuple[str, str]]:
             value = item.group('text').strip()
             if value:
                 out.append((module, value))
+    return out
+
+
+def parse_referrals_doc(text: str | None) -> list[tuple[str, str]]:
+    """
+    Read a committed ledger's referrals back into ``(module, text)``.
+
+    The partner of :func:`parse_decisions_doc`. Without it a project
+    that builds one module per run showed each planner only the
+    referrals its own run had raised, and the earlier modules' were
+    lost from the committed file at every publish.
+
+    An item belongs to the ``## Raised in [<id>]`` subhead above it.
+    Any other ``##`` heading ends that module's items, so a section a
+    person added by hand is not read as one module's referrals.
+
+    :param text: The committed ledger, or ``None`` when none exists.
+    :returns: ``(module id, referral)`` pairs in document order. Empty
+        when the ledger has no referrals section.
+    """
+    if not text:
+        return []
+    _decisions, body = split_at_referrals(text)
+    out: list[tuple[str, str]] = []
+    module: str | None = None
+    for line in body.splitlines():
+        if _SUBHEAD_RE.match(line):
+            heading = _LEDGER_RAISED_RE.match(line)
+            module = heading.group(1).strip() if heading else None
+            continue
+        item = _DECISION_ITEM_RE.match(line)
+        if module is None or item is None:
+            continue
+        value = item.group('text').strip()
+        if value:
+            out.append((module, value))
     return out
 
 

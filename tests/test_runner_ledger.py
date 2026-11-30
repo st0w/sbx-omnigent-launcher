@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,27 +14,17 @@ from unittest import mock
 import click
 
 from sbx_omnigent import pipeline
-from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.parsing.decisions import parse_decisions_doc
 from sbx_omnigent.runner.paths import decisions_ledger_path
 from sbx_omnigent.runner.prompts.review import _REVIEW_SETTLED
 from sbx_omnigent.runner.records.reviews import ReviewRecord
-
-_CAMPAIGN = """\
-name: mods
-repo: ./proj
-publish: local
-task: |
-  the shared project brief
-subtasks:
-  - {id: m0, title: contracts and core}
-  - {id: m1, title: storage and schema}
-agents:
-  build: {template: coder, model: claude-sonnet-5}
-stages:
-  - {id: build, run: build, write: true}
-"""
+from tests.support.ledger import (
+    CAMPAIGN,
+    SUBTASKS,
+    FakeWorktrees,
+    make_ledger,
+)
 
 _PLAN = """\
 # m0 design
@@ -44,34 +33,6 @@ DECISIONS FOR LATER MODULES:
 - tuples are upserted, never inserted
 - ids are ULIDs
 """
-
-
-class _FakeWorktrees:
-    """The worktree-manager calls the ledger makes."""
-
-    def __init__(self) -> None:
-        self.files: dict[str, str] = {}
-        self.refuse = False
-        self.written: list[tuple[str, str, str]] = []
-        self.commits: list[tuple[str, str, str, str]] = []
-
-    def read_tracked_file(self, worktree: str, path: str) -> str | None:
-        # The real contract: None for a file that does not exist, and
-        # an exception only for a path that is not allowed.
-        if self.refuse:
-            raise click.ClickException(f'{path}: escapes the worktree')
-        return self.files.get(path)
-
-    def node_worktree_path(self, run_id: str, node_id: str) -> str:
-        return f'/w/{run_id}/{node_id}'
-
-    def write_tracked_file(self, worktree: str, path: str, text: str) -> None:
-        self.written.append((worktree, path, text))
-
-    def commit_node(
-        self, run_id: str, node_id: str, *, message: str, author: str,
-    ) -> None:
-        self.commits.append((run_id, node_id, message, author))
 
 
 def _review(*later: str) -> ReviewRecord:
@@ -88,29 +49,14 @@ class _LedgerTest(unittest.TestCase):
         echo = mock.patch.object(click, 'echo')
         echo.start()
         self.addCleanup(echo.stop)
-        self.wt = _FakeWorktrees()
+        self.wt = FakeWorktrees()
 
-    def ledger(self, text: str = _CAMPAIGN) -> DecisionLedger:
-        path = self.root / 'pipeline.yaml'
-        path.write_text(text, encoding='utf-8')
-        cfg = pipeline.load_pipeline(path)
-        return DecisionLedger(RunContext(
-            config=cfg,
-            worktrees=self.wt,
-            sessions=mock.Mock(),
-            run_id='r1',
-            nodes={},
-            stage_by_id={},
-            lock=threading.RLock(),
-            max_rounds=3,
-        ))
+    def ledger(self, text: str = CAMPAIGN) -> DecisionLedger:
+        return make_ledger(self.root, self.wt, text)
 
     @property
     def subtasks(self) -> tuple[pipeline.Subtask, ...]:
-        return (
-            pipeline.Subtask(id='m0', title='contracts and core'),
-            pipeline.Subtask(id='m1', title='storage and schema'),
-        )
+        return SUBTASKS
 
 
 class TestRecordingDecisions(_LedgerTest):
@@ -231,7 +177,7 @@ class TestTheLedgerSurvivesAcrossRuns(_LedgerTest):
         self.assertEqual(ledger.decisions, [])
 
     def test_outside_a_campaign_nothing_is_read(self) -> None:
-        ledger = self.ledger(_CAMPAIGN.replace(
+        ledger = self.ledger(CAMPAIGN.replace(
             'subtasks:\n  - {id: m0, title: contracts and core}\n'
             '  - {id: m1, title: storage and schema}\n', '',
         ))
@@ -271,7 +217,7 @@ class TestWhereTheLedgerLives(_LedgerTest):
 
     def test_beside_a_configured_plan_path(self) -> None:
         cfg = self.ledger(
-            _CAMPAIGN.replace('publish: local', 'publish: local\n'
+            CAMPAIGN.replace('publish: local', 'publish: local\n'
                               'plan_artifact: design/plan.md'),
         ).ctx.config
         self.assertEqual(
