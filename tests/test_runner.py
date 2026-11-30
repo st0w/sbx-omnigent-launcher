@@ -5811,7 +5811,7 @@ class TestAReviewerThatLostItsRunner(_Base):
         def once(session, message, **kw):
             if sc._label.get(session, '') == label and label not in seen:
                 seen.append(label)
-                raise R.SwarmSessionError('stream closed mid-turn')
+                raise SwarmSessionError('stream closed mid-turn')
             return send(session, message, **kw)
 
         sc.send_and_wait = once
@@ -6035,16 +6035,15 @@ class TestTheVerificationGate(_Base):
 
     def test_its_microVM_is_freed_like_a_reader_s(self) -> None:
         # Nothing loops back to a verifier, so holding its guest through
-        # publish is the waste _release_completed_session stops.
+        # publish is the waste SessionRelease.after_stage stops.
         runner = self._runner()
-        runner._keep = False
         stage = pipeline.PipelineStage(
             id='triage', run=('sec',), verifies='findings'
         )
         runner._nodes['triage'] = R.NodeResult(
             'triage', 'verify', worktree='w', session='s-triage'
         )
-        runner._release_completed_session(stage, 'verify')
+        runner._release.after_stage(stage, 'verify')
         self.assertIn('s-triage', runner._registry.released)
 
 

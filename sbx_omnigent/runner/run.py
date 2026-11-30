@@ -98,10 +98,10 @@ from sbx_omnigent.runner.security_records import SecurityRecords
 from sbx_omnigent.runner.session_disposal import SessionDisposal
 from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.session_registry import SessionRegistry
+from sbx_omnigent.runner.session_release import SessionRelease
 from sbx_omnigent.runner.stage_kinds import (
     is_planner,
     stage_kind,
-    writer_is_terminal,
 )
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.runner.stages.judge import JudgeStage
@@ -113,7 +113,6 @@ from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
-    SwarmSessionError,
 )
 from sbx_omnigent.worktrees import (
     WorktreeManager,
@@ -186,11 +185,6 @@ class PipelineRunner:
         #: only when built outside ``main()``, which keeps the default.
         self._gate_egress = gate_egress
         self._nodes: dict[str, NodeResult] = {}
-        #: node id -> its transcript, captured just before the session
-        #: was freed. Disposing DELETES a session, so a reader whose
-        #: conversation is committed later (the planner) must have it
-        #: read out first.
-        self._reader_turns: dict[str, tuple[tuple[str, str], ...]] = {}
         #: Set on Ctrl-C. Only the main thread sees the interrupt; the
         #: workers of a parallel stage read this before booting a VM or
         #: driving a turn, and stop instead.
@@ -269,6 +263,30 @@ class PipelineRunner:
             forfeits=self._forfeits,
             resume=resume,
         )
+        self._ledger = DecisionLedger(self._ctx)
+        self._policy = WriterPolicy(
+            self._ctx, redrive_writer=self._redrive_writer
+        )
+        self._writer = WriterStage(
+            self._ctx,
+            progress=self._progress,
+            book=self._book,
+            driver=self._driver,
+            disposal=self._disposal,
+            capture=self._capture,
+            disputes=self._disputes,
+            policy=self._policy,
+            turns=self._turns,
+            resume=resume,
+        )
+        self._release = SessionRelease(
+            self._ctx,
+            progress=self._progress,
+            registry=self._registry,
+            disposal=self._disposal,
+            writer=self._writer,
+            keep=keep,
+        )
         self._checks = CheckStage(
             self._ctx,
             book=self._book,
@@ -277,7 +295,7 @@ class PipelineRunner:
             briefing=self._briefing,
             disputes=self._disputes,
             resume=resume,
-            release_session=self._release_completed_session,
+            release_session=self._release.after_stage,
         )
         self._plan = PlanApproval(
             self._ctx,
@@ -289,10 +307,6 @@ class PipelineRunner:
             parallel=self._parallel,
             # Read at call time: a resume replaces the set.
             complete=lambda ids: self._completed.update(ids),
-        )
-        self._ledger = DecisionLedger(self._ctx)
-        self._policy = WriterPolicy(
-            self._ctx, redrive_writer=self._redrive_writer
         )
         self._verdicts = ReviewVerdicts(self._ctx, driver=self._driver)
         self._review_turns = ReviewTurns(
@@ -313,7 +327,7 @@ class PipelineRunner:
             self._ctx,
             chunk_reviews=self._book.module_reviews,
             chunk_picks=self._book.module_picks,
-            reader_turns=lambda: self._reader_turns,
+            reader_turns=lambda: self._release.reader_turns,
         )
         self._security = SecurityRecords(
             self._ctx,
@@ -344,7 +358,7 @@ class PipelineRunner:
                 run_stage=self._exec_top_level,
                 gate=self._verify_winner,
                 save_state=self._save_state,
-                dispose_prewarmed=self._dispose_prewarmed,
+                dispose_prewarmed=self._release.dispose_prewarmed,
                 session_count=lambda: len(self._registry.sessions),
                 dispose_sessions_since=(
                     lambda mark: self._disposal.dispose(
@@ -353,18 +367,6 @@ class PipelineRunner:
                 ),
                 sample_disk=self._sample_disk,
             ),
-        )
-        self._writer = WriterStage(
-            self._ctx,
-            progress=self._progress,
-            book=self._book,
-            driver=self._driver,
-            disposal=self._disposal,
-            capture=self._capture,
-            disputes=self._disputes,
-            policy=self._policy,
-            turns=self._turns,
-            resume=resume,
         )
         self._review = ReviewStage(
             self._ctx,
@@ -494,7 +496,7 @@ class PipelineRunner:
         self._triage.blocking_claims = restored.blocking_claims
         self._harness.recorded = restored.harness_versions
         self._book.reviews = restored.reviews
-        self._reader_turns = restored.reader_turns
+        self._release.reader_turns = restored.reader_turns
         self._book.picks = restored.picks
         self._progress.plan_of_record = restored.plan_of_record
         self._publisher.published = restored.published
@@ -547,7 +549,7 @@ class PipelineRunner:
                 chunk_publishes=self._publisher.chunk_publishes,
                 reviewed_ok=self._book.reviewed_ok,
                 reviews=self._book.reviews,
-                reader_turns=self._reader_turns,
+                reader_turns=self._release.reader_turns,
                 picks=self._book.picks,
                 last_branch_node=self._progress.last_branch_node,
                 published=self._publisher.published,
@@ -617,104 +619,6 @@ class PipelineRunner:
         if branch_node:
             self._verify_winner(branch_node, stages)
 
-    def _release_completed_session(
-        self, stage: pipeline.PipelineStage, kind: str
-    ) -> None:
-        """
-        Free a finished reader's or judge's microVM straight away.
-
-        Sessions used to live until the CHUNK published, which for a
-        reader or a judge is pure waste: neither is ever driven again.
-        Every turn on one is driven inside its own stage, and the
-        two loop-back paths — a blocking review and a failed
-        verification gate — resolve only to WRITERS. So a judge that
-        finished picking sat on a full guest through the refactor, the
-        final review and the verification gate: the heaviest part of
-        the module, and exactly when the memory is wanted.
-
-        That is not a rounding error. Observed live on a 17 GB host: a
-        completed judge held 6 GB while the refactor's linker was being
-        OOM-killed, and the gate — the single heaviest job in the run —
-        was about to ask for 8 GB more.
-
-        A writer is released only when nothing can drive it again —
-        see :meth:`_writer_never_re_driven`. One that a review gate or
-        the verification gate can loop back to keeps its session, so
-        the fix turn inherits the review context.
-
-        Best-effort. A delete that fails leaves the session tracked, so
-        teardown and the next ``--resume`` still try again.
-
-        :param stage: The stage that just completed.
-        :param kind: Its :func:`stage_kind`.
-        """
-        # A verifier and a contract check belong with the reader and
-        # the judge: each is driven once, inside its own stage, and
-        # nothing loops back to it. Left out of this tuple either would
-        # hold a full guest through publish — the exact waste described
-        # above.
-        if self._keep or kind not in (
-            'reader', 'judge', 'writer', 'verify', 'check'
-        ):
-            return
-        if kind == 'writer':
-            if not self._writer_never_re_driven(stage):
-                return
-            # Freeing the VM ends the agent's writes, and a
-            # native-terminal writer keeps working past its own settle.
-            # Land whatever arrived late before the guest goes.
-            self._writer.reconcile_late_writes(stage.id)
-        node = self._nodes.get(stage.id)
-        session = node.session if node is not None else None
-        if session is None or session in self._registry.released:
-            return
-        if kind == 'reader':
-            # The planner's whole conversation is committed beside its
-            # plan at publish, and disposing DELETES the session — so
-            # read it out here or that record dies with the VM.
-            try:
-                turns = self._sc.read_transcript(session)
-            except SwarmSessionError:
-                turns = []
-            if turns:
-                self._reader_turns[stage.id] = tuple(turns)
-            else:
-                # THE moment the record is lost. Everything downstream
-                # reads an empty buffer and skips in silence, so say it
-                # here, while the session that held it still exists.
-                click.echo(
-                    f'[plan-record] {stage.id}: its transcript read back '
-                    f'EMPTY, so there is nothing to buffer. The design '
-                    f'conversation dies with this VM.'
-                )
-        self._disposal.free(
-            session,
-            f'{stage.id}: freed its microVM — a {kind} is never '
-            f're-driven, and holding it costs a full guest for the '
-            f'rest of the module.',
-        )
-
-    def _writer_never_re_driven(
-        self, stage: pipeline.PipelineStage
-    ) -> bool:
-        """
-        Whether nothing left in the pipeline can drive this writer.
-
-        Delegates to :func:`writer_is_terminal` so the release and the
-        disk estimate cannot drift apart — the estimate exists to model
-        what the runner actually does, and the last time one changed
-        without the other it demanded 14 GB that no longer got used.
-
-        :param stage: The writer stage that just completed, whose id
-            carries the chunk prefix in a campaign.
-        :returns: Whether it is safe to free its microVM.
-        """
-        stage_id = stage.id
-        sub = self._progress.active_subtask
-        if sub is not None and stage_id.startswith(f'{sub.id}-'):
-            stage_id = stage_id[len(sub.id) + 1 :]
-        return writer_is_terminal(self._config, stage_id)
-
     def _sample_disk(self, event: str) -> None:
         """
         Record what this run is holding on disk right now.
@@ -760,32 +664,6 @@ class PipelineRunner:
                 f'[disk] {event}: recorded {len(records)} measurement(s) '
                 f'to {self._wt.metrics_path(self._run_id)}.'
             )
-
-    def _dispose_prewarmed(self) -> None:
-        """
-        Tear down writers pre-warmed during planning (campaign).
-
-        A campaign's nodes are named ``<chunk>-<stage>``, so it can use
-        none of these. Each VM goes through
-        :meth:`SessionDisposal.free`, so teardown does not dispose it a
-        second time, and the clones are removed now rather than left on
-        disk until the run ends (#31). ``--keep`` keeps both.
-        """
-        prewarmed = sorted(self._writer.prewarmed)
-        for node_id in prewarmed:
-            node = self._nodes.pop(node_id, None)
-            if node and node.session:
-                self._disposal.free(
-                    node.session,
-                    f'{node_id}: pre-warmed, but the plan chunked, so a '
-                    f'per-chunk writer replaces it.',
-                )
-        self._writer.prewarmed.clear()
-        if self._keep or not prewarmed:
-            return
-        # Reclaiming disk must never fail a healthy run.
-        with contextlib.suppress(click.ClickException):
-            self._wt.dispose_node_worktrees(self._run_id, prewarmed)
 
     def _parallel(
         self, label: str, nodes: list[tuple[str, Callable[[], None]]]
@@ -938,7 +816,7 @@ class PipelineRunner:
             # BEFORE the session release, so the sample sees the
             # worktree while the node is still whole. Off unless asked.
             self._sample_disk(f'stage-complete:{stage.id}')
-            self._release_completed_session(stage, kind)
+            self._release.after_stage(stage, kind)
         # Checkpoint AS the run advances: a crash then costs only the
         # node that failed, not the approved plan behind it.
         self._save_state()
