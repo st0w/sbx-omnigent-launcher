@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from sbx_omnigent import agy
+from sbx_omnigent import agy, gce_metadata
 
 #: The VM's ``sh`` is dash, which lacks bash-only syntax; fall back to
 #: ``/bin/sh`` only where dash is not installed.
@@ -170,7 +170,7 @@ class TestTheMetadataStandIn(unittest.TestCase):
         self.port = _free_port()
         self.proc = subprocess.Popen(
             [sys.executable, '-c',
-             agy.build_metadata_stub('proj-1', port=self.port)],
+             gce_metadata.build_metadata_stub('proj-1', port=self.port)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
@@ -247,7 +247,7 @@ class TestTheStandInListensOnLoopbackOnly(unittest.TestCase):
     def test_it_binds_127_0_0_1(self) -> None:
         # Read off the generated program rather than probed: a test
         # cannot portably reach a VM's other interfaces.
-        tree = ast.parse(agy.build_metadata_stub('proj-1', port=4321))
+        tree = ast.parse(gce_metadata.build_metadata_stub('proj-1', port=4321))
         binds = [
             node.args[0]
             for node in ast.walk(tree)
@@ -262,10 +262,11 @@ class TestTheStandInListensOnLoopbackOnly(unittest.TestCase):
 class TestTheAdcEnvironment(unittest.TestCase):
     def test_it_points_agy_at_the_stand_in(self) -> None:
         self.assertEqual(
-            dict(agy.adc_launch_env('proj-1')),
+            dict(gce_metadata.adc_launch_env('proj-1')),
             {
                 'AGY_ADC_AUTH': 'true',
-                'GCE_METADATA_HOST': f'127.0.0.1:{agy.ADC_METADATA_PORT}',
+                'GCE_METADATA_HOST':
+                    f'127.0.0.1:{gce_metadata.ADC_METADATA_PORT}',
                 'GOOGLE_CLOUD_PROJECT': 'proj-1',
                 'ANTIGRAVITY_PROJECT_ID': 'proj-1',
             },
