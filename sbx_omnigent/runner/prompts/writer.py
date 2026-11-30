@@ -4,8 +4,9 @@ from __future__ import annotations
 
 #: Demanded of a writer being re-driven to fix a block or a failed gate.
 #: A loop-back very often lands in a FRESH microVM — after a --resume
-#: the writer's own session is gone and :meth:`_ensure_writer_session`
-#: re-attaches a new one — and a fresh VM has no project toolchain.
+#: the writer's own session is gone and :class:`WriterStage
+#: <sbx_omnigent.runner.stages.writer.WriterStage>` re-attaches a new
+#: one — and a fresh VM has no project toolchain.
 #: Given findings and nothing else, a coder replied: "I could not
 #: verify by running the suite — cargo/rustc/rustup are all absent from
 #: this environment. The change is a self-contained, logically-verified
