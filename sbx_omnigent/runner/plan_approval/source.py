@@ -45,14 +45,13 @@ class SessionApproval:
         Block until a turn in *session* is exactly an approval phrase.
 
         See :meth:`SwarmSessionClient.wait_for_plan_decision` for what
-        counts, and for the silence cap.
+        counts. There is no time limit.
 
         :param session: The planner session.
         :param phrases: The approval phrases that count, uppercase.
         :returns: The plan approved, and the phrase sent.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
-        :raises SwarmSessionError: When the session falls silent past
-            the cap, or cannot be read.
+        :raises SwarmSessionError: When the session is gone.
         """
         return self._sessions.wait_for_plan_decision(
             session, approval_phrases=phrases

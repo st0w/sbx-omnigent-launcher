@@ -36,6 +36,7 @@ from sbx_omnigent.swarm_session import (
     SwarmRunnerUnavailable,
     SwarmSessionClient,
     SwarmSessionError,
+    SwarmSessionGone,
     SwarmTurnTimeout,
     UrllibTransport,
     _approval_turn,
@@ -788,12 +789,12 @@ class TestANoticeInTheSession(unittest.TestCase):
 
 
 class TestPlanApprovalWait(unittest.TestCase):
-    """wait_for_plan_approval — the cap is on SILENCE, not on time.
+    """wait_for_plan_approval — no time limit (approved 2026-11-17).
 
     This gate is the only stage in the pipeline paced by a human, and
     the plan reaches the run state only when the stage COMPLETES. A cap
-    on total elapsed time therefore kills an actively-iterating review
-    mid-sentence and takes every question, answer and draft with it.
+    on silence ended runs left overnight, and the resume planned again
+    from scratch. Only approval, Ctrl-C or a deleted session ends it.
     """
 
     def _client(self) -> SwarmSessionClient:
@@ -803,62 +804,43 @@ class TestPlanApprovalWait(unittest.TestCase):
     def _item(item_id: str, role: str, text: str) -> dict[str, object]:
         return {'id': item_id, **_msg(role, text)}
 
-    def _reader(
-        self,
-        clock: dict[str, float],
-        *,
-        quiet_after: float,
-        approve_at: float | None,
-    ):
-        """Items for a session gaining a turn every 10s."""
+    def _approving_at(self, clock: dict[str, float], at: float):
+        """Items for a silent session a human approves at *at*."""
         def read_items(session_id, *, tail=None):
             items = [self._item('a1', 'assistant', 'PLAN v1')]
-            active = min(clock['t'], quiet_after)
-            items += [
-                self._item(f'u{i}', 'user', f'answer {i}')
-                for i in range(1, int(active // 10) + 1)
-            ]
-            if approve_at is not None and clock['t'] >= approve_at:
+            if clock['t'] >= at:
                 items.append(self._item('ok', 'user', 'APPROVED'))
             return items
         return read_items
 
     @contextlib.contextmanager
-    def _driving(self, client, reader, clock, *, horizon=10_000.0):
+    def _driving(self, client, reader, clock, *, horizon=10_000_000.0):
         # A wait that never ends would hang the suite rather than fail
-        # it, and "the cap still exists" is exactly what one of these
-        # tests is for. Give the fake clock a horizon so losing the cap
-        # surfaces as a failure with a name on it.
+        # it. Give the fake clock a horizon so a wait that should have
+        # returned fails with a name on it.
         def advance(seconds: float) -> None:
             clock['t'] += seconds
             if clock['t'] > horizon:
                 raise AssertionError(
                     f'wait_for_plan_approval ran past {horizon:.0f}s of '
-                    f'fake time without returning or raising — the cap '
-                    f'on silence is gone'
+                    f'fake time without returning'
                 )
 
         with mock.patch.object(
             client, 'read_items', side_effect=reader
-        ), mock.patch(
-            'sbx_omnigent.swarm_session.time.monotonic', lambda: clock['t']
-        ), mock.patch(
-            'sbx_omnigent.swarm_session.time.sleep', advance
-        ):
+        ), mock.patch('sbx_omnigent.swarm_session.time.sleep', advance):
             yield
 
-    def test_an_actively_iterating_human_is_never_timed_out(self) -> None:
-        # 500s of real back-and-forth under a 100s cap. Every one of
-        # those turns is the human working, which is the whole point of
-        # the stage — none of it may count against them.
+    def test_a_long_silence_does_not_end_the_wait(self) -> None:
+        # Left overnight and then some: three days without a word,
+        # then approved.
         client = self._client()
         clock = {'t': 0.0}
-        reader = self._reader(clock, quiet_after=500.0, approve_at=500.0)
+        reader = self._approving_at(clock, 3 * 86_400.0)
         with self._driving(client, reader, clock):
-            plan = client.wait_for_plan_approval(
-                'conv_1', poll=10.0, idle_timeout=100.0
-            )
+            plan = client.wait_for_plan_approval('conv_1', poll=10.0)
         self.assertEqual(plan, 'PLAN v1')
+        self.assertGreaterEqual(clock['t'], 3 * 86_400.0)
 
     def test_the_decision_names_the_phrase(self) -> None:
         client = self._client()
@@ -873,68 +855,54 @@ class TestPlanApprovalWait(unittest.TestCase):
         with self._driving(client, read_items, clock):
             decision = client.wait_for_plan_decision(
                 'conv_1', approval_phrases=('APPROVED', 'APPROVED AS IS'),
-                poll=10.0, idle_timeout=100.0,
+                poll=10.0,
             )
         self.assertEqual(decision.plan, 'PLAN v1')
         self.assertEqual(decision.phrase, 'APPROVED AS IS')
 
-    def test_the_cap_restarts_at_the_last_turn_not_the_first(self) -> None:
-        # Active to t=200, then silent. The wait must end ~100s after
-        # the LAST turn (t=300) — not 100s after the first (t=100).
+    def test_a_deleted_session_ends_the_wait(self) -> None:
+        # The server answers 404 for the session's items: no approval
+        # can ever arrive.
         client = self._client()
-        clock = {'t': 0.0}
-        reader = self._reader(clock, quiet_after=200.0, approve_at=None)
-        with self._driving(client, reader, clock):
-            with self.assertRaises(SwarmSessionError):
-                client.wait_for_plan_approval(
-                    'conv_1', poll=10.0, idle_timeout=100.0
-                )
-        self.assertGreaterEqual(clock['t'], 300.0)
-        self.assertLess(clock['t'], 320.0)
+        with mock.patch('sbx_omnigent.swarm_session.time.sleep'):
+            with self.assertRaises(SwarmSessionGone) as caught:
+                client.wait_for_plan_approval('conv_1', poll=10.0)
+        self.assertIn('the session is gone', str(caught.exception))
 
-    def test_a_session_silent_from_the_start_still_times_out(self) -> None:
-        # The cap must still exist: an abandoned run cannot block a
-        # sandbox forever waiting for a human who went home.
+    def test_a_failed_read_is_retried(self) -> None:
+        # A server restart mid-wait must not lose the plan.
         client = self._client()
         clock = {'t': 0.0}
-        reader = self._reader(clock, quiet_after=0.0, approve_at=None)
-        with self._driving(client, reader, clock):
-            with self.assertRaises(SwarmSessionError):
-                client.wait_for_plan_approval(
-                    'conv_1', poll=10.0, idle_timeout=100.0
-                )
-        self.assertLess(clock['t'], 120.0)
+        approve = self._approving_at(clock, 50.0)
 
-    def test_the_timeout_says_the_session_went_silent(self) -> None:
-        # "did not arrive within 3600s" reads as a hard deadline on the
-        # review. Name what actually expired so nobody rushes a plan.
-        client = self._client()
-        clock = {'t': 0.0}
-        reader = self._reader(clock, quiet_after=0.0, approve_at=None)
-        with self._driving(client, reader, clock):
-            with self.assertRaises(SwarmSessionError) as caught:
-                client.wait_for_plan_approval(
-                    'conv_1', poll=10.0, idle_timeout=100.0
-                )
-        self.assertIn('silent', str(caught.exception))
+        def read_items(session_id, *, tail=None):
+            if 10.0 <= clock['t'] < 40.0:
+                raise SwarmSessionError('GET returned 502: restarting')
+            return approve(session_id, tail=tail)
+
+        with self._driving(client, read_items, clock):
+            plan = client.wait_for_plan_approval('conv_1', poll=10.0)
+        self.assertEqual(plan, 'PLAN v1')
 
     def test_a_preexisting_approval_still_cannot_release_the_gate(self):
         # The baseline is what makes the runner's own brief unable to
-        # self-approve; activity tracking must not disturb it.
+        # self-approve: only an approval posted after the wait began
+        # counts.
         client = self._client()
         clock = {'t': 0.0}
 
         def read_items(session_id, *, tail=None):
-            return [
+            items = [
                 self._item('a1', 'assistant', 'PLAN v1'),
                 self._item('old', 'user', 'APPROVED'),
             ]
+            if clock['t'] >= 500:
+                items.append(self._item('new', 'user', 'APPROVED'))
+            return items
 
         with self._driving(client, read_items, clock):
-            with self.assertRaises(SwarmSessionError):
-                client.wait_for_plan_approval(
-                    'conv_1', poll=10.0, idle_timeout=100.0
-                )
+            client.wait_for_plan_approval('conv_1', poll=10.0)
+        self.assertGreaterEqual(clock['t'], 500.0)
 
 
 class TestSessionSettle(unittest.TestCase):

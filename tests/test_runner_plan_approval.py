@@ -129,11 +129,11 @@ class TestTheWaitIsLost(_GateTest):
         )
 
     def test_a_lost_session_keeps_the_conversation(self) -> None:
-        self.source.wait.side_effect = SwarmSessionError('silent too long')
+        self.source.wait.side_effect = SwarmSessionError('session gone')
         with self.assertRaises(SwarmSessionError):
             self.gate().await_approval('s-plan', 'draft', _PLAN)
         self.capture.turn.assert_called_once_with(
-            's-plan', 'timed out awaiting plan approval'
+            's-plan', 'the planner session went away awaiting plan approval'
         )
 
 

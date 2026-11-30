@@ -3902,17 +3902,16 @@ class TestInterruptedWorkIsCaptured(_Base):
         self.assertIn('Draft 2', doc)                       # the drafts
         self.assertIn('awaiting plan approval', doc)
 
-    def test_a_timed_out_planning_session_is_captured(self) -> None:
+    def test_a_planning_session_that_goes_away_is_captured(self) -> None:
         # The same loss as Ctrl-C, through a different door. The wait
-        # caps how long the session may sit SILENT, and hitting that cap
-        # raised SwarmSessionError past the only handler here
-        # (KeyboardInterrupt) — destroying the session unrecorded,
-        # because the plan reaches run state only once the stage
-        # COMPLETES.
+        # ends when the session is gone, and that raised
+        # SwarmSessionError past the only handler here
+        # (KeyboardInterrupt) — leaving the session unrecorded, since
+        # the plan reaches run state only once the stage COMPLETES.
         runner, sc, wt = self._runner(
             _TDD_FULL, {'plan': 'THE PLAN', 'tests': 't', 'build': 'b'}
         )
-        sc.timeout_approval = True
+        sc.session_gone = True
         sc.transcript_for_label['plan'] = [
             ('assistant', 'Should storage own the retry, or the caller?'),
             ('user', 'Storage. And require mTLS on that channel.'),
