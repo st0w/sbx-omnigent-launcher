@@ -129,9 +129,10 @@ isolation for untrusted agent code and *provable* read-only review.
   EROFS image for the microVM; macOS Gatekeeper / Little Snitch may prompt on
   `mkfs.erofs`. Allowing it lets images extract. Not a defect.
 - **Egress quirk (documented in README).** A local server's host dial-back needs
-  **both** `host.docker.internal:6767` **and** `localhost:6767` allowed in the
-  `sbx` egress policy; removing the localhost rule breaks the tunnel. Unrelated
-  to swarms but part of the same system's setup.
+  **both** `host.docker.internal:6767` **and** `localhost:6767` allowed;
+  removing the localhost rule breaks the tunnel. The launcher adds both to each
+  microVM's own sandbox, so no global rule is needed. Unrelated to swarms but
+  part of the same system's setup.
 
 ## 5. Architecture — two planes
 

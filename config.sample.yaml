@@ -17,12 +17,10 @@ sandbox:
   # gateway, NOT localhost (localhost inside the VM is the VM itself). 6767 is
   # Omnigent's default local-server port; match it to your actual server port.
   #
-  # Reaching this address ALSO requires an sbx egress policy allowing it —
-  # without it every managed session hangs before the host tunnel connects.
-  # A local server needs BOTH host.docker.internal:6767 and localhost:6767
-  # allowed (the dial-back fails if either is missing). See the README
-  # "Network policy" section:
-  #   sbx policy allow network "host.docker.internal:6767,localhost:6767"
+  # Reaching this address also needs an sbx egress rule. The launcher adds
+  # one to each microVM's own sandbox, for this host and port (and, for the
+  # Docker host gateway, localhost:<port> too), so no global rule is needed.
+  # See the README "Network policy" section.
   server_url: http://host.docker.internal:6767
 
   sbx:
