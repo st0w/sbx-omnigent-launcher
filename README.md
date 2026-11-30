@@ -1036,7 +1036,8 @@ OMNI_SBX_DISK_METRICS=1 python -m sbx_omnigent.runner -c pipeline.yaml ...
 It samples every node worktree, the sbx snapshot store, and host free space at
 **each stage boundary** — plus a `chunk-peak` sample taken one line before a
 module's reclaim, which is the concurrent peak the preflight is actually trying
-to predict. Records land as JSONL in `<canonical_root>/_metrics/<run>.jsonl`,
+to predict. Records land as JSONL in
+`<canonical_root>/_metrics/<pipeline>/<run>.jsonl`,
 outside the run directory so a *successful* run does not delete its own
 evidence:
 

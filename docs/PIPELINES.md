@@ -443,12 +443,14 @@ vanish with the run:
   decision, not a preference.
 
 - **The losing branch itself**, as a git bundle under
-  `<canonical_root>/_retained/<run>/<node>.bundle`. It is complete, reviewed and
-  test-passing — an independent implementation of the same frozen contract — and
-  the run hub holds the only copy until teardown deletes it. Deliberately kept
-  OUTSIDE `worktree_root`, since everything the launcher removes is constrained
-  to that root, so no teardown can sweep it. The selection record and the pull
-  request name it relative to the canonical root (`_retained/<run>/<node>.bundle`),
+  `<canonical_root>/_retained/<pipeline>/<run>/<node>.bundle`. It is complete,
+  reviewed and test-passing — an independent implementation of the same frozen
+  contract — and the run hub holds the only copy until teardown deletes it.
+  Deliberately kept OUTSIDE `worktree_root`, since everything the launcher
+  removes is constrained to that root, so no teardown can sweep it. Filed under
+  the pipeline's name, so two pipelines with a run of the same id never
+  overwrite each other's bundles. The selection record and the pull request name
+  it relative to the canonical root (`_retained/<pipeline>/<run>/<node>.bundle`),
   since both are published; the console line names the full path.
 
   A delta against the base branch, so it is small (hundreds of bytes, not the
