@@ -87,3 +87,36 @@ def finding_marker(ident: str) -> str:
     :returns: The marker line.
     """
     return f'<!-- finding-id: {ident} -->'
+
+
+def summary_marker(run_id: str, chunk: str, kind: str) -> str:
+    """
+    The identity carried by one of a module's summary issues.
+
+    A finding is matched by its own marker, but a summary had none, so
+    a resume filed every summary again: on 2026-11-30 both withheld
+    findings summaries were filed twice, an hour apart. One per run,
+    module and kind, so a resume finds it and a new run files its own.
+
+    :param run_id: The campaign.
+    :param chunk: The module, or the run id outside a campaign.
+    :param kind: Which summary: ``withheld``, ``withheld-blocking`` or
+        ``unconcluded-blocking``.
+    :returns: The marker line, an HTML comment like
+        :func:`finding_marker`.
+    """
+    return f'<!-- findings-summary: {run_id}/{chunk}/{kind} -->'
+
+
+def campaign_line(run_id: str) -> str:
+    """
+    The line naming the campaign in every finding issue's body.
+
+    Also how a resumed run tells the issues an earlier attempt of this
+    run filed from those an earlier run did, so its pull request lists
+    the first and not the second.
+
+    :param run_id: The campaign.
+    :returns: The Markdown line.
+    """
+    return f'**Campaign:** `{run_id}`'

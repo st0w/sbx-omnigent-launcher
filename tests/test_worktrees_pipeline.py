@@ -20,6 +20,7 @@ from pathlib import Path
 
 import click
 
+from sbx_omnigent.tracked_issues import TrackedIssue
 from sbx_omnigent.worktrees import WorktreeManager
 
 
@@ -640,10 +641,11 @@ class TestPipelineWorktrees(unittest.TestCase):
         # state=all matters: re-filing something a human already closed
         # is the one behaviour that would make the tracker worthless.
         seen: list[list[str]] = []
-        self.mgr._run_publish = lambda cmd: (seen.append(cmd), 'body')[1]
+        listing = '[{"url": "u", "title": "t", "body": "b"}]'
+        self.mgr._run_publish = lambda cmd: (seen.append(cmd), listing)[1]
         self.assertEqual(
-            self.mgr.issue_bodies_text('https://github.com/org/proj'),
-            'body',
+            self.mgr.list_issues('https://github.com/org/proj'),
+            [TrackedIssue('u', 't', 'b')],
         )
         self.assertIn('--state', seen[0])
         self.assertIn('all', seen[0])
@@ -654,7 +656,7 @@ class TestPipelineWorktrees(unittest.TestCase):
         self.mgr._run_publish = boom
         # None, not '' — unreadable must not read as "no issues".
         self.assertIsNone(
-            self.mgr.issue_bodies_text('https://github.com/org/proj')
+            self.mgr.list_issues('https://github.com/org/proj')
         )
 
     def test_read_tracked_file_round_trips(self) -> None:

@@ -169,10 +169,12 @@ class SecurityRecords:
                 f'summary to {path}: {exc}'
             )
             return None
-        if not committed:
-            return None
-        click.echo(f'[security] committed the security scan summary to '
-                   f'{path}.')
+        # Nothing new to commit means a resume found it already there,
+        # and the pull request still links it; see RepoRecords._commit.
+        if committed:
+            click.echo(
+                f'[security] committed the security scan summary to {path}.'
+            )
         return path
 
     def _stage_view(

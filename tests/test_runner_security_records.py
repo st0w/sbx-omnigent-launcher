@@ -82,6 +82,7 @@ class _FakeWorktrees:
         self.written: dict[str, str] = {}
         self.commits: list[str] = []
         self.refuse = False
+        self.commit_ok = True
 
     def read_run_artifact(self, run_id: str, relpath: str) -> str | None:
         return self.artifacts.get(relpath)
@@ -96,7 +97,7 @@ class _FakeWorktrees:
 
     def commit_node(self, run_id, node_id, *, message, author=None):
         self.commits.append(message)
-        return 'a' * 40
+        return self.commit_ok
 
 
 class _RecordsTest(unittest.TestCase):
@@ -301,6 +302,17 @@ class TestTheSummary(_RecordsTest):
         self.scan_round(1)
         self.wt.refuse = True
         self.assertIsNone(records.commit_summary('build', _PLAN, module=None))
+
+    def test_a_summary_already_committed_keeps_its_path(self) -> None:
+        # A resume finds it on the branch; the pull request still links
+        # it.
+        records = self.records()
+        self.scan_round(1)
+        self.wt.commit_ok = False
+        self.assertEqual(
+            records.commit_summary('build', _PLAN, module=None),
+            'docs/plans/demo-m0-security/README.md',
+        )
 
 
 if __name__ == '__main__':

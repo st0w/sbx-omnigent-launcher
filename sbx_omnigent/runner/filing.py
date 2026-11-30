@@ -22,8 +22,10 @@ from sbx_omnigent.runner.records.findings import (
     _FINDING_LABEL,
     _filed,
     _withheld,
+    campaign_line,
     finding_id,
     finding_marker,
+    summary_marker,
 )
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.render.issues import (
@@ -36,6 +38,7 @@ from sbx_omnigent.runner.render.issues import (
 )
 from sbx_omnigent.runner.stage_kinds import recorded_by_scan
 from sbx_omnigent.runner.triage import FindingTriage
+from sbx_omnigent.tracked_issues import TrackedIssue, find_issue
 
 
 class FindingFiler:
@@ -50,7 +53,11 @@ class FindingFiler:
         review order.
 
     :ivar filed: ``(url, title)`` of each issue filed for the current
-        module, which its pull request lists.
+        module, which its pull request lists. That includes the issues
+        an earlier attempt of this run filed before it stopped: on
+        2026-11-30 a resumed publish listed only the two summaries it
+        filed itself, and none of the 44 findings the first attempt
+        had.
     :ivar outcomes: What became of each finding, by positional id, for
         the module's security summary.
     :ivar blocking_summary_url: The issue naming unconcluded blocking
@@ -206,8 +213,8 @@ class FindingFiler:
         :param report_doc: Repo path of the full reviewer reports.
         """
         assert self._publish_repo is not None
-        seen = self.ctx.worktrees.issue_bodies_text(self._publish_repo)
-        if seen is None:
+        issues = self.ctx.worktrees.list_issues(self._publish_repo)
+        if issues is None:
             click.echo(
                 '[findings] could not read the issue tracker; filing '
                 'nothing rather than risking duplicates. The findings '
@@ -219,8 +226,9 @@ class FindingFiler:
         for rec in records:
             for index, finding in rec.filed_findings():
                 ident = finding_id(rec, index)
-                if finding_marker(ident) in seen:
-                    self.outcomes[ident] = _ALREADY_TRACKED
+                tracked = find_issue(issues, finding_marker(ident))
+                if tracked is not None:
+                    self._note_tracked(ident, tracked)
                     continue
                 verdict = self._triage.dispositions.get(ident)
                 if verdict is not None and not verdict.files:
@@ -247,7 +255,9 @@ class FindingFiler:
                 else:
                     failed += 1
         if withheld:
-            self._file_triage_summary(withheld, report_doc)
+            self._file_triage_summary(
+                withheld, report_doc, kind='withheld', issues=issues
+            )
         if not raised:
             return
         if failed:
@@ -262,10 +272,63 @@ class FindingFiler:
                 f'issues — tracked for triage, nothing was changed.'
             )
 
+    def _note_tracked(self, ident: str, issue: TrackedIssue) -> None:
+        """
+        Record a finding the tracker already has.
+
+        :param ident: The finding's positional id.
+        :param issue: The issue carrying its marker. When an earlier
+            attempt of this run filed it, it is listed with this
+            module's issues; an earlier run's is only noted.
+        """
+        if campaign_line(self.ctx.run_id) in issue.body:
+            self.outcomes[ident] = _filed(issue.url)
+            self.filed.append((issue.url, issue.title))
+        else:
+            self.outcomes[ident] = _ALREADY_TRACKED
+
+    def _file_summary(
+        self,
+        issues: list[TrackedIssue],
+        marker: str,
+        issue: tuple[str, str],
+        listed_as: str,
+    ) -> str | None:
+        """
+        File one of a module's summary issues, unless it already is.
+
+        :param issues: The tracker's issues, read before filing.
+        :param marker: The summary's :func:`summary_marker`.
+        :param issue: Its ``(title, body)``.
+        :param listed_as: How the pull request lists it.
+        :returns: Its URL, an earlier attempt's when that filed it, or
+            ``None`` when it could not be filed.
+        """
+        assert self._publish_repo is not None
+        tracked = find_issue(issues, marker)
+        if tracked is not None:
+            click.echo(
+                f'[findings] {listed_as} was filed by an earlier attempt '
+                f'of this run: {tracked.url}'
+            )
+            url: str | None = tracked.url
+        else:
+            title, body = issue
+            url = self.ctx.worktrees.create_issue(
+                self._publish_repo, title=title, body=f'{body}\n\n{marker}',
+                labels=(_FINDING_LABEL,),
+            )
+        if url:
+            self.filed.append((url, listed_as))
+        return url
+
     def _file_triage_summary(
         self,
         withheld: list[tuple[ReviewRecord, str, str, Disposition]],
         report_doc: str | None,
+        *,
+        kind: str,
+        issues: list[TrackedIssue],
     ) -> None:
         """
         One issue naming every finding the gate kept out, and why.
@@ -276,18 +339,19 @@ class FindingFiler:
 
         :param withheld: ``(record, id, text, disposition)`` each.
         :param report_doc: Repo path of the full reviewer reports.
+        :param kind: Which summary, for its :func:`summary_marker`:
+            ``withheld`` or ``withheld-blocking``.
+        :param issues: The tracker's issues, read before filing.
         """
-        assert self._publish_repo is not None
         chunk = withheld[0][0].chunk or self.ctx.run_id
-        title, body = render_triage_summary(
-            withheld, chunk=chunk, report_doc=report_doc,
+        self._file_summary(
+            issues,
+            summary_marker(self.ctx.run_id, chunk, kind),
+            render_triage_summary(
+                withheld, chunk=chunk, report_doc=report_doc,
+            ),
+            f'[{chunk}] triage summary',
         )
-        url = self.ctx.worktrees.create_issue(
-            self._publish_repo, title=title, body=body,
-            labels=(_FINDING_LABEL,),
-        )
-        if url:
-            self.filed.append((url, f'[{chunk}] triage summary'))
         click.echo(
             f'[findings] withheld {len(withheld)} finding(s) — '
             f'{verdict_tally(withheld)}; summarised in one issue with the '
@@ -321,8 +385,8 @@ class FindingFiler:
         reports = self._triage.pending_blocking_reports()
         if not reports:
             return
-        seen = self.ctx.worktrees.issue_bodies_text(self._publish_repo)
-        if seen is None:
+        issues = self.ctx.worktrees.list_issues(self._publish_repo)
+        if issues is None:
             click.echo(
                 '[findings] could not read the issue tracker; filing no '
                 'blocking claims rather than risking duplicates. They '
@@ -330,7 +394,7 @@ class FindingFiler:
             )
             return
         to_file, withheld, unconcluded = self._sort_blocking_claims(
-            reports, seen
+            reports, issues
         )
         for rec, ident, claim in to_file:
             title, body = render_blocking_issue(
@@ -347,9 +411,12 @@ class FindingFiler:
         for _rec, ident, _claim, verdict in withheld:
             self.outcomes[ident] = _withheld(verdict)
         if withheld:
-            self._file_triage_summary(withheld, report_doc)
+            self._file_triage_summary(
+                withheld, report_doc, kind='withheld-blocking',
+                issues=issues,
+            )
         if unconcluded:
-            self._file_blocking_summary(unconcluded, report_doc)
+            self._file_blocking_summary(unconcluded, report_doc, issues)
         if to_file:
             click.echo(
                 f'[findings] filed {len(to_file)} blocking claim(s) that '
@@ -357,7 +424,9 @@ class FindingFiler:
             )
 
     def _sort_blocking_claims(
-        self, reports: list[tuple[ReviewRecord, str]], seen: str
+        self,
+        reports: list[tuple[ReviewRecord, str]],
+        issues: list[TrackedIssue],
     ) -> tuple[
         list[tuple[ReviewRecord, str, str]],
         list[tuple[ReviewRecord, str, str, Disposition]],
@@ -367,7 +436,7 @@ class FindingFiler:
         Sort verified blocking claims by what happens to each.
 
         :param reports: ``(record, report)`` for each BLOCKING vote.
-        :param seen: Every issue body already in the tracker.
+        :param issues: Every issue already in the tracker.
         :returns: ``(to_file, withheld, unconcluded)`` — claims that
             still reproduce, claims a verdict kept out with its reason,
             and the votes whose report got no conclusion at all.
@@ -386,8 +455,9 @@ class FindingFiler:
                 # neither files, and neither is news to anyone.
                 if verdict is None:
                     continue
-                if finding_marker(ident) in seen:
-                    self.outcomes[ident] = _ALREADY_TRACKED
+                tracked = find_issue(issues, finding_marker(ident))
+                if tracked is not None:
+                    self._note_tracked(ident, tracked)
                     continue
                 if verdict.files:
                     to_file.append((rec, ident, claim))
@@ -396,7 +466,10 @@ class FindingFiler:
         return to_file, withheld, unconcluded
 
     def _file_blocking_summary(
-        self, unconcluded: list[ReviewRecord], report_doc: str | None
+        self,
+        unconcluded: list[ReviewRecord],
+        report_doc: str | None,
+        issues: list[TrackedIssue],
     ) -> None:
         """
         One issue naming every blocking report nobody concluded on.
@@ -405,19 +478,17 @@ class FindingFiler:
 
         :param unconcluded: The votes whose reports got no conclusion.
         :param report_doc: Repo path of the full reviewer reports.
+        :param issues: The tracker's issues, read before filing.
         """
-        assert self._publish_repo is not None
         chunk = unconcluded[0].chunk or self.ctx.run_id
-        title, body = render_blocking_summary(
-            unconcluded, chunk=chunk, report_doc=report_doc,
+        self.blocking_summary_url = self._file_summary(
+            issues,
+            summary_marker(self.ctx.run_id, chunk, 'unconcluded-blocking'),
+            render_blocking_summary(
+                unconcluded, chunk=chunk, report_doc=report_doc,
+            ),
+            f'[{chunk}] blocking reports summary',
         )
-        url = self.ctx.worktrees.create_issue(
-            self._publish_repo, title=title, body=body,
-            labels=(_FINDING_LABEL,),
-        )
-        self.blocking_summary_url = url
-        if url:
-            self.filed.append((url, f'[{chunk}] blocking reports summary'))
         click.echo(
             f'[findings] {len(unconcluded)} blocking report(s) were not '
             f'concluded on; summarised in one issue.'
