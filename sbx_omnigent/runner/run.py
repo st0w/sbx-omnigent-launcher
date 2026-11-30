@@ -32,7 +32,6 @@ Node kinds (derived from a stage):
 
 from __future__ import annotations
 
-import concurrent.futures
 import contextlib
 import threading
 from collections.abc import Callable, Sequence
@@ -68,7 +67,7 @@ from sbx_omnigent.runner.limits import (
     _DEFAULT_MAX_ROUNDS,
     _MAX_PARALLEL_NODES,
 )
-from sbx_omnigent.runner.lineage import review_target, seed_from
+from sbx_omnigent.runner.parallel import ParallelNodes
 from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
@@ -76,6 +75,7 @@ from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.plan_approval.source import SessionApproval
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import _CHECK_COMPLETE
+from sbx_omnigent.runner.provision import Provisioner
 from sbx_omnigent.runner.publish import Publisher
 from sbx_omnigent.runner.reader_turns import ReaderTurns
 from sbx_omnigent.runner.records.results import (
@@ -182,12 +182,11 @@ class PipelineRunner:
         #: workers of a parallel stage read this before booting a VM or
         #: driving a turn, and stop instead.
         self._interrupted = threading.Event()
-        self._bindings: list[dict[str, str]] = []
         #: Guards run bookkeeping while nodes of one stage run at the
-        #: same time (see :meth:`_parallel`). Most individual mutations
-        #: are atomic under CPython; the state SNAPSHOT is not — it
-        #: walks the session list and the node map, so an append from
-        #: another node mid-walk raises "changed size during
+        #: same time (see :class:`ParallelNodes`). Most individual
+        #: mutations are atomic under CPython; the state SNAPSHOT is not
+        #: — it walks the session list and the node map, so an append
+        #: from another node mid-walk raises "changed size during
         #: iteration". Re-entrant because the guarded paths nest:
         #: creating a session saves state, and so does stage completion.
         self._lock = threading.RLock()
@@ -219,6 +218,9 @@ class PipelineRunner:
         self._capture = TurnCapture(
             self._ctx, registry=self._registry, harness=self._harness
         )
+        self._parallel = ParallelNodes(
+            interrupted=self._interrupted, capture=self._capture
+        )
         self._notes = FailureNotes(
             self._ctx, registry=self._registry, keep=keep
         )
@@ -246,6 +248,10 @@ class PipelineRunner:
             save_state=self._save_state,
         )
         self._forfeits = Forfeits(self._ctx)
+        self._provisioner = Provisioner(
+            self._ctx, driver=self._driver, forfeits=self._forfeits,
+            disposal=self._disposal, resume=resume,
+        )
         self._judge = JudgeStage(
             self._ctx,
             progress=self._progress,
@@ -436,7 +442,7 @@ class PipelineRunner:
             self._load_state()
         if self._config.task:
             return self._drive_to_completion()
-        return self._provision_only()
+        return self._provisioner.run()
 
     # ── run-to-completion ─────────────────────────────────────────
 
@@ -680,74 +686,6 @@ class PipelineRunner:
                 f'to {self._wt.metrics_path(self._run_id)}.'
             )
 
-    def _parallel(
-        self, label: str, nodes: list[tuple[str, Callable[[], None]]]
-    ) -> None:
-        """
-        Drive independent nodes of one stage at the same time.
-
-        Falls through to a plain call for a single node, so a pipeline
-        that declares no parallelism runs exactly as it did.
-
-        EVERY node is awaited even after one fails. Returning early
-        would leave the others driving turns in microVMs nothing is
-        tracking any more — orphaned guests are the most expensive
-        failure this launcher has, and a slow clean failure beats a
-        fast dirty one. The first failure observed is the one raised;
-        the rest are reported so a run that lost two nodes does not
-        look like it lost one.
-
-        :param label: Stage id, used to name the worker threads.
-        :param nodes: ``(node_id, thunk)`` pairs to drive.
-        :raises BaseException: The first failure any node raised.
-        """
-        if len(nodes) < 2:
-            for _node_id, run in nodes:
-                run()
-            return
-        click.echo(
-            f'[parallel] {label}: driving '
-            f'{", ".join(n for n, _ in nodes)} at the same time.'
-        )
-        failures: list[tuple[str, BaseException]] = []
-        pool = concurrent.futures.ThreadPoolExecutor(
-            max_workers=min(len(nodes), _MAX_PARALLEL_NODES),
-            thread_name_prefix=f'node-{label}',
-        )
-        interrupted = False
-        try:
-            futures = {
-                pool.submit(run): node_id
-                for node_id, run in nodes
-            }
-            for future in concurrent.futures.as_completed(futures):
-                try:
-                    future.result()
-                except BaseException as exc:
-                    failures.append((futures[future], exc))
-        except KeyboardInterrupt:
-            # Only this thread sees Ctrl-C. Waiting for the workers here
-            # meant waiting out every turn in the stage, up to the turn
-            # timeout, before anything stopped. Stop now: keep what each
-            # turn was doing, start nothing new, and leave the VMs to
-            # teardown, which runs as this propagates.
-            interrupted = True
-            self._interrupted.set()
-            click.echo(
-                f'[interrupt] {label}: stopping now, without waiting for '
-                f'the turns still running.',
-                err=True,
-            )
-            self._capture.interrupted()
-            raise
-        finally:
-            pool.shutdown(wait=not interrupted, cancel_futures=interrupted)
-        if not failures:
-            return
-        for node_id, exc in failures[1:]:
-            click.echo(f'[parallel] {label}: {node_id} also failed: {exc}')
-        raise failures[0][1]
-
     def _exec_top_level(self, stage: pipeline.PipelineStage) -> None:
         """
         Run a top-level stage; a blocked review may forfeit a candidate.
@@ -870,109 +808,6 @@ class PipelineRunner:
         click.echo(f'[resume] skipping {stage.id} (already complete)')
         return True
 
-    # ── provision-only ────────────────────────────────────────────
-
-    def _provision_only(self) -> RunResult:
-        """
-        Provision every node's worktree + session; keep the VMs up.
-
-        Drives no turns and commits nothing — it stands the topology up
-        so a human/coordinator can drive it. Branch handoffs (``from``/
-        ``needs`` inheritance) are seeded at provision time, so an
-        un-driven upstream seeds from the base; drive top-to-bottom.
-
-        :returns: A ``'provisioned'`` :class:`RunResult` with
-            :attr:`RunResult.bindings`.
-        :raises Exception: Re-raised after tearing down a partial
-            provisioning.
-        """
-        try:
-            for stage in self._config.stages:
-                self._provision_stage(stage)
-        except Exception:
-            self._disposal.teardown(preserve_run=True)
-            raise
-        return RunResult(
-            run_id=self._run_id,
-            status='provisioned',
-            nodes=dict(self._nodes),
-            bindings=list(self._bindings),
-        )
-
-    def _provision_stage(self, stage: pipeline.PipelineStage) -> None:
-        if stage.parallel:
-            for sub in stage.parallel:
-                self._provision_stage(sub)
-            return
-        kind = stage_kind(stage)
-        if kind == 'writer':
-            self._provision_node(stage, 'writer', 'rw')
-        elif kind == 'reader':
-            self._provision_node(stage, 'reader', 'ro')
-        elif kind == 'check':
-            self._provision_node(stage, 'check', 'ro')
-        elif kind == 'scan':
-            # A scan runs on a fresh clone of what ships, cut when the
-            # scan runs; there is nothing to stand up in advance.
-            return
-        elif kind == 'review':
-            target_wt = self._nodes[review_target(stage, self._nodes)].worktree
-            assert target_wt is not None
-            for reviewer in stage.run:
-                label = f'{stage.id}-{reviewer}'
-                session = self._driver.create(
-                    reviewer, target_wt, 'ro', label
-                )
-                self._bind(label, reviewer, session, target_wt, 'ro')
-            self._nodes[stage.id] = NodeResult(stage.id, 'review')
-        else:  # judge
-            candidates = self._forfeits.judge_candidates(stage)
-            if not candidates:
-                return
-            wt = self._wt.create_judge_worktree(
-                self._run_id, stage.id, candidates,
-                replace=self._resume,
-            )
-            session = self._driver.create(
-                stage.run[0], wt, 'ro', stage.id
-            )
-            self._nodes[stage.id] = NodeResult(
-                stage.id, 'judge', worktree=wt, session=session
-            )
-            self._bind(stage.id, stage.run[0], session, wt, 'ro')
-
-    def _provision_node(
-        self, stage: pipeline.PipelineStage, kind: str, mode: str
-    ) -> None:
-        agent = stage.run[0]
-        wt = self._wt.create_node_worktree(
-            self._run_id, stage.id, from_node=seed_from(stage, self._nodes),
-            replace=self._resume,
-        )
-        session = self._driver.create(agent, wt, mode, stage.id)
-        branch = (
-            self._wt.node_branch(self._run_id, stage.id)
-            if kind == 'writer'
-            else None
-        )
-        self._nodes[stage.id] = NodeResult(
-            stage.id, kind, branch=branch, worktree=wt, session=session
-        )
-        self._bind(stage.id, agent, session, wt, mode)
-
-    def _bind(
-        self, node: str, agent: str, session: str, worktree: str, mode: str
-    ) -> None:
-        self._bindings.append(
-            {
-                'node': node,
-                'agent': agent,
-                'session': session,
-                'worktree': worktree,
-                'mode': mode,
-            }
-        )
-
     # ── node executors ────────────────────────────────────────────
 
     def _redrive_writer(
@@ -994,16 +829,7 @@ class PipelineRunner:
             stage_id, findings, message=message, instruction=instruction
         )
 
-
-    # ── wiring helpers ────────────────────────────────────────────
-
-
-
-    # ── session + turn plumbing ───────────────────────────────────
-
-    # ── instruction composition ───────────────────────────────────
-
-    # ── publish + teardown ────────────────────────────────────────
+    # ── publish ───────────────────────────────────────────────────
 
     def _resolve_publish_node(self) -> str | None:
         want = self._config.publish.branch

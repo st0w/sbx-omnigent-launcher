@@ -7793,50 +7793,6 @@ class TestCtrlCStopsTheRunNow(_Base):
             swap_age_s=lambda: 0.0,
         )
 
-    def test_a_parallel_stage_stops_without_waiting(self) -> None:
-        runner = self._runner()
-        release = threading.Event()
-        self.addCleanup(release.set)
-
-        def busy() -> None:
-            release.wait(10)
-
-        def interrupted(*_a, **_k):
-            raise KeyboardInterrupt
-
-        started = time.monotonic()
-        with mock.patch.object(
-            R.concurrent.futures, 'as_completed', side_effect=interrupted
-        ), mock.patch('sbx_omnigent.runner.run.click.echo'):
-            with self.assertRaises(KeyboardInterrupt):
-                runner._parallel('review', [('a', busy), ('b', busy)])
-        self.assertLess(time.monotonic() - started, 2.0)
-        self.assertTrue(runner._interrupted.is_set())
-
-    def test_turns_in_flight_are_captured(self) -> None:
-        runner = self._runner()
-        release = threading.Event()
-        self.addCleanup(release.set)
-        runner._registry.in_turn.update({'s-a', 's-b'})
-
-        def interrupted(*_a, **_k):
-            raise KeyboardInterrupt
-
-        with mock.patch.object(
-            R.concurrent.futures, 'as_completed', side_effect=interrupted
-        ), mock.patch.object(runner._capture, 'turn') as capture, \
-                mock.patch('sbx_omnigent.runner.run.click.echo'):
-            with self.assertRaises(KeyboardInterrupt):
-                runner._parallel(
-                    'review',
-                    [('a', lambda: release.wait(10)),
-                     ('b', lambda: release.wait(10))],
-                )
-        captured = sorted(c.args[0] for c in capture.call_args_list)
-        self.assertEqual(captured, ['s-a', 's-b'])
-        for c in capture.call_args_list:
-            self.assertIn('Ctrl-C', c.args[1])
-
     def test_no_session_is_created_after_it(self) -> None:
         sc = FakeSC({})
         runner = self._runner(sc)

@@ -13,7 +13,6 @@ import contextlib
 import functools
 import threading
 import time
-from collections.abc import Callable
 
 import click
 
@@ -28,6 +27,7 @@ from sbx_omnigent.runner.limits import (
     _REVIEW_TURN_ATTEMPTS,
 )
 from sbx_omnigent.runner.lineage import review_target
+from sbx_omnigent.runner.parallel import Parallel
 from sbx_omnigent.runner.parsing.text import _excerpt, _printable
 from sbx_omnigent.runner.parsing.verdicts import _UNVERIFIED, _review_done
 from sbx_omnigent.runner.records.results import NodeResult
@@ -42,10 +42,6 @@ from sbx_omnigent.swarm_session import (
     SwarmRunnerUnavailable,
     SwarmSessionError,
 )
-
-#: Runs named callables side by side and waits for all of them; see
-#: ``PipelineRunner._parallel``.
-Parallel = Callable[[str, list[tuple[str, Callable[[], None]]]], None]
 
 
 class ReviewStage:
@@ -105,7 +101,7 @@ class ReviewStage:
         One reviewer's whole turn: boot, review, vote, hand the VM back.
 
         Extracted so a stage's reviewers can run at the same time (see
-        ``PipelineRunner._parallel``). They never needed ordering — each
+        :class:`ParallelNodes`). They never needed ordering — each
         mounts the same branch read-only and votes independently — and
         running them in series made an increment wait through six
         reviewer turns end to end.
