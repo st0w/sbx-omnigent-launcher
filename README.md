@@ -408,7 +408,8 @@ so the server's per-sandbox limits do not reach it), and publishes only on exit 
 executes on the host. Add **`verify.demo`** and a second (hermetic) command runs
 in the same sandbox, with its output becoming the PR's **proof the thing runs** —
 alongside the test transcript and links to the design and the planning session. A shortfall loops back to the writer that produced the
-branch, which may add tests but not weaken existing ones. See
+branch, which may add tests but not weaken existing ones. Set **`verify.user`**
+to run every gate step as an ordinary user your image creates, not root. See
 [Verification](./docs/PIPELINES.md#verification--the-one-check-the-orchestrator-makes-itself).
 
 ## Network policy

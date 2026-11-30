@@ -155,6 +155,21 @@ class TestAPassingGate(_GateTest):
         _result, ran = self.run_gate([_PASSED])
         self.assertEqual(ran.call_args.kwargs['image'], DEFAULT_HOST_IMAGE)
 
+    def test_it_runs_as_the_pipelines_gate_user(self) -> None:
+        cfg = self.config(_PIPELINE.replace(
+            '  coverage_min: 95\n', '  coverage_min: 95\n  user: gate\n',
+        ))
+        gate = self.gate(cfg)
+        with mock.patch.object(
+            verify, 'run_verification', return_value=_PASSED,
+        ) as ran:
+            gate.check('build', cfg.stages)
+        self.assertEqual(ran.call_args.kwargs['user'], 'gate')
+
+    def test_with_no_gate_user_it_keeps_the_image_default(self) -> None:
+        _result, ran = self.run_gate([_PASSED])
+        self.assertIsNone(ran.call_args.kwargs['user'])
+
     def test_without_an_operator_list_it_gets_the_default_egress(self) -> None:
         _result, ran = self.run_gate([_PASSED])
         self.assertEqual(ran.call_args.kwargs['egress'], DEFAULT_EGRESS_ALLOW)

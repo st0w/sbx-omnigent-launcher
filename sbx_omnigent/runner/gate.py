@@ -24,6 +24,7 @@ from sbx_omnigent.runner.prompts.writer import (
 )
 from sbx_omnigent.runner.redrive import RedriveWriter
 from sbx_omnigent.runner.stage_kinds import stage_kind
+from sbx_omnigent.verify_spec import VerifySpec
 
 #: Stage kinds that check a writer's branch, and so run again after a
 #: verify-gate fix changes it (see :meth:`VerifyGate.rechecks_after`).
@@ -131,7 +132,7 @@ class VerifyGate:
         return None
 
     def _run(
-        self, winner: str, spec: pipeline.VerifySpec
+        self, winner: str, spec: VerifySpec
     ) -> verify.VerifyOutcome:
         """
         Cut a clean clone of *winner*'s branch and verify it.
@@ -188,6 +189,7 @@ class VerifyGate:
             # way it gets any.
             cpus=spec.cpus,
             memory=spec.memory,
+            user=spec.user,
             timeout_s=spec.timeout_s,
         )
 
@@ -200,7 +202,7 @@ class VerifyGate:
 
     def findings(
         self,
-        spec: pipeline.VerifySpec,
+        spec: VerifySpec,
         outcome: verify.VerifyOutcome,
         winner: str = 'gate',
     ) -> str:

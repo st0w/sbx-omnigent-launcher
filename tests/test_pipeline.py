@@ -375,44 +375,12 @@ class TestLoadPipeline(_Base):
         self.assertEqual(cfg.verify.timeout_s, 2400.0)
         self.assertIn('{coverage_min}', cfg.verify.command)
 
-    def test_verify_threshold_is_substituted_not_formatted(self) -> None:
-        # A real shell command is full of braces (${VAR}, awk),
-        # str.format would corrupt or raise on them.
-        spec = P.VerifySpec(
-            command="cov --min {coverage_min} && awk '{print $1}' f",
-            coverage_min=95.0,
-        )
-        self.assertEqual(
-            spec.rendered(), "cov --min 95 && awk '{print $1}' f"
-        )
-
-    def test_threshold_survives_brace_heavy_commands(self) -> None:
-        # The reason substitution is a literal replace: real commands
-        # carry shell and JSON braces that str.format would corrupt or
-        # raise on. Go has no threshold flag at all, so it compares the
-        # number in awk; a jest threshold IS json.
-        cases = {
-            "awk '/^total:/ {if ($3+0 < {coverage_min}) exit 1}'":
-                "awk '/^total:/ {if ($3+0 < 95) exit 1}'",
-            'jest --coverageThreshold=\'{"global":{"lines":'
-            "{coverage_min}}}'":
-                'jest --coverageThreshold=\'{"global":{"lines":95}}\'',
-        }
-        for command, want in cases.items():
-            with self.subTest(command=command):
-                spec = P.VerifySpec(command=command, coverage_min=95.0)
-                self.assertEqual(spec.rendered(), want)
-
     def test_a_gate_without_a_threshold_is_valid(self) -> None:
         # Tests-really-pass is the core value; no coverage tool.
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         cfg = self._load(base + 'verify:\n  command: make check\n')
         self.assertIsNone(cfg.verify.coverage_min)
         self.assertEqual(cfg.verify.rendered(), 'make check')
-
-    def test_verify_threshold_keeps_a_fractional_value(self) -> None:
-        spec = P.VerifySpec(command='c {coverage_min}', coverage_min=99.5)
-        self.assertEqual(spec.rendered(), 'c 99.5')
 
     def test_verify_command_required(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'

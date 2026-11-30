@@ -89,6 +89,8 @@ verify:                    # optional — the mechanical gate run before publish
   image: ghcr.io/omnigent-ai/omnigent-host:v0.20.0  # optional — pin the gate's VM
                            #   to the image your agents use (default: `:latest`;
                            #   not allowed with `image:`, which the gate boots)
+  user: gate               # optional — the ordinary user every gate step runs as
+                           #   (default: the image's, root). See "The gate user"
 # task/acceptance/context each accept a *_file variant (task_file:, acceptance_file:,
 # context_file:) that reads the text from a path relative to this yaml — pick ONE
 # of the pair. See "Text from a file" below.
@@ -1619,6 +1621,41 @@ within its own round cap. Writers, judges and readers don't run again: they
 produce work rather than check it, and re-running a judge could change which
 branch ships. Neither do stages that check a different branch, such as the
 other candidate's review in a race.
+
+**The gate user.** By default every gate step runs as the image's default
+user, root. `verify.user` names an ordinary user instead, and every step runs
+as that user (`sbx exec -u`), `verify.setup` and `demo` included:
+
+```yaml
+verify:
+  user: gate               # image.setup creates it, with a home directory
+  command: make check
+```
+
+Set it whenever your image can provide such a user:
+
+- **Least privilege.** The gate runs code an agent has just written, and an
+  ordinary user is all it needs.
+- **Root tests something else.** Root skips file-permission checks, and code
+  takes root-only branches under it. CI and production don't run as root. For
+  example, a Postgres test fixture that sees root starts the cluster as
+  `postgres`, which can't read the branch's copy under `/root`.
+
+The rules:
+
+- **The image must create the user, with a home directory.** Each step copies
+  the branch to `$HOME/omni-verify`, so that copy must be the user's own.
+- **Anything the steps need must work for that user**: tools installed under
+  `/root` don't.
+- **A plain username only**: lowercase letters, digits, `_` and `-`, starting
+  with a letter or `_`, up to 32 characters. A uid, a `user:group` pair, `root`
+  and `0` are refused when the pipeline loads.
+- **`verify:` refuses keys it doesn't know**, so a misspelt `user` stops the
+  run at load rather than running the gate as root.
+- **A step that can't run as the user is the gate's own failure, not the
+  branch's.** Examples: a user the image lacks, or a branch copy the user
+  can't read. It stops before the setup marker, so the run stops, and no
+  writer is sent back to fix it.
 
 ### Declared egress
 
