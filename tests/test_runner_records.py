@@ -42,6 +42,31 @@ class TestJudgePickRecordsTheField(unittest.TestCase):
         self.assertEqual(pick.forfeited, (('impl-c', 'review-c', 2),))
 
 
+class TestTheCandidatesThatDoNotShip(unittest.TestCase):
+    def test_a_judged_pick_names_the_one_not_selected(self) -> None:
+        pick = JudgePick(
+            chunk='m1', stage='pick', candidates=('impl-a', 'impl-b'),
+            selected='impl-a', stated='impl-a',
+        )
+        self.assertEqual(pick.losers, {'impl-b'})
+
+    def test_a_withdrawn_candidate_is_one(self) -> None:
+        # A withdrawn candidate is not among those judged.
+        pick = JudgePick(
+            chunk='m1', stage='pick', candidates=('impl-b',),
+            selected='impl-b', stated=None,
+            forfeited=(('impl-a', 'review-a', 3),), uncontested=True,
+        )
+        self.assertEqual(pick.losers, {'impl-a'})
+
+    def test_the_winner_never_is(self) -> None:
+        pick = JudgePick(
+            chunk='m1', stage='pick', candidates=('impl-a', 'impl-a'),
+            selected='impl-a', stated='impl-a',
+        )
+        self.assertEqual(pick.losers, frozenset())
+
+
 class TestReviewRecordCarriesTheSections(unittest.TestCase):
     """
     The sections survive a resume, and their absence is not a failure.

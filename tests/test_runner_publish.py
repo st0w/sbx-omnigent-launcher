@@ -149,7 +149,7 @@ class TestPublishingAModule(_PublishTest):
         self.records.commit_plan.assert_called_once_with(
             'm1-build', 'docs/plans/mods-m1.md', '# m1 plan',
         )
-        self.ledger.record_referrals.assert_called_once_with('m1', [])
+        self.ledger.record_referrals.assert_called_once_with('m1', [], [])
         self.ledger.commit.assert_called_once_with('m1-build', [_M0, _M1])
         self.records.commit_planning_session.assert_called_once_with(
             'm1-build', 'docs/plans/mods-m1.md', module=_M1,

@@ -66,6 +66,20 @@ class JudgePick:
         """Whether the published winner is the one the judge named."""
         return self.stated == self.selected
 
+    @property
+    def losers(self) -> frozenset[str]:
+        """
+        Every candidate whose code does not ship.
+
+        The judged candidates other than the winner, and the ones
+        withdrawn before judging, which are not among *candidates*.
+
+        :returns: Their node ids.
+        """
+        beaten = set(self.candidates) - {self.selected}
+        withdrawn = {cand for cand, _review, _rounds in self.forfeited}
+        return frozenset(beaten | withdrawn)
+
     def as_dict(self) -> dict:
         """:returns: A JSON-serializable form for the run state."""
         return {

@@ -18,6 +18,7 @@ from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.parsing.decisions import parse_decisions_doc
 from sbx_omnigent.runner.paths import decisions_ledger_path
 from sbx_omnigent.runner.prompts.review import _REVIEW_SETTLED
+from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from tests.support.ledger import (
     CAMPAIGN,
@@ -47,7 +48,7 @@ class _LedgerTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         echo = mock.patch.object(click, 'echo')
-        echo.start()
+        self.echo = echo.start()
         self.addCleanup(echo.stop)
         self.wt = FakeWorktrees()
 
@@ -97,6 +98,87 @@ class TestRecordingReferrals(_LedgerTest):
         ledger = self.ledger()
         ledger.record_referrals(None, [_review('x')])
         self.assertEqual(ledger.referrals, [])
+
+
+#: [m0]'s judge picked ``m0-impl-a`` over ``m0-impl-b``.
+_PICK = JudgePick(
+    chunk='m0', stage='m0-pick', candidates=('m0-impl-a', 'm0-impl-b'),
+    selected='m0-impl-a', stated='m0-impl-a',
+)
+
+
+def _review_of(target: str | None, *later: str) -> ReviewRecord:
+    return ReviewRecord(
+        chunk='m0', stage='m0-review', reviewer='sec', round_no=1,
+        verdict='APPROVED', later_increment=later, target=target,
+    )
+
+
+class TestOnlyShippedCodeIsReferred(_LedgerTest):
+    def recorded(self, *reviews: ReviewRecord) -> list[tuple[str, str]]:
+        ledger = self.ledger()
+        ledger.record_referrals('m0', list(reviews), [_PICK])
+        return ledger.referrals
+
+    def test_a_review_of_the_losing_candidate_is_left_out(self) -> None:
+        # The 2026-11-30 case: the note described code that never
+        # shipped, at lines that were imports in the code that did.
+        self.assertEqual(self.recorded(
+            _review_of('m0-impl-b', 'lookups are linear scans'),
+        ), [])
+
+    def test_a_review_of_the_winner_is_kept(self) -> None:
+        self.assertEqual(self.recorded(
+            _review_of('m0-impl-a', 'pagination belongs to [m1]'),
+        ), [('m0', 'pagination belongs to [m1]')])
+
+    def test_a_review_after_selection_is_kept(self) -> None:
+        # A refactor of the winner is the code that ships.
+        self.assertEqual(self.recorded(
+            _review_of('m0-refactor', 'retention belongs to [m2]'),
+        ), [('m0', 'retention belongs to [m2]')])
+
+    def test_a_review_of_an_unknown_candidate_is_kept(self) -> None:
+        self.assertEqual(self.recorded(
+            _review_of(None, 'retention belongs to [m2]'),
+        ), [('m0', 'retention belongs to [m2]')])
+
+    def test_a_note_raised_against_both_is_kept_once(self) -> None:
+        self.assertEqual(self.recorded(
+            _review_of('m0-impl-b', 'pagination belongs to [m1]'),
+            _review_of('m0-impl-a', 'pagination belongs to [m1]'),
+        ), [('m0', 'pagination belongs to [m1]')])
+
+    def test_a_withdrawn_candidate_s_review_is_left_out(self) -> None:
+        ledger = self.ledger()
+        withdrawn = JudgePick(
+            chunk='m0', stage='m0-pick', candidates=('m0-impl-a',),
+            selected='m0-impl-a', stated=None,
+            forfeited=(('m0-impl-b', 'm0-review-b', 3),), uncontested=True,
+        )
+        ledger.record_referrals(
+            'm0', [_review_of('m0-impl-b', 'x belongs to [m1]')],
+            [withdrawn],
+        )
+        self.assertEqual(ledger.referrals, [])
+
+    def test_without_a_judge_every_review_counts(self) -> None:
+        ledger = self.ledger()
+        ledger.record_referrals(
+            'm0', [_review_of('m0-impl-b', 'x belongs to [m1]')]
+        )
+        self.assertEqual(ledger.referrals, [('m0', 'x belongs to [m1]')])
+
+    def test_the_run_says_what_it_left_out(self) -> None:
+        self.recorded(
+            _review_of('m0-impl-b', 'lookups are linear scans'),
+            _review_of('m0-impl-a', 'pagination belongs to [m1]'),
+        )
+        said = ' '.join(str(c.args[0]) for c in self.echo.call_args_list)
+        self.assertIn(
+            'left 1 observation(s) out of the decisions ledger: they were '
+            'raised only against m0-impl-b', said,
+        )
 
 
 class TestWhatEachReaderIsShown(_LedgerTest):

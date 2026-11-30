@@ -863,7 +863,10 @@ accident. Three things are threaded deliberately:
   reviewers' referrals at the end, and leaves everything already there, your
   own edits included, byte for byte. A module whose sections are already there
   (a resume, say) adds nothing. The next run reads both the decisions and the
-  referrals back, so every later planner sees every earlier module's.
+  referrals back, so every later planner sees every earlier module's. Only
+  reviews of code that ships can refer anything on: a review of a candidate the
+  judge did not pick, or of one withdrawn before judging, describes code no
+  later module will see, so the run leaves its referrals out and says so.
 
 Decisions you already know before the run starts belong in the shared brief
 (`task_file`) instead — the ledger is for what emerges *during* a module.
