@@ -86,6 +86,7 @@ from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH_ASK,
 )
 from sbx_omnigent.runner.prompts.policy import tests_only_instruction
+from sbx_omnigent.runner.prompts.review import _REVIEW_MOUNT
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
     finding_id,
@@ -101,9 +102,7 @@ from sbx_omnigent.runner.resume import (
 from sbx_omnigent.runner.session_driver import _AGY_TASK_FILE
 from sbx_omnigent.runner.stage_kinds import stage_kind, writer_is_terminal
 from sbx_omnigent.runner.stages.judge import retry_instruction
-from sbx_omnigent.runner.state import (
-    RUN_STATE_VERSION,
-)
+from sbx_omnigent.runner.state import RUN_STATE_VERSION
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
     SwarmSessionError,
@@ -800,7 +799,7 @@ class TestAnUnverifiedReviewGoesBackToTheReviewers(_Base):
         r._nodes['refactor'] = R.NodeResult(
             'refactor', 'writer', branch='b/refactor'
         )
-        msg = r._review_instruction(r._stage_by_id['review-r'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-r'])
         self.assertIn('VERDICT: UNVERIFIED', msg)
 
     def test_the_verdict_nudge_offers_it(self) -> None:
@@ -1309,7 +1308,7 @@ class TestAContractCheck(_Base):
 
     def test_its_turn_says_the_mount_is_read_only(self) -> None:
         _r, sc, _wt = self._go()
-        self.assertIn(R._REVIEW_MOUNT, sc.message_for_label('check'))
+        self.assertIn(_REVIEW_MOUNT, sc.message_for_label('check'))
 
     def test_its_turn_carries_the_unattended_rules(self) -> None:
         _r, sc, _wt = self._go()
@@ -6396,7 +6395,7 @@ class TestTheIncrementBoundsEveryRole(_Base):
     ) -> None:
         r = self._runner()
         stage = r._stage_by_id['review-a']
-        self.assertIn('[identities]', r._review_instruction(stage))
+        self.assertIn('[identities]', r._review_turns.instruction(stage))
         self.assertIn(
             '[identities]',
             r._judge.instruction(
@@ -6408,7 +6407,7 @@ class TestTheIncrementBoundsEveryRole(_Base):
 
     def test_a_later_increment_s_work_is_not_blocking(self) -> None:
         r = self._runner()
-        msg = r._review_instruction(r._stage_by_id['review-a'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-a'])
         self.assertIn('BELONGING TO A LATER INCREMENT', msg)
         self.assertIn('do not hold the gate for it', msg)
 
@@ -6416,7 +6415,7 @@ class TestTheIncrementBoundsEveryRole(_Base):
         # Without this half, "that file belongs to a later increment"
         # becomes a shield for something this change actually broke.
         r = self._runner()
-        msg = r._review_instruction(r._stage_by_id['review-a'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-a'])
         self.assertIn('INTRODUCED is', msg)
         self.assertIn('is not a shield', msg)
 
@@ -6467,7 +6466,7 @@ class TestTheIncrementBoundsEveryRole(_Base):
         r._progress.active_subtask = None
         stage = r._stage_by_id['review-a']
         self.assertEqual(r._briefing.chunk_preamble(), '')
-        self.assertNotIn('LATER INCREMENT', r._review_instruction(stage))
+        self.assertNotIn('LATER INCREMENT', r._review_turns.instruction(stage))
         self.assertNotIn('DEFERRED:', r._turns.fix_body('f'))
         self.assertNotIn(
             'STAYED INSIDE',
@@ -6515,7 +6514,7 @@ class TestSettledDecisionsReachTheReviewers(_Base):
         self,
     ) -> None:
         r = self._runner()
-        msg = r._review_instruction(r._stage_by_id['review-a'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-a'])
         self.assertIn(self._RULING, msg)
 
     def test_the_refactor_reviewer_is_told_too(self) -> None:
@@ -6526,7 +6525,7 @@ class TestSettledDecisionsReachTheReviewers(_Base):
         r._nodes['refactor'] = R.NodeResult(
             'refactor', 'writer', branch='b/refactor'
         )
-        msg = r._refactor_review_instruction(r._stage_by_id['review-r'])
+        msg = r._review_turns.refactor(r._stage_by_id['review-r'])
         self.assertIn(self._RULING, msg)
 
     def test_a_settled_decision_is_not_a_defence_for_a_defect(
@@ -6536,14 +6535,14 @@ class TestSettledDecisionsReachTheReviewers(_Base):
         # different failure: "a decision explains it" becomes a reason
         # to approve code that is actually wrong.
         r = self._runner()
-        msg = r._review_instruction(r._stage_by_id['review-a'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-a'])
         self.assertIn('not a defence for a defect', msg)
 
     def test_a_run_with_no_settled_decisions_says_nothing(self) -> None:
         # A dangling empty heading reads as "nothing was settled",
         # which is a claim; silence is not.
         r = self._runner(decisions=False)
-        msg = r._review_instruction(r._stage_by_id['review-a'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-a'])
         self.assertNotIn('not a defence for a defect', msg)
 
     def test_referrals_are_not_shown_to_reviewers_as_settled(
@@ -6555,7 +6554,7 @@ class TestSettledDecisionsReachTheReviewers(_Base):
         # would let a reviewer treat an open question as closed.
         r = self._runner()
         r._ledger.referrals = [('m3c', 'a reviewer wondered about pagination')]
-        msg = r._review_instruction(r._stage_by_id['review-a'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-a'])
         self.assertNotIn('wondered about pagination', msg)
 
 
@@ -11734,14 +11733,14 @@ class TestAReviewerIsToldHowToDisputeTheContract(_Base):
 
     def _implementation_review(self) -> str:
         r = self._runner(_COMPETE_REVIEWED)
-        return r._review_instruction(r._stage_by_id['review-a'])
+        return r._review_turns.instruction(r._stage_by_id['review-a'])
 
     def _refactor_review(self) -> str:
         r = self._runner(_JUDGE_REFACTOR)
         r._nodes['refactor'] = R.NodeResult(
             'refactor', 'writer', branch='b/refactor'
         )
-        return r._refactor_review_instruction(r._stage_by_id['review-r'])
+        return r._review_turns.refactor(r._stage_by_id['review-r'])
 
     def _surfaces(self):
         return {
@@ -11799,10 +11798,10 @@ class TestAReviewerIsAskedWhatTheSandboxStopped(_Base):
             'refactor', 'writer', branch='b/refactor'
         )
         return {
-            'implementation review': impl._review_instruction(
+            'implementation review': impl._review_turns.instruction(
                 impl._stage_by_id['review-a']
             ),
-            'refactor review': refactor._refactor_review_instruction(
+            'refactor review': refactor._review_turns.refactor(
                 refactor._stage_by_id['review-r']
             ),
         }
@@ -13990,7 +13989,7 @@ class TestAReviewerBuildsOnItsOwnDisk(_Base):
         r._nodes['refactor'] = R.NodeResult(
             'refactor', 'writer', branch='b/refactor'
         )
-        msg = r._review_instruction(r._stage_by_id['review-r'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-r'])
         self.assertIn('You are reviewing a REFACTOR', msg)
         self.assertIn('CARGO_TARGET_DIR=/tmp/review-target', msg)
 
@@ -14044,7 +14043,7 @@ class TestAWriterIsToldWhereToBuild(_Base):
         r._nodes['refactor'] = R.NodeResult(
             'refactor', 'writer', branch='b/refactor'
         )
-        msg = r._review_instruction(r._stage_by_id['review-r'])
+        msg = r._review_turns.instruction(r._stage_by_id['review-r'])
         self.assertNotIn('build-target', msg)
 
     def test_a_reader_is_not(self) -> None:
