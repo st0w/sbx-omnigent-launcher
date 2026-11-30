@@ -109,6 +109,7 @@ from sbx_omnigent.swarm_session import (
     SwarmSessionError,
     SwarmTurnResult,
 )
+from sbx_omnigent.tracked_issues import TrackedIssue
 from sbx_omnigent.worktrees import WorktreeManager
 from tests.support.disputes import NEAR_MISS_REPLY
 from tests.support.host import isolate_from_host
@@ -163,8 +164,7 @@ class FakeWT:
         self.issues: list[dict] = []
         self.label_calls: list[tuple[str, tuple]] = []
         self.labels_ensured = True
-        #: What issue_bodies_text returns. '' = no issues yet;
-        #: None = the tracker could not be read at all.
+        #: The tracker's bodies, '' for none; None = unreadable.
         self.issue_bodies: str | None = ''
         self.issue_create_fails = False
         #: (alias_id, target_id) for each judge branch alias.
@@ -281,9 +281,9 @@ class FakeWT:
     def write_tracked_file(self, worktree_path, relpath, content) -> None:
         self.tracked_files.append((worktree_path, relpath, content))
 
-    def issue_bodies_text(self, repo_url, *, limit=500):
-        # None means "could not read" — distinct from "no issues".
-        return self.issue_bodies
+    def list_issues(self, repo_url, *, limit=500):
+        bodies = self.issue_bodies  # None = unreadable, not "no issues"
+        return None if bodies is None else [TrackedIssue('', '', bodies)]
 
     def create_issue(self, repo_url, *, title, body, labels=()):
         if self.issue_create_fails:

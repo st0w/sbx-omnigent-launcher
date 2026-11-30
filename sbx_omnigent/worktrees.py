@@ -43,6 +43,7 @@ from sbx_omnigent.publish_auth import (
     with_token_helper,
 )
 from sbx_omnigent.record_paths import RecordPaths
+from sbx_omnigent.tracked_issues import TrackedIssue, parse_issue_list
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -529,36 +530,26 @@ class WorktreeManager:
                 ok = False
         return ok
 
-    def issue_bodies_text(
+    def list_issues(
         self, repo_url: str, *, limit: int = 500
-    ) -> str | None:
+    ) -> list[TrackedIssue] | None:
         """
-        Every issue body on the publish repo, OPEN and CLOSED, as one
-        blob to search.
+        Every issue on the publish repo, open and closed.
 
-        Closed ones matter most: an issue a human closed is a finding
-        they have dealt with, and re-filing it next run is the one
-        behaviour that would make the tracker worthless.
-
-        Returned as ONE string rather than a list because bodies are
-        multi-line and the caller only ever asks "does this marker
-        appear anywhere" — splitting would invent boundaries that do not
-        matter and could cut a marker in half.
+        See :mod:`sbx_omnigent.tracked_issues` for why closed ones too.
 
         :param repo_url: The publish repository URL.
         :param limit: Max issues to read.
-        :returns: The concatenated bodies, or ``None`` when they could
-            not be read at all. ``None`` is NOT the same as empty: empty
-            means file everything, unreadable means file NOTHING, since
-            filing blind is how a tracker fills with duplicates.
+        :returns: The issues, or ``None`` when they could not be read,
+            which is not the same as none.
         """
         slug = github_slug(repo_url)
         try:
-            return self._run_publish([
+            return parse_issue_list(self._run_publish([
                 'gh', 'issue', 'list', '-R', slug,
                 '--state', 'all', '--limit', str(limit),
-                '--json', 'body', '--jq', '.[].body',
-            ])
+                '--json', 'url,title,body',
+            ]))
         except click.ClickException:
             return None
 

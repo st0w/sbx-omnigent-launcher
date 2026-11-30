@@ -195,13 +195,15 @@ class TestTheReviewsRecord(_RecordsTest):
             'm1-build', 'docs/plans/mods-m1.md', module=_M1,
         ))
 
-    def test_nothing_to_commit_returns_no_path(self) -> None:
+    def test_a_record_already_committed_keeps_its_path(self) -> None:
+        # A resume after a failed push writes it again and finds nothing
+        # new; its summaries and pull request still link it.
         records = self.records()
         self.review()
         self.wt.commit_ok = False
-        self.assertIsNone(records.commit_reviews(
+        self.assertEqual(records.commit_reviews(
             'm1-build', 'docs/plans/mods-m1.md', module=_M1,
-        ))
+        ), 'docs/plans/mods-m1-reviews.md')
 
 
 class TestTheSelectionRecord(_RecordsTest):
@@ -219,6 +221,28 @@ class TestTheSelectionRecord(_RecordsTest):
         self.assertEqual(
             self.wt.commits[-1][1], 'judge <judge@pipeline.local>',
         )
+
+    def test_a_selection_already_committed_keeps_its_path(self) -> None:
+        records = self.records()
+        self.picks.append(JudgePick(
+            chunk='m1', stage='m1-judge', candidates=('a', 'b'),
+            selected='a', stated='a',
+        ))
+        self.wt.commit_ok = False
+        self.assertEqual(records.commit_selection(
+            'm1-build', 'docs/plans/mods-m1.md', module=_M1,
+        ), 'docs/plans/mods-m1-selection.md')
+
+    def test_a_refused_selection_has_no_path(self) -> None:
+        records = self.records()
+        self.picks.append(JudgePick(
+            chunk='m1', stage='m1-judge', candidates=('a', 'b'),
+            selected='a', stated='a',
+        ))
+        self.wt.refuse = True
+        self.assertIsNone(records.commit_selection(
+            'm1-build', 'docs/plans/mods-m1.md', module=_M1,
+        ))
 
     def test_a_pipeline_with_no_judge_commits_nothing(self) -> None:
         self.assertIsNone(self.records().commit_selection(

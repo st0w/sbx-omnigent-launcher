@@ -5,18 +5,8 @@ Run: python -m unittest tests.test_runner_filing
 
 from __future__ import annotations
 
-import shutil
-import tempfile
-import threading
 import unittest
-from pathlib import Path
-from unittest import mock
 
-import click
-
-from sbx_omnigent import pipeline
-from sbx_omnigent.runner.context import RunContext
-from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
     DISPOSITION_DUPLICATE,
@@ -29,117 +19,11 @@ from sbx_omnigent.runner.records.findings import (
     finding_marker,
 )
 from sbx_omnigent.runner.records.reviews import ReviewRecord
-from sbx_omnigent.runner.triage import FindingTriage
-
-_PIPELINE = """\
-name: demo
-repo: https://github.com/org/proj.git
-base_branch: main
-publish: {mode}
-task: |
-  add parse_ports
-agents:
-  build: {{template: coder, model: claude-sonnet-5}}
-  sec: {{template: security-reviewer, model: claude-sonnet-5}}
-stages:
-  - {{id: build, run: build, write: true}}
-  - {{id: review, run: [sec], needs: [build], gate: consensus,
-      on_block: build}}
-  - {{id: scan, run: sec, scans: build, needs: [review], on_block: build}}
-image:
-  from: ghcr.io/omnigent-ai/omnigent-host:v0.20.0
-  setup: apt-get install -y jq
-  claude_plugins: [claude-security@claude-plugins-official]
-"""
-
-_REPORT = (
-    'The parser accepts a negative port in src/ports.rs:40 and the '
-    'range check is skipped entirely.\n\nVERDICT: BLOCKING'
-)
+from sbx_omnigent.tracked_issues import TrackedIssue
+from tests.support.filing import REPORT, FilingTest, vote
 
 
-class _FakeTracker:
-    """The worktree-manager calls filing makes, per their contracts."""
-
-    def __init__(self) -> None:
-        self.bodies = ''
-        self.readable = True
-        self.issues: list[tuple[str, str, tuple[str, ...]]] = []
-        self.create_ok = True
-        self.label_calls = 0
-        self.files: dict[str, str] = {}
-        self.written: list[tuple[str, str, str]] = []
-        self.commits: list[str] = []
-
-    def issue_bodies_text(self, repo: str) -> str | None:
-        return self.bodies if self.readable else None
-
-    def create_issue(self, repo, *, title, body, labels=()):
-        self.issues.append((title, body, tuple(labels)))
-        if not self.create_ok:
-            return None
-        return f'https://github.com/org/proj/issues/{len(self.issues)}'
-
-    def ensure_labels(self, repo, labels) -> bool:
-        self.label_calls += 1
-        return True
-
-    def node_worktree_path(self, run_id: str, node_id: str) -> str:
-        return f'/w/{node_id}'
-
-    def read_tracked_file(self, worktree: str, path: str) -> str | None:
-        return self.files.get(path)
-
-    def write_tracked_file(self, worktree: str, path: str, text: str):
-        self.written.append((worktree, path, text))
-
-    def commit_node(self, run_id, node_id, *, message, author=None):
-        self.commits.append(message)
-        return 'a' * 40
-
-
-def _vote(stage: str = 'review', **kw: object) -> ReviewRecord:
-    fields: dict[str, object] = {
-        'chunk': 'm0', 'stage': stage, 'reviewer': 'sec', 'round_no': 1,
-        'verdict': 'APPROVED', 'target': 'build',
-    }
-    fields.update(kw)
-    return ReviewRecord(**fields)
-
-
-class _FilingTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        echo = mock.patch.object(click, 'echo')
-        echo.start()
-        self.addCleanup(echo.stop)
-        self.wt = _FakeTracker()
-        self.reviews: list[ReviewRecord] = []
-
-    def filer(self, mode: str = 'pr') -> FindingFiler:
-        path = self.root / 'pipeline.yaml'
-        path.write_text(_PIPELINE.format(mode=mode), encoding='utf-8')
-        cfg = pipeline.load_pipeline(path)
-        ctx = RunContext(
-            config=cfg, worktrees=self.wt, sessions=mock.Mock(), run_id='r1',
-            nodes={},
-            stage_by_id={s.id: s for s in pipeline._iter_stages(cfg.stages)},
-            lock=threading.RLock(), max_rounds=3,
-        )
-        self.triage = FindingTriage(chunk_reviews=lambda: self.reviews)
-        return FindingFiler(
-            ctx, publish_repo='https://github.com/org/proj',
-            triage=self.triage, chunk_reviews=lambda: self.reviews,
-        )
-
-    def finding(self, *texts: str, **kw: object) -> ReviewRecord:
-        rec = _vote(findings=texts, defects=texts, **kw)
-        self.reviews.append(rec)
-        return rec
-
-
-class TestFilingFindings(_FilingTest):
+class TestFilingFindings(FilingTest):
     def test_a_new_finding_is_filed_as_an_issue(self) -> None:
         filer = self.filer()
         rec = self.finding('ports are unchecked')
@@ -154,7 +38,10 @@ class TestFilingFindings(_FilingTest):
     def test_a_finding_already_in_the_tracker_is_not_filed_again(self) -> None:
         filer = self.filer()
         rec = self.finding('ports are unchecked')
-        self.wt.bodies = finding_marker(finding_id(rec, 1))
+        self.wt.tracked = [TrackedIssue(
+            'https://github.com/org/proj/issues/9', 'old',
+            finding_marker(finding_id(rec, 1)),
+        )]
         filer.publish('build', None)
         self.assertEqual(self.wt.issues, [])
         self.assertIn('Already tracked', filer.outcomes[finding_id(rec, 1)])
@@ -189,7 +76,7 @@ class TestFilingFindings(_FilingTest):
         self.assertIn('Could not be filed', filer.outcomes[finding_id(rec, 1)])
 
 
-class TestScanFindings(_FilingTest):
+class TestScanFindings(FilingTest):
     def test_a_scan_finding_carries_its_severity_label(self) -> None:
         filer = self.filer()
         self.finding('[security-high] SQL built from input', stage='scan')
@@ -214,9 +101,9 @@ class TestScanFindings(_FilingTest):
         self.assertIn('new', titles[0])
 
 
-class TestFilingBlockingClaims(_FilingTest):
+class TestFilingBlockingClaims(FilingTest):
     def blocked(self, verdicts: dict) -> ReviewRecord:
-        rec = _vote(verdict='BLOCKING', blocking_report=_REPORT)
+        rec = vote(verdict='BLOCKING', blocking_report=REPORT)
         self.reviews.append(rec)
         self.triage.record_blocking_dispositions(
             self.triage.pending_blocking_reports(), verdicts,
@@ -271,7 +158,7 @@ class TestFilingBlockingClaims(_FilingTest):
         self.assertNotIn(finding_marker(finding_id(note, 1)), bodies)
 
 
-class TestEachModuleStartsClean(_FilingTest):
+class TestEachModuleStartsClean(FilingTest):
     def test_a_new_module_forgets_the_last_ones_records(self) -> None:
         # Each module's PR lists only its own issues.
         filer = self.filer()
@@ -285,7 +172,7 @@ class TestEachModuleStartsClean(_FilingTest):
         )
 
 
-class TestTheLedgerWithoutATracker(_FilingTest):
+class TestTheLedgerWithoutATracker(FilingTest):
     def test_findings_are_appended_to_the_ledger(self) -> None:
         filer = self.filer(mode='local')
         self.finding('ports are unchecked')

@@ -101,16 +101,18 @@ class RepoRecords:
             return None
         title = f'Reviews — {self.ctx.config.name}' + _module_suffix(module)
         path = reviews_record_path(self.ctx.config, module, plan_path)
-        if not self._commit(
+        committed = self._commit(
             winner, path, render_review_records(records, title=title),
             message='docs: add reviewer reports',
             author='reviewer <reviewer@pipeline.local>',
-        ):
-            return None
-        click.echo(
-            f'[review] committed {len(records)} reviewer report(s) '
-            f'to {path}.'
         )
+        if committed is None:
+            return None
+        if committed:
+            click.echo(
+                f'[review] committed {len(records)} reviewer report(s) '
+                f'to {path}.'
+            )
         return path
 
     def commit_selection(
@@ -136,18 +138,20 @@ class RepoRecords:
             return None
         title = f'Selection — {self.ctx.config.name}' + _module_suffix(module)
         path = selection_record_path(self.ctx.config, module, plan_path)
-        if not self._commit(
+        committed = self._commit(
             winner, path, render_judge_decision(picks, title=title),
             message='docs: add the judge selection',
             # A role, like the planner and reviewer records — never the
             # judge AGENT's name, which would put the deciding model
             # back into git log.
             author='judge <judge@pipeline.local>',
-        ):
-            return None
-        click.echo(
-            f'[judge] committed {len(picks)} selection(s) to {path}.'
         )
+        if committed is None:
+            return None
+        if committed:
+            click.echo(
+                f'[judge] committed {len(picks)} selection(s) to {path}.'
+            )
         return path
 
     def commit_planning_session(
@@ -264,12 +268,19 @@ class RepoRecords:
 
     def _commit(
         self, winner: str, path: str, doc: str, *, message: str, author: str
-    ) -> bool:
+    ) -> bool | None:
         """
         Write *doc* at *path* on *winner*'s branch and commit it.
 
-        :returns: Whether a commit was made; ``False`` when git refused
-            or there was nothing new to commit.
+        "Nothing new to commit" is told apart from a refusal because
+        the file is on the branch either way. A resume after a failed
+        push writes every record again, finds each already committed,
+        and must still link it: on 2026-11-30 a resumed publish read
+        that as no record at all, and its summaries and pull request
+        lost the link to the reviewer reports.
+
+        :returns: ``True`` when a commit was made, ``False`` when *doc*
+            was already committed there, ``None`` when git refused.
         """
         wt = self.ctx.worktrees
         try:
@@ -280,7 +291,7 @@ class RepoRecords:
                 self.ctx.run_id, winner, message=message, author=author,
             )
         except click.ClickException:
-            return False
+            return None
         return bool(committed)
 
 

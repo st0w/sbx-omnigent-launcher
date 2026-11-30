@@ -5,6 +5,7 @@ from __future__ import annotations
 from sbx_omnigent.runner.parsing.dispositions import Disposition
 from sbx_omnigent.runner.records.findings import (
     _blocking_id_prefix,
+    campaign_line,
     finding_id,
     finding_marker,
 )
@@ -69,7 +70,7 @@ def render_finding_issue(
     if report_doc:
         body.append(f'**Full report:** `{report_doc}`')
     body += [
-        f'**Campaign:** `{run_id}`',
+        campaign_line(run_id),
         '',
         'Raised by a reviewer as NON-BLOCKING and filed automatically. '
         'Nothing has been acted on — a blocking finding is handled '
@@ -122,7 +123,7 @@ def render_blocking_issue(
     if report_doc:
         body.append(f'**Full report:** `{report_doc}`')
     body += [
-        f'**Campaign:** `{run_id}`',
+        campaign_line(run_id),
         '',
         'A blocking finding is normally closed by the writer it '
         'blocked. This one is filed because the shipping code still '

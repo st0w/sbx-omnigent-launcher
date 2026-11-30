@@ -998,6 +998,15 @@ disposal only** — never reattached to, since a session belongs to a VM a later
 process cannot drive — and a resume tears them down before it starts. Pass
 `--keep` again to keep them, and it says so rather than silently leaking.
 
+**A resume after a failed push publishes the module again without repeating
+anything.** Every issue the first attempt filed carries a marker: a finding its
+id, a summary its run, module and kind. The resume files none of them again,
+and the pull request it opens lists all of them, whichever attempt filed them.
+An issue an earlier *run* filed is not filed again either, but this run's pull
+request doesn't list it. The records the first attempt committed (the reviews,
+the judge's selection, the security summary) are found already on the branch
+and still linked from the pull request and the issues.
+
 A stage counts as complete only when its whole stage finished — never merely
 "has a branch", since a pre-warmed writer has a branch before it has ever run.
 Incomplete nodes are deliberately not restored, so nothing downstream can
