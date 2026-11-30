@@ -6,7 +6,7 @@
 [file-length]
 "sbx_omnigent/agy.py" = 1915
 "sbx_omnigent/entrypoint.py" = 1206
-"sbx_omnigent/launcher.py" = 1568
+"sbx_omnigent/launcher.py" = 1562
 "sbx_omnigent/pipeline.py" = 2005
 "sbx_omnigent/runner/run.py" = 2243
 "sbx_omnigent/swarm.py" = 1715

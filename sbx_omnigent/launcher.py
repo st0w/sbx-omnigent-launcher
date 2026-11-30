@@ -45,6 +45,7 @@ from sbx_omnigent import agy, claude, codex, image, sbx_cli
 from sbx_omnigent import swarm as swarm_mod
 from sbx_omnigent._compat import repo_workspace
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
+from sbx_omnigent.harness_egress import harness_egress
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -1142,19 +1143,12 @@ class SbxLauncher(ExecModelHostLauncher):
             )
 
     def _harness_egress(self, credential: str | None) -> tuple[str, ...]:
-        """
-        The hosts one harness's VM needs beyond the shared allowlist.
-
-        :param credential: The VM's credential kind from its sentinel:
-            ``'codex'``, ``'agy'``, or ``None`` for Claude.
-        :returns: Codex's auth hosts for a Codex VM; agy's updater hosts
-            for an agy VM when ``agy_update`` is on; otherwise none.
-        """
-        if credential == 'codex':
-            return codex.CODEX_EGRESS
-        if credential == 'agy' and self._agy_update:
-            return agy.UPDATE_EGRESS
-        return ()
+        """:returns: This VM's own hosts; see :func:`harness_egress`."""
+        return harness_egress(
+            credential,
+            agy_location=self._agy_gcp_location,
+            agy_update=self._agy_update,
+        )
 
     def _update_agy(self, name: str) -> None:
         """

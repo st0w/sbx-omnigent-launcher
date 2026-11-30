@@ -395,8 +395,8 @@ Inside the coder VM (`sbx exec <box> …`):
   account backs all agy agents; multi-account would need per-agent plumbing.
 - **Trusted-box re-login is manual** (by design — the one human step). The
   harvester surfaces `RE-LOGIN REQUIRED` clearly.
-- Per-agent egress tightening (agy agents scoped to just their model hosts) is a
-  planned Tier-2 item.
+- Each agy agent VM is scoped to its model hosts: the hosts its swap secret
+  covers, in that VM's own allowlist (`sbx_omnigent/harness_egress.py`).
 
 ---
 

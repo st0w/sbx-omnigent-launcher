@@ -137,18 +137,20 @@ class TestOnlyAgyVmsAreUpdated(_Base):
 
     def test_an_agy_vm_gets_the_updater_hosts_per_vm(self) -> None:
         _steps, extras = self._start(self._launcher())
-        self.assertEqual(extras, [agy.UPDATE_EGRESS])
+        self.assertEqual(
+            extras, [(*agy.swap_hosts_for('us'), *agy.UPDATE_EGRESS)]
+        )
 
     def test_off_by_default(self) -> None:
         launcher = SbxLauncher(worktree_root=self.root, agy_enabled=True)
         steps, extras = self._start(launcher)
         self.assertNotIn('_update_agy', steps)
-        self.assertEqual(extras, [()])
+        self.assertEqual(extras, [agy.swap_hosts_for('us')])
 
-    def test_off_adds_no_hosts(self) -> None:
+    def test_off_adds_only_the_model_hosts(self) -> None:
         steps, extras = self._start(self._launcher(update=False))
         self.assertNotIn('_update_agy', steps)
-        self.assertEqual(extras, [()])
+        self.assertEqual(extras, [agy.swap_hosts_for('us')])
 
     def test_a_claude_vm_is_never_updated(self) -> None:
         steps, extras = self._start(self._launcher(), mode='rw')
