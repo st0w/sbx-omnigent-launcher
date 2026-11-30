@@ -40,7 +40,7 @@ from sbx_omnigent import (
 )
 from sbx_omnigent import image as sbx_image
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
-from sbx_omnigent.runner import cli, server_client
+from sbx_omnigent.runner import cli, limits, server_client
 from sbx_omnigent.runner import run as R
 from sbx_omnigent.runner.errors import RunInterrupted
 from sbx_omnigent.runner.limits import (
@@ -101,6 +101,7 @@ from sbx_omnigent.runner.resume import (
 )
 from sbx_omnigent.runner.session_driver import _AGY_TASK_FILE
 from sbx_omnigent.runner.stage_kinds import stage_kind, writer_is_terminal
+from sbx_omnigent.runner.stages import review as RS
 from sbx_omnigent.runner.stages.judge import retry_instruction
 from sbx_omnigent.runner.state import RUN_STATE_VERSION
 from sbx_omnigent.swarm_session import (
@@ -449,7 +450,7 @@ class _Base(unittest.TestCase):
         # outlast a provider outage in production, which is minutes;
         # four tests drive a reviewer that dies on purpose, and paying
         # it would add six minutes to the suite for nothing.
-        backoff = mock.patch.object(R, '_REVIEW_RETRY_BACKOFF_S', 0.0)
+        backoff = mock.patch.object(RS, '_REVIEW_RETRY_BACKOFF_S', 0.0)
         backoff.start()
         self.addCleanup(backoff.stop)
         writer_backoff = mock.patch(
@@ -2508,7 +2509,7 @@ class TestReviewVerdict(_Base):
         # The verdict lands only on a LATER settled poll (agy's reply
         # lags well past the first read). The deadline loop must keep
         # polling past the first read to catch it — not give up early.
-        with mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        with mock.patch('time.sleep'):
             result, sc, wt = self._run(
                 _AGY_REVIEW,
                 {'build': 'impl', 'review-bugs': 'narrating...'},
@@ -2538,7 +2539,7 @@ class TestReviewVerdict(_Base):
         # read then breaks instead of polling for real minutes.
         with mock.patch(
             'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             result, _sc, _ = self._run(
                 _AGY_REVIEW,
                 {'build': 'impl', 'review-bugs': 'Still analyzing.'},
@@ -2671,7 +2672,7 @@ class TestSilentReviewerIsAsked(_Base):
         # the nudge instead of polling for real minutes.
         with mock.patch(
             'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             return self._run(_LINEAR, replies, **kw)
 
     def test_a_verdict_given_when_asked_is_not_a_block(self) -> None:
@@ -3061,7 +3062,7 @@ class TestTheNudgeReachesAnAgyReviewer(_Base):
     def _nudged(self, **kw):
         with mock.patch(
             'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             return self._run(
                 _AGY_REVIEW,
                 {'build': 'impl', 'review-bugs': [
@@ -3104,7 +3105,7 @@ class TestTheNudgeReachesAnAgyReviewer(_Base):
     def test_a_claude_reviewer_is_unaffected(self) -> None:
         with mock.patch(
             'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             _r, sc, _wt = self._run(
                 _LINEAR,
                 {'plan': 'P', 'build': 'b', 'review-sec': [
@@ -3143,7 +3144,7 @@ class TestAWorkingReviewerIsNotSilent(_Base):
             'sbx_omnigent.runner.review_verdicts',
             _VERDICT_POLL_DEADLINE_S=0.05, _VERDICT_POLL_CEILING_S=0.6,
             _VERDICT_POLL_INTERVAL_S=0.0,
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             with contextlib.suppress(R.PipelineRunError):
                 R.PipelineRunner(
                     cfg, session_client=sc, worktree_manager=wt,
@@ -3182,7 +3183,7 @@ class TestASilentReviewerIsAFailedReview(_Base):
         # No verdict anywhere: streamed, settled, or after the nudge.
         with mock.patch(
             'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             return self._run(
                 _LINEAR,
                 {'plan': 'P', 'build': 'b',
@@ -3238,7 +3239,7 @@ class TestASilentReviewerIsAFailedReview(_Base):
         ).replace('    run: [sec]', '    run: [sec, bugs]')
         with mock.patch(
             'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
-        ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
+        ), mock.patch('time.sleep'):
             _r, sc, _wt = self._run(
                 text,
                 {'plan': 'P', 'build': 'b',
@@ -3550,7 +3551,7 @@ class TestLateWritesAreReconciled(_Base):
         )
         runner._nodes['plan'] = R.NodeResult('plan', 'reader')
         wt.dirty_nodes.add('plan')
-        runner._reconcile_late_writes('plan')
+        runner._writer.reconcile_late_writes('plan')
         self.assertEqual(wt.commits, [])
 
 
@@ -5837,8 +5838,8 @@ class TestAReviewerThatLostItsRunner(_Base):
         # another hour to run.
         sc = self._sc_failing_first()
 
-        with mock.patch.object(R, '_REVIEW_RETRY_BACKOFF_S', 12.5):
-            with mock.patch.object(R.time, 'sleep') as slept:
+        with mock.patch.object(RS, '_REVIEW_RETRY_BACKOFF_S', 12.5):
+            with mock.patch('time.sleep') as slept:
                 self._run(_LINEAR, {}, sc=sc)
 
         self.assertIn(12.5, [c.args[0] for c in slept.call_args_list])
@@ -7027,7 +7028,7 @@ class TestTheReviewBudgetBoundsTheBranch(_Base):
         """Drive one entry into the gate; return the rounds it spent."""
         before = len(runner._book.reviews)
         with self.assertRaises(R._Blocked):
-            runner._run_review(runner._stage_by_id['review'])
+            runner._review.run(runner._stage_by_id['review'])
         return len(runner._book.reviews) - before
 
     def test_a_single_entry_spends_its_whole_budget(self) -> None:
@@ -9990,9 +9991,7 @@ class TestBlockedOnAModalPrompt(_Base):
             with mock.patch.object(R.click, 'echo') as echo:
                 with self.assertRaises(R.PipelineRunError):
                     self._run(_LINEAR, dict(_LINEAR_REPLIES), sc=sc)
-        said = ' '.join(
-            str(c.args[0]) for c in echo.call_args_list if c.args
-        )
+        said = ' '.join(str(c.args[0]) for c in echo.call_args_list if c.args)
         return said
 
     def test_a_picker_produces_actionable_guidance(self) -> None:
@@ -13919,7 +13918,7 @@ class TestAVmThatNeverStartedIsRetriedApart(_Base):
         with self.assertRaises((R.PipelineRunError, SwarmSessionError)):
             self._run(_LINEAR, {}, sc=sc)
         self.assertEqual(
-            self._boots(sc, 'review-sec'), R._LAUNCH_ATTEMPTS
+            self._boots(sc, 'review-sec'), limits._LAUNCH_ATTEMPTS
         )
 
     def test_a_writer_survives_a_launch_failure(self) -> None:
@@ -13939,7 +13938,7 @@ class TestAVmThatNeverStartedIsRetriedApart(_Base):
         sc.turn_outcomes['build'] = ['unavailable'] * 3
         with self.assertRaises((R.PipelineRunError, SwarmSessionError)):
             self._run(_TDD, {}, sc=sc)
-        self.assertEqual(self._boots(sc, 'build'), R._LAUNCH_ATTEMPTS)
+        self.assertEqual(self._boots(sc, 'build'), limits._LAUNCH_ATTEMPTS)
 
     def test_the_retry_says_the_vm_never_started(self) -> None:
         sc = self._sc('review-sec', 'unavailable')
@@ -13947,7 +13946,7 @@ class TestAVmThatNeverStartedIsRetriedApart(_Base):
             self._run(_LINEAR, {}, sc=sc)
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         self.assertIn('never started', said)
-        self.assertIn(f'launch 1 of {R._LAUNCH_ATTEMPTS}', said)
+        self.assertIn(f'launch 1 of {limits._LAUNCH_ATTEMPTS}', said)
 
 
 class TestAReviewerBuildsOnItsOwnDisk(_Base):
