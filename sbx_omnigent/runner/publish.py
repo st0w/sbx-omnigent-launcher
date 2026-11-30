@@ -137,7 +137,9 @@ class Publisher:
             return
         if plan:
             self._records.commit_plan(winner, plan_path, plan)
-        self._ledger.record_referrals(sub.id, self._chunk_reviews())
+        self._ledger.record_referrals(
+            sub.id, self._chunk_reviews(), self._chunk_picks()
+        )
         self._ledger.commit(winner, subtasks)
         # Flat mode has ONE planner for the whole campaign, so its
         # session record is the same conversation every time, committed

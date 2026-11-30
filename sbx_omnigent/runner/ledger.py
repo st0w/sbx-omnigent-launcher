@@ -22,6 +22,7 @@ from sbx_omnigent.runner.parsing.decisions import (
 )
 from sbx_omnigent.runner.paths import decisions_ledger_path
 from sbx_omnigent.runner.prompts.review import _REVIEW_SETTLED
+from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.render.decisions import add_sections, ledger_header
 
@@ -122,10 +123,23 @@ class DecisionLedger:
             )
 
     def record_referrals(
-        self, module_id: str | None, reviews: Iterable[ReviewRecord]
+        self,
+        module_id: str | None,
+        reviews: Sequence[ReviewRecord],
+        picks: Iterable[JudgePick] = (),
     ) -> None:
         """
         Record what a module's reviewers addressed to a later module.
+
+        Only reviews of code that ships count: a review of a candidate
+        the judge did not pick, or of one withdrawn before judging,
+        describes code no later module will see. Until 2026-11-30 those
+        were recorded too, and on 2026-09-22 and 2026-11-30 they misled:
+        the later one told later modules that lookups were linear scans
+        at two cited line ranges, while the shipped candidate used
+        dictionaries and those lines were imports. A review whose
+        candidate is unknown is kept, since it cannot be shown to be
+        of a loser.
 
         Deduplicated on text, like :meth:`record_decisions`: both
         reviewers noticing the same thing, and a reviewer re-raising it
@@ -139,16 +153,34 @@ class DecisionLedger:
         :param module_id: The module reviewed, or ``None`` outside a
             campaign module, where nothing is recorded.
         :param reviews: The module's review records.
+        :param picks: The module's judge picks, which name the
+            candidates that do not ship. Empty for a module without
+            a judge, where every review is of the code that ships.
         """
         if module_id is None:
             return
+        losers: frozenset[str] = frozenset().union(
+            *(p.losers for p in picks)
+        )
         seen = {text for _module, text in self.referrals}
-        fresh: list[str] = []
-        for rec in reviews:
-            for text in rec.later_increment:
-                if text not in seen:
-                    seen.add(text)
-                    fresh.append(text)
+        fresh = _referred(
+            (r for r in reviews if r.target not in losers), seen
+        )
+        left_out = _referred(
+            (r for r in reviews if r.target in losers), seen | set(fresh)
+        )
+        if left_out:
+            against = sorted({
+                str(r.target) for r in reviews
+                if r.target in losers
+                and set(r.later_increment) & set(left_out)
+            })
+            click.echo(
+                f'[findings] [{module_id}] left {len(left_out)} '
+                f'observation(s) out of the decisions ledger: they were '
+                f'raised only against {", ".join(against)}, whose code '
+                f'does not ship.'
+            )
         if not fresh:
             return
         self.referrals.extend((module_id, text) for text in fresh)
@@ -279,6 +311,24 @@ class DecisionLedger:
             message='docs: record decisions binding later modules',
             author='planner <planner@pipeline.local>',
         )
+
+
+def _referred(
+    reviews: Iterable[ReviewRecord], seen: set[str]
+) -> list[str]:
+    """
+    What *reviews* addressed to a later module, once each.
+
+    :param reviews: The review records.
+    :param seen: Text already recorded, left out.
+    :returns: The new observations, in the order raised.
+    """
+    fresh: list[str] = []
+    for rec in reviews:
+        for text in rec.later_increment:
+            if text not in seen and text not in fresh:
+                fresh.append(text)
+    return fresh
 
 
 def _unheld(
