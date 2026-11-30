@@ -2,14 +2,15 @@
 # Run an Omnigent pipeline with the sbx runner. Works for any pipeline and
 # from any directory:
 #
-#   run-runner.sh --run-id <campaign>-<attempt> [--resume]
+#   run-runner.sh --run-id <campaign>-<attempt> [--resume] [--keep]
 #
 # This file carries no absolute paths, no usernames, no secret-store names
 # and nothing specific to one pipeline. Everything arrives through the
 # environment, and every required variable fails loud if unset rather than
-# defaulting to something that only works on one laptop or for one pipeline.
+# defaulting to something that only works on one machine or for one
+# pipeline.
 #
-# Per pipeline:
+# ENVIRONMENT. Per pipeline:
 #
 #   OMNI_PIPELINE      The pipeline definition (its pipeline.live.yaml).
 #   OMNI_PUBLISH_REPO  https://github.com/ URL of the repo the run publishes
@@ -27,7 +28,7 @@
 #   PUBLISH_TOKEN_CMD  Command printing ONLY a GitHub token with push access
 #                      to the publish repo, on stdout. It is read by the
 #                      runner on the HOST and passed to git/gh through the
-#                      environment — never into argv, never into a VM.
+#                      environment: never into argv, never into a VM.
 #
 # Only on a server with accounts (OMNIGENT_AUTH_ENABLED=1). Leave both
 # unset for a server without accounts, which needs neither:
@@ -43,11 +44,21 @@
 #                      their web UI; planners with edit access, to answer.
 #                      Needs OMNI_LOGIN_HOME.
 #
+# Optional:
+#
+#   OMNI_SBX_DISK_METRICS=1
+#                      Record what each module costs on disk (every node
+#                      worktree and the sbx store, sampled at each stage
+#                      boundary) into
+#                      <canonical-root>/_metrics/<pipeline>/<run>.jsonl.
+#
 # OMNI_PIPELINE, OMNI_LAUNCHER_PY, OMNI_LOGIN_HOME and the two roots must
 # be ABSOLUTE paths, so nothing depends on the directory the script is
-# started from.
+# started from. Keep the variables in one file the runner's OS user reads,
+# such as an EnvironmentFile for a systemd unit, so every run sees the same
+# settings.
 #
-# Example (adapt to whatever secret store you use — the runner only cares
+# Example (adapt to whatever secret store you use: the runner only cares
 # that the command prints a token):
 #
 #   export OMNI_PIPELINE="/path/to/repos/<repo>/omnigent/pipeline.live.yaml"
@@ -56,31 +67,34 @@
 #   export OMNI_SERVER="http://127.0.0.1:6767"
 #   export OMNI_LOGIN_HOME="/path/to/runner-login"    # accounts only
 #   export OMNI_SHARE_WITH="<username>"               # accounts only
-#   export OMNI_CANONICAL_ROOT="$HOME/sbx-canonical"
-#   export OMNI_WORKTREE_ROOT="$HOME/sbx-worktrees"
+#   export OMNI_CANONICAL_ROOT="/path/to/sbx-canonical"
+#   export OMNI_WORKTREE_ROOT="/path/to/sbx-worktrees"
 #   export PUBLISH_TOKEN_CMD='pass show <store>/publish-token'
-#   export PUBLISH_TOKEN_CMD='security find-generic-password -w -s <item>'
 #
-# The runner splits PUBLISH_TOKEN_CMD with shlex and runs it as ARGV — never
-# through a shell — so nothing in it is expanded, globbed or piped at read
-# time. Let YOUR shell expand $HOME at assignment (double quotes, as above) or
-# write an absolute path; a single-quoted '$HOME/...' reaches `cat` verbatim
-# and fails.
+# The runner splits PUBLISH_TOKEN_CMD with shlex and runs it as ARGV, never
+# through a shell, so nothing in it is expanded, globbed or piped at read
+# time. Write absolute paths in it; a '$HOME/...' reaches the command
+# verbatim and fails.
 #
 # This command must READ THE STORE, not a snapshot of it. It is re-run at
 # PUSH time, hours after the run began, precisely so a secret rotated
-# mid-run is picked up — and re-run once more if the push is rejected as
+# mid-run is picked up, and re-run once more if the push is rejected as
 # unauthenticated. Point it at a file you copied the token into and you
 # defeat all of that: the copy goes stale the moment you rotate, and the
-# retry re-reads the same stale value and correctly reports that the store
-# has not changed. Keep one source of truth (TASKS.md #43).
+# retry re-reads the same stale value. Keep one source of truth.
 #
-# It must ALSO answer without a GUI prompt, or an unattended publish blocks
-# on a dialog nobody is there to click. Those two requirements are not in
-# tension — make the store itself readable without a prompt. On macOS that
-# means trusting /usr/bin/security on THAT ONE keychain item (click "Always
-# Allow" once, or set its partition list); every other item still prompts,
-# and the value stays encrypted at rest.
+# It must ALSO answer without an interactive prompt, or an unattended
+# publish blocks on a prompt nobody is there to answer. Make that one
+# secret readable by the runner's OS user without a prompt, and keep it
+# encrypted at rest.
+#
+# ARGUMENTS. Only --run-id, --resume and --keep are accepted; anything
+# else is refused. Every other runner setting comes from the environment
+# above, and a caller must not be able to override it: the runner takes
+# the LAST of a repeated flag, so a passed-through `--server`, `-c` or
+# `--publish-token-command` would replace what the environment set, and
+# `--no-interactive-plan` would skip the human's approval of the plan. For
+# anything else, run `python -m sbx_omnigent.runner` directly.
 #
 # Each pipeline's `repo:` is a NEUTRAL local path (for example
 # /path/to/repos/<repo>), so the pipeline definition carries no
@@ -92,34 +106,27 @@
 # A local path (rather than the GitHub URL) keeps the canonical mirror a fast
 # local clone that needs NO credential at all. Pointing `repo:` at
 # https://github.com/... would make every run authenticate with whatever the
-# host's git credential helper offers — a broad personal token — for an
+# host's git credential helper offers, often a broad personal token, for an
 # operation that currently needs none.
 #
-# NETWORK. The sandboxes reach the internet through sbx's policy allowlist.
-# Each pipeline should list the hosts its VMs fetch from under `egress:` in
-# its pipeline definition. The runner checks each one against what the VMs
-# may reach before any turn, so a missing rule fails the run at the start
-# rather than hours in. Allow one it refuses with (machine-wide: every
-# sandbox on the machine gets it):
+# NETWORK. List the hosts a pipeline's VMs fetch from under `egress:` in
+# its pipeline definition. Before any turn, the runner checks each one
+# against what the VMs may reach, so a missing host fails the run at the
+# start rather than hours in. Allow a refused host in the server config's
+# sandbox.sbx.egress_allow and restart the server: that list is applied to
+# each of the launcher's VMs only. Avoid `sbx policy allow network`, which
+# opens the host to every sandbox on the machine. See "Declared egress" in
+# docs/PIPELINES.md.
 #
-#   sbx policy allow network '<host>:443'
+# A host-level outbound firewall applies on top and is per PROCESS: the
+# guests' traffic leaves through the sbx proxy, not your shell, so allow
+# that process, permanently. A grant that expires mid-run leaves an
+# unattended writer retrying a registry it can no longer reach.
 #
-# Confirm it took, from inside a sandbox rather than from your shell — a
-# host curl proves nothing about the guest's path:
-#
-#   sbx exec <any-sandbox> -- sh -c \
-#     'curl -sS -o /dev/null -w "%{http_code}" https://<host>/'
-#
-# If you also run a host-level outbound firewall (Little Snitch and the like),
-# its rules apply on top and are per-PROCESS: the guest's traffic egresses via
-# the sbx proxy, not your shell, so allow that process and make the rule
-# PERMANENT. A one-hour grant expires mid-run, and an unattended writer that
-# loses its package registry will spend its whole turn budget politely
-# retrying.
-#
-# Set OMNI_SBX_DISK_METRICS=1 to record what each module costs on disk
-# (every node worktree + the sbx store, sampled at each stage boundary, into
-# <canonical-root>/_metrics/<run>.jsonl).
+# UPDATING. This script is part of the launcher checkout that
+# OMNI_LAUNCHER_PY's venv runs. Update both together by updating that
+# checkout; never edit an installed copy, or the script and the runner it
+# starts drift apart.
 
 set -eu
 
@@ -147,59 +154,80 @@ require_absolute OMNI_LAUNCHER_PY "$OMNI_LAUNCHER_PY"
 require_absolute OMNI_CANONICAL_ROOT "$OMNI_CANONICAL_ROOT"
 require_absolute OMNI_WORKTREE_ROOT "$OMNI_WORKTREE_ROOT"
 
-# The push authenticates with PUBLISH_TOKEN_CMD's GitHub token, which only
-# applies over https. An ssh URL would push with whatever key the host
-# offers instead, the same broad-credential problem described above.
 case $OMNI_SERVER in
   http://* | https://*) ;;
   *) die "OMNI_SERVER must be an http:// or https:// URL, not '$OMNI_SERVER'" ;;
 esac
 
+# The push authenticates with PUBLISH_TOKEN_CMD's GitHub token, which only
+# applies over https. An ssh URL would push with whatever key the host
+# offers instead, the same broad-credential problem described above.
 case $OMNI_PUBLISH_REPO in
   https://github.com/*) ;;
   *) die "OMNI_PUBLISH_REPO must be an https://github.com/ URL, not '$OMNI_PUBLISH_REPO'" ;;
 esac
 
-# The campaign id is REQUIRED, as the runner's own --run-id flag, and this
-# file carries no default: a default went stale with every module, and
-# keeping it current cost a pull request per campaign.
+# The campaign id is REQUIRED and this file carries no default: a default
+# went stale with every module, and keeping it current cost a pull request
+# per campaign.
 #
 #   run-runner.sh --run-id <campaign>-1             clean start
 #   run-runner.sh --run-id <campaign>-1 --resume    continue that one
 #
-# The id names the worktree directory every node works in --
-# $OMNI_WORKTREE_ROOT/<run-id>/nodes/<chunk>-<agent> -- and it is what
-# --resume keys on, so a wrong one either resumes a finished campaign or
-# files this one's work under a previous campaign's name. It also names
-# every branch the run publishes (pipeline/<run-id>-<module>), so reusing a
-# finished campaign's id recreates branch names already merged and deleted
-# on the remote. Pipelines run against the same server share its worktree
-# root, so an id must be unique across all of them, not just within one.
+# The id names the run's folder,
+# $OMNI_WORKTREE_ROOT/runs/<pipeline>/<run-id>/, and it is what --resume
+# keys on, so a wrong one either resumes a finished campaign or files this
+# one's work under a previous campaign's name. It also names every branch
+# the run publishes (pipeline/<run-id>-<module>), so reusing a finished
+# campaign's id recreates branch names already merged and deleted on the
+# remote. Each pipeline has its own folder, so an id needs to be unique
+# only among that pipeline's runs.
 #
 # The convention is <campaign>-<attempt>. The attempt number rises only when
 # a campaign is restarted from scratch rather than resumed. A campaign of
 # several modules runs as ONE campaign, not one per module: campaign mode
 # threads each module's winning branch into the next within a single run.
 #
-# Because the id becomes a directory name, it must be letters, digits,
-# '.', '_' and '-', and must not begin with '.' or '-'.
+# Because the id becomes a folder name, it must be letters, digits, '.',
+# '_' and '-', and must not begin with '.' or '-'.
 run_id=
-take_next=false
-for argument in "$@"; do
-  if [ "$take_next" = true ]; then
-    run_id=$argument
-    take_next=false
-  fi
-  case $argument in
-    --run-id) take_next=true ;;
-    --run-id=*) run_id=${argument#--run-id=} ;;
+have_run_id=false
+resume=false
+keep=false
+while [ $# -gt 0 ]; do
+  case $1 in
+    --run-id | --run-id=*)
+      [ "$have_run_id" = false ] || die 'pass --run-id once'
+      have_run_id=true
+      if [ "$1" = --run-id ]; then
+        [ $# -ge 2 ] || die '--run-id needs a value'
+        run_id=$2
+        shift
+      else
+        run_id=${1#--run-id=}
+      fi
+      ;;
+    --resume) resume=true ;;
+    --keep) keep=true ;;
+    *)
+      die "refusing '$1': only --run-id, --resume and --keep are accepted; every other setting comes from the environment"
+      ;;
   esac
+  shift
 done
 case $run_id in
   '' | [.-]* | *[!A-Za-z0-9._-]*)
     die 'pass a campaign id, e.g. --run-id <campaign>-<attempt>'
     ;;
 esac
+
+set -- --run-id "$run_id"
+if [ "$resume" = true ]; then
+  set -- "$@" --resume
+fi
+if [ "$keep" = true ]; then
+  set -- "$@" --keep
+fi
 
 # A server with accounts: sign in from the runner account's login, and
 # share each session with the person watching. A server without accounts
