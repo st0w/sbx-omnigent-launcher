@@ -33,6 +33,7 @@ from sbx_omnigent.runner.resume import (
     refuse_other_pipeline,
 )
 from sbx_omnigent.runner.run import PipelineRunner
+from sbx_omnigent.runner.run_folder import runs_root
 from sbx_omnigent.runner.server_client import (
     login_home,
     require_login_for_sharing,
@@ -205,6 +206,12 @@ def main(
     publish_token_provider()
     # A config problem, so it refuses in seconds, before sbx is asked.
     operator_egress = read_operator_egress(config, worktree_root)
+    # The folder this pipeline's runs live in, apart from another
+    # pipeline's runs of the same id. The worktree root itself keeps
+    # what the server publishes there, read above and below.
+    runs = runs_root(
+        worktree_root, config.name, run_id or config.name, resume=resume
+    )
     # Before anything touches sbx, including the resume reclaim below,
     # which disposes VMs through the server.
     preflight_sbx()
@@ -216,7 +223,7 @@ def main(
         resumed = run_id or config.name
         manager = WorktreeManager(
             canonical_root=canonical_root,
-            worktree_root=worktree_root,
+            worktree_root=runs,
             default_branch=config.base_branch or 'main',
         )
         # Before the reclaim, which disposes the VMs the state lists:
@@ -227,7 +234,7 @@ def main(
         reclaim_for_resume(
             run_id=resumed,
             canonical_root=canonical_root,
-            worktree_root=worktree_root,
+            worktree_root=runs,
             server=server,
             keep=keep,
             default_branch=config.base_branch or 'main',
@@ -238,7 +245,7 @@ def main(
         # Counted AFTER the reclaim, from what is left, rather than
         # counted before and adjusted by what the reclaim reports.
         on_disk = _resume_worktree_count(
-            worktree_root, resumed, manager.read_run_state(resumed)
+            runs, resumed, manager.read_run_state(resumed)
         )
     if not skip_disk_check:
         # A host that fills mid-run corrupts the VMs it is hosting, so
@@ -276,7 +283,7 @@ def main(
             turn_timeout=turn_timeout,
             client=client,
             canonical_root=canonical_root,
-            worktree_root=worktree_root,
+            worktree_root=runs,
             run_id=run_id,
             publish_repo=publish_repo,
             publish_token=publish_token_provider,

@@ -147,8 +147,8 @@ class TestAPassingGate(_GateTest):
         )
         kwargs = ran.call_args.kwargs
         self.assertEqual(kwargs['workspace'], '/w/build-verify')
-        self.assertEqual(
-            kwargs['name'], verify.sandbox_name('r1', 'build-verify'),
+        self.assertRegex(
+            kwargs['name'], r'^verify-demo-r1-build-verify-[0-9a-f]{6}$',
         )
 
     def test_with_no_image_it_runs_on_the_host_image(self) -> None:

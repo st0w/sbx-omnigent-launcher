@@ -25,6 +25,7 @@ coverage report looks like, only what exit 0 means.
 from __future__ import annotations
 
 import re
+import secrets
 import shlex
 import subprocess
 from collections.abc import Callable
@@ -298,15 +299,27 @@ def _run_default(
     )
 
 
-def sandbox_name(run_id: str, node_id: str) -> str:
+def sandbox_name(pipeline_name: str, run_id: str, node_id: str) -> str:
     """
-    A collision-safe sbx name for a verification sandbox.
+    A unique sbx name for one verification sandbox.
 
+    Two pipelines can each have a run of the same id, so a name built
+    from the run and node alone was the same for both, and sbx refused
+    the second one's sandbox. The name carries the pipeline for whoever
+    reads ``sbx ls``, and ends in a random suffix, so no other run, nor
+    a box a killed run left behind, can hold it. The stem is cut to
+    sbx's limit before the suffix is added, so the suffix survives.
+
+    :param pipeline_name: The pipeline's name.
     :param run_id: Pipeline run id.
     :param node_id: The node whose branch is being verified.
-    :returns: e.g. ``"verify-discover-m1-refactor"``, truncated.
+    :returns: e.g. ``"verify-app-m6-m1-refactor-verify-3fa2c1"``.
     """
-    return f'verify-{_sanitize(run_id)}-{_sanitize(node_id)}'[:_NAME_MAX]
+    suffix = secrets.token_hex(3)
+    stem = '-'.join(
+        ['verify', *map(_sanitize, (pipeline_name, run_id, node_id))]
+    )
+    return f'{stem[: _NAME_MAX - len(suffix) - 1].rstrip("-")}-{suffix}'
 
 
 def build_script(setup: str | None, command: str) -> str:

@@ -151,7 +151,7 @@ class FakeSC:
             )
         self.approvals.append(session)
         self.labels_at_approval = [
-            c['title'].split('/', 1)[-1] for c in self.creates
+            c['title'].rsplit('/', 1)[-1] for c in self.creates
         ]
         return self._last_reply.get(session, '')
 
@@ -241,7 +241,7 @@ class FakeSC:
                 'effort': reasoning_effort,
             }
         )
-        self._label[sid] = (title or '').split('/', 1)[-1]
+        self._label[sid] = (title or '').rsplit('/', 1)[-1]
         self.events.append(('create', self._label[sid]))
         return sid
 
