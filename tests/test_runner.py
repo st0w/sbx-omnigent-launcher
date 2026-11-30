@@ -63,7 +63,7 @@ from sbx_omnigent.runner.parsing.plans import (
     _PLAN_RECAP_WINDOW,
     plan_shape_failures,
 )
-from sbx_omnigent.runner.parsing.verdicts import parse_select
+from sbx_omnigent.runner.parsing.verdicts import parse_disputes, parse_select
 from sbx_omnigent.runner.preflight.disk import (
     max_concurrent_vms,
     preflight_disk,
@@ -80,12 +80,12 @@ from sbx_omnigent.runner.preflight.harnesses import (
 )
 from sbx_omnigent.runner.preflight.sandbox import ensure_pipeline_image
 from sbx_omnigent.runner.progress import RunProgress
+from sbx_omnigent.runner.prompts import writer as W
 from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH,
     _CHECK_FINISH_ASK,
 )
 from sbx_omnigent.runner.prompts.policy import tests_only_instruction
-from sbx_omnigent.runner.prompts.writer import _DISPOSABLE_VM, _UNATTENDED
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
     finding_id,
@@ -453,8 +453,8 @@ class _Base(unittest.TestCase):
         backoff = mock.patch.object(R, '_REVIEW_RETRY_BACKOFF_S', 0.0)
         backoff.start()
         self.addCleanup(backoff.stop)
-        writer_backoff = mock.patch.object(
-            R, '_WRITER_RETRY_BACKOFF_S', 0.0
+        writer_backoff = mock.patch(
+            'sbx_omnigent.runner.stages.writer._WRITER_RETRY_BACKOFF_S', 0.0
         )
         writer_backoff.start()
         self.addCleanup(writer_backoff.stop)
@@ -1229,13 +1229,13 @@ class TestTheRunnerWaitsForBackgroundWork(_Base):
         with mock.patch('sbx_omnigent.runner.run.click.echo'):
             result, sc, wt = self._run(_LINEAR, {}, sc=sc)
         self.assertEqual(result.status, 'completed')
-        self.assertNotIn(R._WRITER_FINISH_ASK, _messages_for(sc, 'build'))
+        self.assertNotIn(W._WRITER_FINISH_ASK, _messages_for(sc, 'build'))
         self.assertIn(
             'build: implement', [m for n, m, _a in wt.commits if n == 'build']
         )
 
     def test_the_finish_rules_allow_background_work(self) -> None:
-        for rule in (_CHECK_FINISH, R._WRITER_FINISH):
+        for rule in (_CHECK_FINISH, W._WRITER_FINISH):
             with self.subTest(rule=rule[:40]):
                 self.assertIn('background', rule)
                 self.assertNotIn('do not end your turn while', rule)
@@ -1313,7 +1313,7 @@ class TestAContractCheck(_Base):
 
     def test_its_turn_carries_the_unattended_rules(self) -> None:
         _r, sc, _wt = self._go()
-        self.assertIn(_UNATTENDED, sc.message_for_label('check'))
+        self.assertIn(W._UNATTENDED, sc.message_for_label('check'))
 
     def test_its_turn_is_not_a_build_order(self) -> None:
         # A plain reader is handed "Task: <the feature>", which reads as
@@ -1348,7 +1348,7 @@ class TestAContractCheck(_Base):
         # run, so no line of them starts with the marker.
         _r, sc, _wt = self._go()
         self.assertEqual(
-            R.parse_disputes(sc.message_for_label('check')), ()
+            parse_disputes(sc.message_for_label('check')), ()
         )
 
     # ── a dispute ─────────────────────────────────────────────────
@@ -7270,7 +7270,7 @@ class TestAWriterMustHaveTheSeedItNeeds(_Base):
     def test_an_unresolvable_writer_seed_raises(self) -> None:
         runner, wt = self._runner(_TDD)
         with self.assertRaises(R.PipelineRunError) as caught:
-            runner._provision_writer(self._stage(runner, 'build'))
+            runner._writer.provision(self._stage(runner, 'build'))
         said = str(caught.exception)
         self.assertIn('build', said)
         self.assertIn('tests', said)
@@ -7281,7 +7281,7 @@ class TestAWriterMustHaveTheSeedItNeeds(_Base):
     def test_the_error_says_what_it_would_have_done(self) -> None:
         runner, _wt = self._runner(_TDD)
         with self.assertRaises(R.PipelineRunError) as caught:
-            runner._provision_writer(self._stage(runner, 'build'))
+            runner._writer.provision(self._stage(runner, 'build'))
         self.assertIn('base', str(caught.exception).lower())
 
     def test_a_writer_with_no_writer_upstream_still_cuts_from_base(
@@ -7290,7 +7290,7 @@ class TestAWriterMustHaveTheSeedItNeeds(_Base):
         # Two competing writers with no `needs` at all: cutting from
         # base is the whole design, and must not raise.
         runner, wt = self._runner(_COMPETE)
-        runner._provision_writer(self._stage(runner, 'impl-a'))
+        runner._writer.provision(self._stage(runner, 'impl-a'))
         self.assertIsNone(wt.node_from['impl-a'])
 
     def test_a_writer_that_needs_only_a_reader_cuts_from_base(self) -> None:
@@ -7298,7 +7298,7 @@ class TestAWriterMustHaveTheSeedItNeeds(_Base):
         # is the case the guard must never mistake for the bug.
         runner, wt = self._runner(_LINEAR)
         runner._nodes['plan'] = R.NodeResult('plan', 'reader')
-        runner._provision_writer(self._stage(runner, 'build'))
+        runner._writer.provision(self._stage(runner, 'build'))
         self.assertIsNone(wt.node_from['build'])
 
     def test_a_resolved_seed_provisions_normally(self) -> None:
@@ -7306,7 +7306,7 @@ class TestAWriterMustHaveTheSeedItNeeds(_Base):
         runner._nodes['tests'] = R.NodeResult(
             'tests', 'writer', branch='pl/r1/tests'
         )
-        runner._provision_writer(self._stage(runner, 'build'))
+        runner._writer.provision(self._stage(runner, 'build'))
         self.assertEqual(wt.node_from['build'], 'tests')
 
 
@@ -7731,7 +7731,7 @@ class TestAWriterMustSayItFinished(_Base):
 
     def _asks(self, sc: FakeSC) -> list[str]:
         return [
-            m for m in _messages_for(sc, 'build') if m == R._WRITER_FINISH_ASK
+            m for m in _messages_for(sc, 'build') if m == W._WRITER_FINISH_ASK
         ]
 
     def _commits(self, wt: FakeWT) -> list[str]:
@@ -11773,7 +11773,7 @@ class TestAReviewerIsToldHowToDisputeTheContract(_Base):
         # so the marker only ever appears mid-sentence.
         for surface, text in self._surfaces().items():
             with self.subTest(surface=surface):
-                self.assertEqual(R.parse_disputes(text), ())
+                self.assertEqual(parse_disputes(text), ())
 
 
 class TestAReviewerIsAskedWhatTheSandboxStopped(_Base):
@@ -11988,9 +11988,9 @@ class TestAgentsAreToldTheyAreUnattended(_Base):
         # Not a spelling test: the guidance is worthless unless it
         # names the trap. A coder removed a swapfile it had created
         # and lost the turn to a modal no permission mode can bypass.
-        self.assertIn('outside your worktree', _DISPOSABLE_VM)
-        self.assertIn('permission mode', _DISPOSABLE_VM)
-        self.assertIn('say so in your reply', _DISPOSABLE_VM)
+        self.assertIn('outside your worktree', W._DISPOSABLE_VM)
+        self.assertIn('permission mode', W._DISPOSABLE_VM)
+        self.assertIn('say so in your reply', W._DISPOSABLE_VM)
 
     def test_the_PLANNER_is_NOT_told(self) -> None:
         # THE one that must not regress. The planner's interactive

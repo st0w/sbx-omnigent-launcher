@@ -60,7 +60,6 @@ from sbx_omnigent.runner.errors import (
 )
 from sbx_omnigent.runner.failure_notes import (
     FailureNotes,
-    lost_not_failed,
 )
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.forfeits import Forfeits
@@ -77,8 +76,6 @@ from sbx_omnigent.runner.limits import (
     _VERDICT_POLL_CEILING_S,
     _VERDICT_POLL_DEADLINE_S,
     _VERDICT_POLL_INTERVAL_S,
-    _WRITER_RETRY_BACKOFF_S,
-    _WRITER_TURN_ATTEMPTS,
 )
 from sbx_omnigent.runner.lineage import review_target, seed_from, seed_ref
 from sbx_omnigent.runner.parsing.dispositions import (
@@ -97,11 +94,8 @@ from sbx_omnigent.runner.parsing.text import (
 from sbx_omnigent.runner.parsing.verdicts import (
     _UNVERIFIED,
     _review_done,
-    _writer_done,
     check_finished,
-    parse_disputes,
     parse_verdict,
-    work_finished,
 )
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import (
@@ -121,11 +115,6 @@ from sbx_omnigent.runner.prompts.review import (
     _VERDICT_NUDGE,
 )
 from sbx_omnigent.runner.prompts.triage import blocking_block, findings_block
-from sbx_omnigent.runner.prompts.writer import (
-    _WORK_COMPLETE,
-    _WRITER_FINISH,
-    _WRITER_FINISH_ASK,
-)
 from sbx_omnigent.runner.publish import Publisher
 from sbx_omnigent.runner.records.results import (
     NodeResult,
@@ -152,6 +141,7 @@ from sbx_omnigent.runner.stage_kinds import (
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.runner.stages.judge import JudgeStage
 from sbx_omnigent.runner.stages.scan import ScanStage
+from sbx_omnigent.runner.stages.writer import WriterStage
 from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
@@ -241,9 +231,6 @@ class PipelineRunner:
         #: driving a turn, and stop instead.
         self._interrupted = threading.Event()
         self._bindings: list[dict[str, str]] = []
-        #: Node ids pre-warmed during planning — disposed at campaign
-        #: start (their un-namespaced VMs are replaced per chunk).
-        self._prewarmed: set[str] = set()
         #: Guards run bookkeeping while nodes of one stage run at the
         #: same time (see :meth:`_parallel`). Most individual mutations
         #: are atomic under CPython; the state SNAPSHOT is not — it
@@ -393,6 +380,18 @@ class PipelineRunner:
                 ),
                 sample_disk=self._sample_disk,
             ),
+        )
+        self._writer = WriterStage(
+            self._ctx,
+            progress=self._progress,
+            book=self._book,
+            driver=self._driver,
+            disposal=self._disposal,
+            capture=self._capture,
+            disputes=self._disputes,
+            policy=self._policy,
+            turns=self._turns,
+            resume=resume,
         )
         self._gate = VerifyGate(
             self._ctx,
@@ -776,7 +775,7 @@ class PipelineRunner:
         second time, and the clones are removed now rather than left on
         disk until the run ends (#31). ``--keep`` keeps both.
         """
-        prewarmed = sorted(self._prewarmed)
+        prewarmed = sorted(self._writer.prewarmed)
         for node_id in prewarmed:
             node = self._nodes.pop(node_id, None)
             if node and node.session:
@@ -785,7 +784,7 @@ class PipelineRunner:
                     f'{node_id}: pre-warmed, but the plan chunked, so a '
                     f'per-chunk writer replaces it.',
                 )
-        self._prewarmed.clear()
+        self._writer.prewarmed.clear()
         if self._keep or not prewarmed:
             return
         # Reclaiming disk must never fail a healthy run.
@@ -929,7 +928,7 @@ class PipelineRunner:
         # review block may re-drive it, and re-booting costs more than
         # an idle VM.
         run = {
-            'writer': self._run_writer,
+            'writer': self._writer.run,
             'judge': self._judge.run,
             'verify': self._run_verify,
             'check': self._checks.run,
@@ -1200,7 +1199,7 @@ class PipelineRunner:
                 # (namespaced) writers aren't pre-warmable here, so it
                 # just awaits approval.
                 if not in_module and self._config.prewarm:
-                    self._prewarm_writers()
+                    self._writer.prewarm()
                 node.output = self._await_plan_approval(
                     session, out, stage
                 )
@@ -1616,299 +1615,6 @@ class PipelineRunner:
             'decide up front rather than a build stopping halfway.'
         )
 
-    def _provision_writer(
-        self, stage: pipeline.PipelineStage
-    ) -> NodeResult:
-        """
-        Create a writer node's worktree + session, WITHOUT driving it.
-
-        Shared by the normal writer path and pre-warming: it stands up
-        the clone (seeded from the upstream branch as it stands now) and
-        boots + warms the microVM. The node's turn is driven later.
-
-        :param stage: The writer stage to provision.
-        :returns: The recorded (un-driven) :class:`NodeResult`.
-        """
-        agent = stage.run[0]
-        self._require_seed(stage)
-        wt = self._wt.create_node_worktree(
-            self._run_id, stage.id, from_node=seed_from(stage, self._nodes),
-            replace=self._resume,
-        )
-        session = self._driver.create(agent, wt, 'rw', stage.id)
-        node = NodeResult(
-            stage.id,
-            'writer',
-            branch=self._wt.node_branch(self._run_id, stage.id),
-            worktree=wt,
-            session=session,
-        )
-        self._nodes[stage.id] = node
-        return node
-
-    def _prewarm_writers(self) -> None:
-        """
-        Boot every writer node's VM now, during the planning wait.
-
-        Called once the interactive planner is awaiting human approval:
-        each writer's microVM boots and its TUI warms while the human is
-        still planning, so the moment the plan is approved the swarm is
-        ready to drive rather than cold-start node by node. Writers
-        are provisioned in stage order, so an upstream's branch exists
-        before a downstream one seeds ``from`` it (the downstream clone
-        starts at the upstream's base and is reseeded onto the real tip
-        at drive time — see :meth:`_run_writer`). Judge/review nodes are
-        NOT pre-warmed: they are gated on the writers finishing.
-
-        A writer is pre-warmed ONLY when its seed branch already exists.
-        Cutting a clone needs ``origin/pl/<run>/<seed>`` to be a real
-        commit, and a writer seeded from a JUDGE (e.g. a refactor pass
-        over the winner) has no such branch until that judge runs and
-        aliases it — pre-warming it fails the whole run with "not a
-        commit". Those writers are simply left to provision lazily at
-        drive time, by which point the branch exists.
-        """
-        for stage in pipeline._iter_stages(self._config.stages):
-            if (
-                stage_kind(stage) != 'writer'
-                or stage.id in self._nodes
-            ):
-                continue
-            seed = seed_from(stage, self._nodes)
-            if seed is not None and not self._has_branch(seed):
-                continue
-            self._provision_writer(stage)
-            self._prewarmed.add(stage.id)
-
-    def _has_branch(self, node_id: str) -> bool:
-        """Whether *node_id* has a hub branch yet to clone from."""
-        node = self._nodes.get(node_id)
-        return bool(node and node.branch)
-
-    def _run_writer(self, stage: pipeline.PipelineStage) -> None:
-        node = self._nodes.get(stage.id)
-        if node is None or node.session is None:
-            node = self._provision_writer(stage)
-        else:
-            # Pre-warmed during planning: the clone was seeded from the
-            # upstream's BASE (the upstream had not committed yet), so
-            # reseed onto its now-committed tip before driving.
-            seed = seed_from(stage, self._nodes)
-            if seed is not None:
-                self._wt.reseed_node_worktree(
-                    self._run_id, stage.id, seed
-                )
-        self._drive_writer(stage, node)
-        # A native-TUI writer (agy) keeps writing files after its turn
-        # reports idle; wait for the worktree to settle so the commit
-        # captures the finished tree, not an empty/partial one.
-        self._wt.wait_for_node_settle(self._run_id, stage.id)
-        assert node.session is not None
-        self._halt_on_unfinished_writer(stage.id, node.session, node.output)
-        self._commit(stage.id, f'{stage.id}: implement')
-        # Before the gates below: both answer a problem by re-driving,
-        # and a writer cannot re-drive its way out of a contract it
-        # cannot satisfy.
-        self._disputes.halt_on_writer(stage)
-        self._policy.enforce(stage)
-        self._progress.last_branch_node = stage.id
-
-    def _drive_writer(
-        self, stage: pipeline.PipelineStage, node: NodeResult
-    ) -> None:
-        """
-        Drive a writer's turn, retrying once if the turn was lost.
-
-        A failed turn is salvaged every time: the agent may already
-        have written real work into the worktree, and a timeout can
-        land AFTER most of a stage is done. Committing it puts that
-        work on the node's branch, where it is durable and a resume
-        picks it up, instead of dying with the worktree.
-
-        A LOST turn is then retried on a fresh VM mounting the same
-        worktree, which already holds the salvaged commit (see
-        :data:`_WRITER_TURN_ATTEMPTS` for what counts as lost). The
-        VM that lost it is freed first, and when it cannot be freed
-        (``--keep``, or a failed dispose) there is no retry: two agents
-        would be writing into one tree.
-
-        :param stage: The writer stage.
-        :param node: Its node, carrying a live session.
-        :raises PipelineRunError: If the turn failed and was not lost,
-            or the last attempt failed too.
-        :raises SwarmSessionError: Likewise, for a turn that never came
-            back.
-        """
-        attempt = launches = 0
-        while True:
-            assert node.session is not None
-            try:
-                node.output = self._finish_writer(
-                    stage.id,
-                    node.session,
-                    self._driver.drive(
-                        node.session,
-                        self._turns.first(stage) + _WRITER_FINISH,
-                        done=_writer_done,
-                    ),
-                )
-                return
-            except (PipelineRunError, SwarmSessionError) as exc:
-                # SwarmSessionError too: a turn timeout raises it, and
-                # salvaging only PipelineRunError lost exactly the work
-                # the salvage exists for.
-                self._commit_partial(stage.id)
-                # A VM that never started a runner ran no turn, so it
-                # spends a launch, not the lost-turn retry.
-                never_started = isinstance(exc, SwarmRunnerUnavailable)
-                if never_started:
-                    launches += 1
-                    exhausted = launches == _LAUNCH_ATTEMPTS
-                else:
-                    attempt += 1
-                    exhausted = (
-                        attempt == _WRITER_TURN_ATTEMPTS
-                        or not lost_not_failed(exc)
-                    )
-                if exhausted or not self._disposal.free(
-                    node.session,
-                    f'{stage.id}: freeing the VM that lost its turn.',
-                ):
-                    raise
-                what = (
-                    f'its VM never started a runner (launch {launches} '
-                    f'of {_LAUNCH_ATTEMPTS})' if never_started
-                    else f'attempt {attempt} was lost'
-                )
-                click.echo(
-                    f'[retry] {stage.id}: {what} ({exc}); its work is '
-                    f'committed to the node branch, so waiting '
-                    f'{_WRITER_RETRY_BACKOFF_S:.0f}s, then booting a '
-                    f'fresh VM on the same worktree.'
-                )
-                # AFTER the guest is freed, so an outage is not waited
-                # out while a dead VM holds its slot.
-                time.sleep(_WRITER_RETRY_BACKOFF_S)
-                assert node.worktree is not None
-                node.session = self._driver.create(
-                    stage.run[0], node.worktree, 'rw', stage.id
-                )
-
-    def _finish_writer(
-        self, stage_id: str, session: str, out: str
-    ) -> str:
-        """
-        Ask a writer once more when it neither disputed nor finished.
-
-        A dispute is never asked again: it stops the run either way.
-        Only a reply with neither is sent :data:`_WRITER_FINISH_ASK`,
-        and its answer replaces the reply.
-
-        :param stage_id: The writer stage's id.
-        :param session: Its session, still alive.
-        :param out: Its reply.
-        :returns: The reply to act on: *out*, or the answer to the ask.
-        """
-        if parse_disputes(out) or work_finished(out):
-            return out
-        click.echo(
-            f'[writer] {stage_id}: its reply did not end with '
-            f'{_WORK_COMPLETE}, so it has not finished; asking it once to '
-            f'finish before anything is committed.'
-        )
-        return self._driver.drive(
-            session, _WRITER_FINISH_ASK, done=_writer_done
-        )
-
-    def _halt_on_unfinished_writer(
-        self, stage_id: str, session: str, out: str
-    ) -> None:
-        """
-        Stop when a writer never said it finished, keeping its work.
-
-        A reply reaching here was already asked once to finish. Without
-        :data:`_WORK_COMPLETE` the tree may still be mid-change, and a
-        review or the gate would spend its rounds on it. The tree is
-        committed as partial work and the stage is not recorded as
-        complete, so ``--resume`` runs it again from that commit.
-
-        :param stage_id: The writer stage's id.
-        :param session: Its session, still alive, to capture.
-        :param out: Its reply after the one ask to finish.
-        :raises PipelineRunError: When the reply never said it finished.
-        """
-        if parse_disputes(out) or work_finished(out):
-            return
-        self._capture.turn(session, 'did not finish its turn')
-        self._commit_partial(stage_id)
-        raise PipelineRunError(
-            f'{stage_id}: the writer did not finish its turn. Neither its '
-            f'reply nor the one it was asked for ends with a line reading '
-            f'{_WORK_COMPLETE}, so the tree may still be mid-change. It '
-            f'is committed as partial work, and the run stops rather than '
-            f'review it. Its turn is in the run directory under turns/; '
-            f'--resume runs the stage again from that commit.'
-        )
-
-    def _commit_partial(self, node_id: str) -> None:
-        """
-        Commit whatever a failed writer left behind; never raise.
-
-        Best-effort by construction: this runs while an error is already
-        propagating, so it must not mask that error with one of its own.
-        A clean worktree simply commits nothing.
-
-        :param node_id: The writer whose tree to preserve, and the
-            author the commit is attributed to — see :meth:`_commit` for
-            why the agent's name must not appear here.
-        """
-        try:
-            committed = self._wt.commit_node(
-                self._run_id,
-                node_id,
-                message=f'{node_id}: partial work (turn did not complete)',
-                author=f'{node_id} <{node_id}@pipeline.local>',
-            )
-        except click.ClickException:
-            return
-        if committed:
-            click.echo(
-                f'[salvage] {node_id}: the turn failed, but its work was '
-                f'committed to the node branch — a resume continues from '
-                f'it rather than redoing the stage.'
-            )
-
-    def _ensure_writer_session(
-        self, stage: pipeline.PipelineStage
-    ) -> None:
-        """
-        Give a restored writer a live session before driving it again.
-
-        A node restored on RESUME deliberately carries no session — the
-        VM it named belongs to a process that has exited. But its
-        worktree and its committed branch survive, so a review that
-        blocks on it (or the verification gate) must still be able to
-        loop back. Attach a NEW session to the EXISTING worktree rather
-        than re-provisioning: re-cutting the clone would discard exactly
-        the work being looped back over.
-
-        Without this, the first blocking review after a resume died on a
-        bare ``AssertionError`` — the run's own state having correctly
-        refused to record a dead handle.
-
-        :param stage: The writer stage about to be re-driven.
-        """
-        node = self._nodes[stage.id]
-        if node.session is not None or node.worktree is None:
-            return
-        click.echo(
-            f'[resume] {stage.id}: re-attaching a session to its '
-            f'existing worktree so the loop-back can run.'
-        )
-        node.session = self._driver.create(
-            stage.run[0], node.worktree, 'rw', stage.id
-        )
-
     def _redrive_writer(
         self,
         stage_id: str,
@@ -1917,36 +1623,15 @@ class PipelineRunner:
         message: str | None = None,
         instruction: str | None = None,
     ) -> None:
-        stage = self._stage_by_id[stage_id]
-        node = self._nodes[stage_id]
-        # The branch is about to change, so "every reviewer ran the
-        # suite against this" stops being true. Harmless while it lived
-        # only in memory for one stage; now that it is persisted and
-        # survives a resume, a stale entry would tell a later judge not
-        # to check a branch nobody has checked since.
-        self._book.reviewed_ok.discard(stage_id)
-        self._ensure_writer_session(stage)
-        assert node.session is not None
-        # A writer's own contract rides on its fix turn; see
-        # WriterTurns.fix. A turn the caller wrote stands as written.
-        turn = (
-            instruction if instruction is not None
-            else self._turns.fix(stage, findings)
-        )
-        node.output = self._finish_writer(
-            stage_id, node.session,
-            self._driver.drive(
-                node.session, turn + _WRITER_FINISH, done=_writer_done
-            ),
-        )
-        # Kept even on success: this session is disposed at publish, and
-        # what a writer did with a reviewer's findings is exactly what
-        # someone reading the pull request later wants to see.
-        self._capture.turn(node.session, 'loop-back fix turn')
-        self._wt.wait_for_node_settle(self._run_id, stage_id)
-        self._halt_on_unfinished_writer(stage_id, node.session, node.output)
-        self._commit(
-            stage_id, message or f'{stage_id}: address review'
+        """
+        Re-drive a writer; see :meth:`WriterStage.redrive`.
+
+        The review, scan, gate and writer-rule collaborators are given
+        this, not the stage's method, because the writer stage itself
+        needs the writer rules: the stage is built after them.
+        """
+        self._writer.redrive(
+            stage_id, findings, message=message, instruction=instruction
         )
 
     def _review_turn(
@@ -2423,7 +2108,7 @@ class PipelineRunner:
             )
             if dirty:
                 self._wt.wait_for_node_settle(self._run_id, node_id)
-            self._commit(node_id, f'{node_id}: late write')
+            self._writer.commit(node_id, f'{node_id}: late write')
         except click.ClickException as exc:
             click.echo(f'[commit] {node_id}: could not reconcile: {exc}')
 
@@ -2549,92 +2234,9 @@ class PipelineRunner:
 
     # ── wiring helpers ────────────────────────────────────────────
 
-    def _branch_producing_needs(
-        self, stage: pipeline.PipelineStage
-    ) -> list[str]:
-        """
-        The stages *stage* declares a need on that produce a branch.
-
-        Read from the DECLARED pipeline, not from the nodes that have
-        run: the bug this serves is precisely a node being absent, so
-        asking the run what exists answers the wrong question.
-
-        :param stage: The stage whose needs to classify.
-        :returns: Ids of needed writer/judge stages, in declared order.
-        """
-        return [
-            need
-            for need in stage.needs
-            if (needed := self._stage_by_id.get(need)) is not None
-            and stage_kind(needed) in ('writer', 'judge')
-        ]
-
-    def _require_seed(self, stage: pipeline.PipelineStage) -> None:
-        """
-        Refuse to cut a writer that has lost the branch it inherits.
-
-        ``seed_from`` returns ``None`` for two different situations:
-        this writer legitimately starts from the base branch, and the
-        writer it inherits from is missing. They are indistinguishable
-        to the caller, and the second silently substitutes
-        ``base_branch`` — which for a competing implementation means
-        building with none of the frozen tests its rival is held to.
-        The judge then compares work done under two contracts and
-        reports it as a choice.
-
-        There is no case where cutting a competing implementation from
-        an unfrozen base is what was wanted, so this refuses instead.
-
-        :param stage: The writer stage about to be provisioned.
-        :raises PipelineRunError: When a needed writer/judge branch
-            cannot be resolved.
-        """
-        if seed_from(stage, self._nodes) is not None:
-            return
-        missing = self._branch_producing_needs(stage)
-        if not missing:
-            return
-        raise PipelineRunError(
-            f'writer {stage.id!r} inherits from '
-            f'{", ".join(repr(n) for n in missing)}, and no branch for '
-            f'it can be resolved. Cutting from the base branch instead '
-            f'would build this stage without anything its upstream '
-            f'produced — for a competing writer, without the frozen '
-            f'tests its rival is held to — so the run stops here. A '
-            f'resume whose state lost that node is the usual cause.'
-        )
 
 
     # ── session + turn plumbing ───────────────────────────────────
-
-    def _commit(self, node_id: str, message: str) -> None:
-        """
-        Commit a node's work, attributed to the NODE.
-
-        Attributed to the node (``impl-a``) and never to the agent that
-        happened to run it (``impl_claude``), because the judge and the
-        reviewers can read this. Each judge candidate is a standalone
-        clone with a real ``.git`` directory — deliberately, so git
-        works inside the VM — so one ``git log`` in ``./impl-a`` printed
-        the model family straight out of the author field, and the
-        reviewers see the same through their ``:ro`` node mount. A judge
-        that can tell which family wrote which candidate is not making
-        the blind comparison the two-writer race assumes.
-
-        The agent name is not a parameter at all, rather than a
-        parameter callers are trusted to pass neutrally: the only way to
-        keep this closed is to make the leak unexpressible. It is also
-        simply more accurate — the node is what the branch is named for.
-
-        :param node_id: The node whose worktree to commit.
-        :param message: The commit message.
-        """
-        self._wt.commit_node(
-            self._run_id,
-            node_id,
-            message=message,
-            author=f'{node_id} <{node_id}@pipeline.local>',
-        )
 
     # ── instruction composition ───────────────────────────────────
 
