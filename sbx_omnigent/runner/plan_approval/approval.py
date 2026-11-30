@@ -103,7 +103,7 @@ class PlanApproval:
         :param stage: The plan stage, to find the checks that name it.
         :returns: The plan of record.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
-        :raises SwarmSessionError: When the wait for approval is lost.
+        :raises SwarmSessionError: When the planner session is gone.
         """
         sessions = self.ctx.sessions
         checks = self._checks.plan_checks(stage)
@@ -229,7 +229,7 @@ class PlanApproval:
             override phrase is accepted too.
         :returns: ``(approved plan text, phrase sent)``.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
-        :raises SwarmSessionError: When the wait is lost.
+        :raises SwarmSessionError: When the planner session is gone.
         """
         phrases = _PLAN_DECISION_PHRASES if checks else ('APPROVED',)
         try:
@@ -250,12 +250,13 @@ class PlanApproval:
             )
             raise
         except SwarmSessionError:
-            # The same loss through a different door. The gate gives up
-            # after a long silence, and that path used to propagate
-            # straight past the capture above — the one handler written
-            # precisely to stop this session being thrown away.
+            # The same loss through a different door: the wait has no
+            # time limit, so it ends this way only when the planner
+            # session is gone. Whatever the server still holds of it is
+            # captured, as on Ctrl-C.
             self._capture.turn(
-                session, 'timed out awaiting plan approval'
+                session, 'the planner session went away awaiting plan '
+                'approval'
             )
             raise
         return approved, decision.phrase

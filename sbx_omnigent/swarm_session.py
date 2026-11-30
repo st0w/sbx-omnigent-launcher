@@ -354,11 +354,6 @@ def _is_bare_approval(text: str, phrases: tuple[str, ...]) -> bool:
     """
     return ' '.join(text.strip(_APPROVAL_TRIM).split()).upper() in phrases
 
-#: Default cap on how long a planning session may sit SILENT before
-#: the gate gives up. NOT a cap on the review itself: every turn in
-#: the session restarts it, so an iterating human is never cut off.
-_DEFAULT_PLAN_APPROVAL_IDLE_S = 3600.0
-
 
 @dataclass(frozen=True)
 class PlanDecision:
@@ -587,6 +582,10 @@ class SwarmTurnTimeout(SwarmSessionError):
     post): retrying a lost turn costs one turn, retrying this one costs
     a second full budget, and the runner retries only the first (#32).
     """
+
+
+class SwarmSessionGone(SwarmSessionError):
+    """A 404: the session, or what was asked of it, no longer exists."""
 
 
 class SwarmRunnerUnavailable(SwarmSessionError):
@@ -1014,6 +1013,7 @@ class SwarmSessionClient:
             error = (
                 SwarmRunnerUnavailable
                 if status == 503 and _error_code(data) == 'runner_unavailable'
+                else SwarmSessionGone if status == 404
                 else SwarmSessionError
             )
             raise error(f'{method} {path} returned {status}: {detail}')
@@ -1248,7 +1248,6 @@ class SwarmSessionClient:
         *,
         approval_phrases: tuple[str, ...] = _PLAN_APPROVAL_PHRASES,
         poll: float = 5.0,
-        idle_timeout: float = _DEFAULT_PLAN_APPROVAL_IDLE_S,
     ) -> str:
         """
         Block until a human approves the plan; return the plan text.
@@ -1259,13 +1258,11 @@ class SwarmSessionClient:
         :param session_id: The planner session to watch.
         :param approval_phrases: Uppercase phrases counting as approval.
         :param poll: Seconds between item-store polls.
-        :param idle_timeout: Cap on how long the session may sit SILENT.
         :returns: The approved plan text.
-        :raises SwarmSessionError: If the session sits silent too long.
+        :raises SwarmSessionGone: If the session no longer exists.
         """
         return self.wait_for_plan_decision(
             session_id, approval_phrases=approval_phrases, poll=poll,
-            idle_timeout=idle_timeout,
         ).plan
 
     def wait_for_plan_decision(
@@ -1274,7 +1271,6 @@ class SwarmSessionClient:
         *,
         approval_phrases: tuple[str, ...] = _PLAN_APPROVAL_PHRASES,
         poll: float = 5.0,
-        idle_timeout: float = _DEFAULT_PLAN_APPROVAL_IDLE_S,
     ) -> PlanDecision:
         """
         Block until a human approves the plan in the session, then
@@ -1295,23 +1291,22 @@ class SwarmSessionClient:
         that merely uses the word "approved" in passing would otherwise
         self-approve on the first poll — observed live, and silent.
 
-        The cap is on SILENCE, not on the review. Every new turn in
-        the session restarts it, because this is the one stage paced by
-        a human and the plan reaches the run state only when the stage
-        COMPLETES — so a cap on total elapsed time ends a live review
-        mid-sentence and takes every question, answer and draft with it.
-        A cap still exists so an abandoned run cannot hold a sandbox
-        forever, but only genuine silence spends it.
+        There is no time limit (approved 2026-11-17). This is the one
+        stage paced by a human, and the plan reaches the run state only
+        when the stage COMPLETES, so giving up loses every question,
+        answer and draft. A one-hour cap on silence ended runs left
+        overnight, and the resume planned again from scratch. The wait
+        ends on approval, on Ctrl-C, or when the session is gone. Any
+        other failed read is retried, so a server restart does not lose
+        a waiting plan.
 
         :param session_id: The planner session to watch.
         :param approval_phrases: Uppercase phrases counting as
             approval, matched against the WHOLE turn.
         :param poll: Seconds between item-store polls.
-        :param idle_timeout: Cap on how long the session may sit SILENT.
-            Every new turn restarts it.
         :returns: The approved plan and the phrase that approved it.
-        :raises SwarmSessionError: If the session sits silent for
-            *idle_timeout* with no approval.
+        :raises SwarmSessionGone: If the session no longer exists, so no
+            approval can arrive.
         """
         # Everything already in the session belongs to the runner or to
         # the planner's own turn, so none of it can be the approval.
@@ -1325,19 +1320,16 @@ class SwarmSessionClient:
             }
         except SwarmSessionError:
             baseline = set()
-        # Activity is tracked separately from *baseline*, which is a
-        # different question: baseline is the frozen set that can never
-        # BE the approval. Folding into it happens to behave the same
-        # today only because the approval check runs before the fold on
-        # every pass — one set serving two rules, kept correct by
-        # statement order. Two sets, so neither rule can drift.
-        seen = set(baseline)
-        deadline = time.monotonic() + idle_timeout
-        while time.monotonic() < deadline:
+        while True:
             try:
                 items = self.read_items(
                     session_id, tail=_PLAN_APPROVAL_TAIL
                 )
+            except SwarmSessionGone as exc:
+                raise SwarmSessionGone(
+                    f'plan approval for {session_id} cannot arrive: the '
+                    f'session is gone ({exc.message})'
+                ) from exc
             except SwarmSessionError:
                 items = []
             turn = _approval_turn(
@@ -1345,21 +1337,7 @@ class SwarmSessionClient:
             )
             if turn is not None:
                 return PlanDecision(plan=turn[0], phrase=turn[1])
-            ids = {
-                item_id
-                for item in items
-                if isinstance(item_id := item.get('id'), str)
-            }
-            if not ids <= seen:
-                # The conversation moved: a question, an answer, a
-                # redraft. The human is working — start the cap over.
-                seen |= ids
-                deadline = time.monotonic() + idle_timeout
             time.sleep(poll)
-        raise SwarmSessionError(
-            f'plan approval for {session_id} never arrived: the session '
-            f'has been silent for {idle_timeout:.0f}s'
-        )
 
     def wait_for_session_idle(
         self,

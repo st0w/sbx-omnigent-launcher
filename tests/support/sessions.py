@@ -6,6 +6,7 @@ from sbx_omnigent.swarm_session import (
     PlanDecision,
     SwarmRunnerUnavailable,
     SwarmSessionError,
+    SwarmSessionGone,
     SwarmTurnResult,
     SwarmTurnTimeout,
 )
@@ -82,7 +83,8 @@ class FakeSC:
         self.interrupt_reads: set[str] = set()
         #: Ctrl-C while the human is answering the planner.
         self.interrupt_approval = False
-        self.timeout_approval = False
+        #: The planner session is deleted while the human is answering.
+        self.session_gone = False
         #: host_id per session, and host_id -> sandbox name. Empty by
         #: default so the pane path stays OFF unless a test opts in —
         #: the point being that it must never affect anything else.
@@ -144,10 +146,10 @@ class FakeSC:
         # last scripted reply as the "approved" plan.
         if self.interrupt_approval:
             raise KeyboardInterrupt
-        if self.timeout_approval:
-            raise SwarmSessionError(
-                'plan approval for conv_1: the session has been '
-                'silent for 3600s'
+        if self.session_gone:
+            raise SwarmSessionGone(
+                'plan approval for conv_1 cannot arrive: the session is '
+                'gone'
             )
         self.approvals.append(session)
         self.labels_at_approval = [

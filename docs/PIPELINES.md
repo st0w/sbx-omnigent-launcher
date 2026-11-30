@@ -352,8 +352,16 @@ If a pipeline has a **`planner`**-templated agent, the plan stage is
 1. The planner posts its design and clarifying questions in the Omnigent UI
    session titled `<pipeline>/<run>/plan`.
 2. You answer there, iterating with the planner. **Nothing downstream runs** —
-   the runner blocks (up to 1 hour) until you reply **`APPROVED`** in that
-   session.
+   the runner waits until you reply **`APPROVED`** in that session, with no
+   time limit: a run left overnight is still waiting in the morning. The wait
+   ends on approval, on Ctrl-C, or when the planner session is deleted. A
+   failed read is retried, so a server restart doesn't lose a waiting plan.
+   The VM has a clock of its own: Omnigent's runner inside it shuts down after
+   `runner.idle_timeout_s` of inactivity (1 hour by default). The launcher
+   writes the server config's `sandbox.host_config` into each VM, so set
+   `sandbox.host_config.runner.idle_timeout_s: 0` there to turn that off, or
+   to the longest wait you want; the launcher still removes the VMs when the
+   run ends.
 3. On approval the planner is driven one more turn to emit a **clean,
    consolidated final plan**, which becomes the *plan of record* shared with
    every builder and committed to the repo (below).

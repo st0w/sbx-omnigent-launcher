@@ -292,7 +292,9 @@ a block. So the smallest pipeline is just `agents:` + `repo:`.
 If a pipeline includes a **`planner`**, the plan stage is **interactive by
 default**: the planner posts its design and questions in the Omnigent UI session
 `<name>/plan`, and **nothing downstream runs until a human replies `APPROVED`**
-there (up to 1 hour). On approval the planner emits a clean consolidated plan
+there, however long that takes (see [the planner VM's own idle
+timeout](docs/PIPELINES.md#interactive-planning)). On approval the planner
+emits a clean consolidated plan
 that's shared with every builder. So **drive a planner pipeline live** — or pass
 **`--no-interactive-plan`** to run unattended (single-turn plan, no gate). While
 you plan, the writer VMs pre-warm in the background so the swarm is ready the
