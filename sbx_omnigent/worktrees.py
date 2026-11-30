@@ -37,6 +37,11 @@ from typing import TYPE_CHECKING
 
 import click
 
+from sbx_omnigent.publish_auth import (
+    looks_like_auth_failure,
+    redact,
+    with_token_helper,
+)
 from sbx_omnigent.record_paths import RecordPaths
 
 if TYPE_CHECKING:
@@ -188,60 +193,6 @@ def _repo_key(repo_url: str) -> str:
     identity = _repo_identity(repo_url)
     digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:12]
     return f'{_repo_name(identity)}-{digest}'
-
-
-def _redact(text: str, secret: str | None) -> str:
-    """
-    Blank *secret* out of *text*.
-
-    git and gh can echo a credential back in their error output, and
-    that output is interpolated into the exception a failed command
-    raises. Scrubbing it keeps a token out of terminals and logs.
-
-    :param text: The text to scrub.
-    :param secret: The value to remove, or ``None`` for a no-op.
-    :returns: *text* with every occurrence of *secret* replaced.
-    """
-    if not secret:
-        return text
-    return text.replace(secret, '***')
-
-
-#: Substrings that mark a failed publish as a CREDENTIAL failure
-#: rather than a repository one, lower-cased for matching. Only these
-#: earn the one re-read-and-retry in
-#: :meth:`WorktreeManager._run_publish` — a missing branch or a
-#: protected base must fail immediately, not get tried twice with a
-#: different token.
-#:
-#: The first entry is verbatim from the live failure this exists for:
-#: ``remote: Invalid username or token. Password authentication is not
-#: supported for Git operations.`` / ``fatal: Authentication failed``.
-_AUTH_FAILURE_MARKERS = (
-    'invalid username or token',
-    'authentication failed',
-    'bad credentials',
-    'could not read username',
-    'requires authentication',
-    'http 401',
-    '401 unauthorized',
-)
-
-
-def looks_like_auth_failure(text: str) -> bool:
-    """
-    Whether a failed publish looks like a REJECTED CREDENTIAL.
-
-    Deliberately narrow. Re-reading the token and retrying is only ever
-    right when the token itself was the problem; retrying a "branch
-    already exists" or a protected-base rejection just runs a failing
-    command twice and doubles the time to the error.
-
-    :param text: The failure text (git/gh stderr, already redacted).
-    :returns: ``True`` when the failure names a credential problem.
-    """
-    lowered = text.lower()
-    return any(marker in lowered for marker in _AUTH_FAILURE_MARKERS)
 
 
 #: A GitHub mention: ``@`` and a user or ``org/team`` handle, not
@@ -620,7 +571,9 @@ class WorktreeManager:
         subprocess would inherit it) and never into argv (where ``ps``
         and the failure message would expose it). With no token
         configured the command runs exactly as before, on the host's
-        own credentials.
+        own credentials. A ``git`` command gets a credential helper
+        that answers with the token (:func:`with_token_helper`): git
+        never reads ``GH_TOKEN`` itself.
 
         A REJECTED credential — and only that, see
         :func:`looks_like_auth_failure` — gets the token re-read once
@@ -637,12 +590,13 @@ class WorktreeManager:
         token = self.publish_token()
         if token is None:
             return self._run(cmd)
+        cmd = with_token_helper(cmd)
         try:
             return self._run(cmd, env={**os.environ, 'GH_TOKEN': token})
         except click.ClickException as exc:
             # `from None` throughout: the original's traceback and args
             # may carry the token.
-            detail = _redact(str(exc), token)
+            detail = redact(str(exc), token)
             if not looks_like_auth_failure(detail):
                 raise click.ClickException(detail) from None
         try:
@@ -670,7 +624,7 @@ class WorktreeManager:
             return self._run(cmd, env={**os.environ, 'GH_TOKEN': fresh})
         except click.ClickException as exc:
             raise click.ClickException(
-                _redact(str(exc), fresh)
+                redact(str(exc), fresh)
             ) from None
 
     def branch_for(self, swarm_id: str) -> str:

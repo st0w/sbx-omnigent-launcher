@@ -267,6 +267,15 @@ no other subprocess inherits it — and it is scrubbed from any failure message,
 since git and gh can echo a credential back in their errors. A bad path or a
 failing retrieval fails in seconds, before provisioning.
 
+git never reads `GH_TOKEN` itself, so the push is given its own credential
+helper:
+
+- **The host's git credential helpers are cleared**, so the push never falls
+  back to the host's own identity.
+- **`gh auth git-credential` answers with the token, for github.com only.**
+  The token is never offered to another host, and `gh` must be on the runner's
+  `PATH`, as it already is for `gh pr create`.
+
 Both are **CLI flags only, never `pipeline.yaml` keys**: a token command inside a
 shareable pipeline file would turn merely running that file into arbitrary code
 execution on the host.
