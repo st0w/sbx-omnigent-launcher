@@ -97,9 +97,8 @@ API, and the `OMNIGENT_BUILTIN_AGENT_DIRS` env var.
   framework and meta-harness that actually runs the agents; this package is a
   provider for it, adding microVM isolation and the pipeline layer on top.
 - Network path from a microVM back to your server (for a local server, via the
-  Docker host gateway `host.docker.internal`) **plus an `sbx` egress policy that
-  permits it** — see [Network policy](#network-policy). Without the policy the
-  microVM can't reach the server and every managed session hangs.
+  Docker host gateway `host.docker.internal`). The launcher gives each microVM
+  its own `sbx` rule for that connection; see [Network policy](#network-policy).
 - For **Antigravity (agy)** agents only: the one-time `agy /login` and a running
   token harvester — see [Antigravity](#antigravity-agy-egress). Claude-only
   pipelines (like the Quickstart) need none of this.
@@ -138,13 +137,12 @@ sandbox:
     unset_env: [ANTHROPIC_API_KEY, CLAUDECODE]    # for Claude via subscription
 ```
 
-**3. Two one-time setup steps** the swarm can't run without:
-
-- **[Network policy](#network-policy)** — allow the microVM's dial-back
-  (`sbx policy allow network "host.docker.internal:6767,localhost:6767"`).
-- **[Credentials](#credentials)** — store your Claude secret so the microVM agents
-  can authenticate (for subscriptions, the zero-`/login`
-  [`setup-token` path](#claude-via-subscription-no-per-vm-login)).
+**3. One one-time setup step** the swarm can't run without:
+**[Credentials](#credentials)**. Store your Claude secret so the microVM agents
+can authenticate (for subscriptions, the zero-`/login`
+[`setup-token` path](#claude-via-subscription-no-per-vm-login)). No network rule
+is needed: the launcher adds each microVM's own (see
+[Network policy](#network-policy)).
 
 **4. Point the example at your repo.** Edit
 [`examples/quickstart/pipeline.yaml`](./examples/quickstart/pipeline.yaml): set
@@ -416,48 +414,40 @@ to run every gate step as an ordinary user your image creates, not root. See
 
 `sbx` microVMs run under a default-deny egress policy: outbound traffic is
 blocked unless a policy rule permits the destination. The sandboxed host must
-dial back to your Omnigent server, so that destination has to be allowed
-explicitly — **without this rule every managed session hangs** before the host
-tunnel connects (the microVM reaches nothing, so `omnigent host` never
-registers).
+dial back to your Omnigent server, so that connection has to be allowed. Without
+it every managed session hangs before the host tunnel connects: the microVM
+reaches nothing, so `omnigent host` never registers.
 
-Allow exactly the host and port your `server_url` names — nothing wider. In
-practice a local server needs **both** `host.docker.internal:6767` and
-`localhost:6767` allowed: the dial-back only succeeds with both rules present,
-and removing the `localhost:6767` rule breaks the connection even though
-`server_url` names `host.docker.internal`. (The exact reason is unconfirmed —
-likely how `sbx`'s network layer resolves the host gateway when it evaluates
-the policy — but the requirement is observed, so allow both.)
+**The launcher allows it for each microVM.** When it starts a managed VM, it adds
+rules scoped to that VM's own sandbox for the host and port in `server_url`, and
+nothing wider. For the Docker host gateway it adds two rules,
+`host.docker.internal:<port>` and `localhost:<port>`: the dial-back succeeded
+only with both present, even though `server_url` names `host.docker.internal`.
+The reason is unconfirmed, likely how `sbx`'s network layer resolves the host
+gateway. The same call adds the VM's [`sbx.egress_allow`](#configuration-reference)
+list, and removing the sandbox removes its rules.
 
-```bash
-# Match the port to server_url. 6767 is Omnigent's default local-server port.
-sbx policy allow network "host.docker.internal:6767,localhost:6767"
-```
-
-Then confirm both rules are in place:
+**No global rule is needed.** With no global rule for the port, a new managed VM
+got both rules scoped to its own sandbox, and its session worked. Earlier
+versions of this README told you to add global rules for the dial-back. If you
+did, you can remove them:
 
 ```bash
-sbx policy ls --type network        # expect host.docker.internal:6767 AND localhost:6767
+sbx policy ls --wide | grep 6767        # global rules show scope "all"
+sbx policy rm network --id <rule-id>    # once per global rule
 ```
 
-**Scope to the port, not the whole host.** `host.docker.internal` is the entire
-Docker host gateway, so a bare `sbx policy allow network host.docker.internal`
-(no port) lets the sandboxed agent reach *every* service listening on your
-machine — other dev servers, databases, SSH, other containers' published ports.
-The host needs only the one server port, so the `:6767` suffix keeps the
-sandbox to a least-privilege footprint. If you already added the broad rule,
-remove it and keep only the scoped one:
+**Never allow the whole host.** `host.docker.internal` is the entire Docker host
+gateway, so a rule for it without a port lets the sandboxed agent reach *every*
+service listening on your machine: other dev servers, databases, SSH, other
+containers' published ports. If you added one, remove it:
 
 ```bash
 sbx policy rm network --resource host.docker.internal   # drop the port-less rule
 ```
 
-Keep the rule **global** (the default — all sandboxes). Managed sessions
-provision a fresh sandbox with a generated name each time, so a `--sandbox`
--scoped rule wouldn't match the next session's box.
-
-For a **remote** server (not `host.docker.internal`), allow that hostname and
-port instead, e.g. `sbx policy allow network omnigent.example.com:443`.
+For a **remote** server, the launcher derives the rule from `server_url` the same
+way, e.g. `omnigent.example.com:443`.
 
 ### Where builds happen
 
