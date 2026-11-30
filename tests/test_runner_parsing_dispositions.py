@@ -12,8 +12,11 @@ from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_DUPLICATE,
     DISPOSITION_FILED,
     DISPOSITION_RECORDED,
+    named_claim,
+    named_finding,
     parse_blocking_dispositions,
     parse_dispositions,
+    without_reference,
 )
 
 
@@ -117,6 +120,44 @@ class TestParseBlockingDispositions(unittest.TestCase):
         )
         self.assertNotIn((1, 1), got)
         self.assertEqual(got[(1, 2)].verdict, DISPOSITION_FILED)
+
+
+class TestWhatADuplicateNames(unittest.TestCase):
+    def test_a_blocking_claim(self) -> None:
+        self.assertEqual(named_claim('of B1.2; the same race'), (1, 2))
+
+    def test_a_blocking_claim_without_its_b(self) -> None:
+        self.assertEqual(named_claim('of 2.3 — same race'), (2, 3))
+
+    def test_a_numbered_finding(self) -> None:
+        self.assertEqual(named_finding('of 4 — the same redirect'), 4)
+
+    def test_a_finding_written_with_a_hash(self) -> None:
+        self.assertEqual(named_finding('#4, the same redirect'), 4)
+
+    def test_a_blocking_claim_is_not_a_finding(self) -> None:
+        self.assertIsNone(named_finding('of B1.2'))
+
+    def test_a_cited_line_is_not_a_finding(self) -> None:
+        self.assertIsNone(named_finding('ports.rs:40 accepts it'))
+
+    def test_a_number_inside_the_sentence_is_not_one(self) -> None:
+        self.assertIsNone(named_finding('the client follows 3 redirects'))
+
+    def test_a_reason_naming_nothing(self) -> None:
+        self.assertEqual(
+            (named_claim('same as above'), named_finding('same as above')),
+            (None, None),
+        )
+
+    def test_the_reference_comes_off_the_sentence(self) -> None:
+        self.assertEqual(
+            without_reference('of 4 — google.py:88 follows redirects'),
+            'google.py:88 follows redirects',
+        )
+
+    def test_a_reason_that_is_only_a_reference_is_kept(self) -> None:
+        self.assertEqual(without_reference('of 4'), 'of 4')
 
 
 if __name__ == '__main__':

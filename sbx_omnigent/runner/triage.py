@@ -9,7 +9,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from sbx_omnigent.runner.parsing.dispositions import Disposition
+from sbx_omnigent.runner.parsing.dispositions import (
+    DISPOSITION_DUPLICATE,
+    DISPOSITION_FILED,
+    Disposition,
+    named_claim,
+    named_finding,
+    without_reference,
+)
 from sbx_omnigent.runner.parsing.findings import report_names_nothing
 from sbx_omnigent.runner.records.findings import (
     _blocking_id_prefix,
@@ -121,27 +128,95 @@ class FindingTriage:
         found one to enumerate. The reports it skipped are surfaced as
         a single issue at publish instead.
 
+        A claim keeps its severity: see :meth:`_as_blocking`.
+
         :param reports: What the verifier was shown, in the order shown.
         :param verdicts: Its conclusions, by ``(report, claim)``.
         :returns: How many claims still reproduce against this code.
         """
-        kept = 0
         by_report: dict[int, ReviewRecord] = {
             position: rec
             for position, (rec, _text) in enumerate(reports, start=1)
         }
-        for (report_no, claim_no), verdict in sorted(verdicts.items()):
-            rec = by_report.get(report_no)
-            if rec is None:
-                # A number the verifier invented. Dropping it is right:
-                # it names no report anybody can attribute it to.
-                continue
-            ident = blocking_finding_id(rec, claim_no)
+        # A number the verifier invented is dropped: it names no report
+        # anybody can attribute it to.
+        idents = {
+            key: blocking_finding_id(by_report[key[0]], key[1])
+            for key in verdicts
+            if key[0] in by_report
+        }
+        kept = 0
+        for key, ident in sorted(idents.items()):
+            verdict = self._as_blocking(ident, verdicts[key], verdicts)
             self.dispositions[ident] = verdict
             self.blocking_claims[ident] = verdict.reason
             if verdict.files:
                 kept += 1
         return kept
+
+    def _as_blocking(
+        self,
+        ident: str,
+        verdict: Disposition,
+        verdicts: dict[tuple[int, int], Disposition],
+    ) -> Disposition:
+        """
+        A blocking claim's conclusion, with its severity kept.
+
+        A ``duplicate`` withholds a claim, which is right when the claim
+        it repeats is filed as blocking and wrong otherwise. On
+        2026-11-30 the verifier found a blocking defect still present in
+        the code that shipped and called it a duplicate of a
+        NON-BLOCKING finding, so it reached the tracker only as
+        non-blocking, and the pull request showed no blocking claim.
+
+        So a duplicate stays withheld only when it names a blocking
+        claim that files, or a claim or finding the verifier withheld
+        for a reason other than being a duplicate (the defect is not
+        present, say). Anything else files as blocking, and a finding
+        it names is withheld as a duplicate of it, so the defect is
+        filed once, at the higher severity. Two claims that each call
+        the other a duplicate both file: a defect filed twice is
+        cheap, and one filed nowhere is the failure this prevents.
+
+        :param ident: The claim's id.
+        :param verdict: What the verifier concluded about it.
+        :param verdicts: Every blocking conclusion, by
+            ``(report, claim)``.
+        :returns: The conclusion to record.
+        """
+        if verdict.verdict != DISPOSITION_DUPLICATE:
+            return verdict
+        claim = named_claim(verdict.reason)
+        if claim is not None:
+            other = verdicts.get(claim)
+            if other is not None and (other.files or _settled(other)):
+                return verdict
+        else:
+            finding = self._finding_at(named_finding(verdict.reason))
+            if finding and _settled(self.dispositions.get(finding)):
+                return verdict
+            if finding is not None:
+                self.dispositions[finding] = Disposition(
+                    DISPOSITION_DUPLICATE,
+                    f'of the blocking claim {ident}, filed as blocking',
+                )
+        return Disposition(
+            DISPOSITION_FILED, without_reference(verdict.reason)
+        )
+
+    def _finding_at(self, position: int | None) -> str | None:
+        """
+        The id of the finding shown to the verifier at *position*.
+
+        :param position: Its 1-based number in the verifier's list.
+        :returns: Its positional id, or ``None`` for no such number.
+        """
+        pending = self.pending_findings()
+        if position is None or not 1 <= position <= len(pending):
+            return None
+        rec, index, _text = pending[position - 1]
+        return finding_id(rec, index)
 
     def blocking_claims_for(
         self, rec: ReviewRecord
@@ -161,3 +236,19 @@ class FindingTriage:
             tail = ident[len(prefix):]
             found.append((int(tail) if tail.isdigit() else 0, ident, claim))
         return [(ident, claim) for _n, ident, claim in sorted(found)]
+
+
+def _settled(verdict: Disposition | None) -> bool:
+    """
+    Whether the verifier withheld something for a reason of its own.
+
+    :param verdict: Its conclusion, or ``None`` for none.
+    :returns: ``True`` for ``absent``, ``recorded`` or ``decided``;
+        ``False`` for no conclusion, one that files, or a duplicate,
+        which only defers to what it names.
+    """
+    return (
+        verdict is not None
+        and not verdict.files
+        and verdict.verdict != DISPOSITION_DUPLICATE
+    )
