@@ -85,6 +85,7 @@ from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH_ASK,
 )
 from sbx_omnigent.runner.prompts.policy import tests_only_instruction
+from sbx_omnigent.runner.prompts.writer import _DISPOSABLE_VM, _UNATTENDED
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
     finding_id,
@@ -1312,7 +1313,7 @@ class TestAContractCheck(_Base):
 
     def test_its_turn_carries_the_unattended_rules(self) -> None:
         _r, sc, _wt = self._go()
-        self.assertIn(R._UNATTENDED, sc.message_for_label('check'))
+        self.assertIn(_UNATTENDED, sc.message_for_label('check'))
 
     def test_its_turn_is_not_a_build_order(self) -> None:
         # A plain reader is handed "Task: <the feature>", which reads as
@@ -6422,13 +6423,13 @@ class TestTheIncrementBoundsEveryRole(_Base):
     # ── the writer's one way out ───────────────────────────────────
 
     def test_the_writer_may_defer_a_later_increment_s_finding(self) -> None:
-        msg = self._runner()._fix_instruction('some findings')
+        msg = self._runner()._turns.fix_body('some findings')
         self.assertIn('DEFERRED: [<increment-id>]', msg)
 
     def test_deferring_is_the_only_alternative_to_fixing(self) -> None:
         # A blocking finding stays unconditional in every other respect;
         # this is a named, recorded move, not permission to skip.
-        msg = self._runner()._fix_instruction('some findings')
+        msg = self._runner()._turns.fix_body('some findings')
         self.assertIn('Everything you do NOT defer, you fix', msg)
         self.assertIn('not silence, and not a partial fix', msg)
 
@@ -6467,7 +6468,7 @@ class TestTheIncrementBoundsEveryRole(_Base):
         stage = r._stage_by_id['review-a']
         self.assertEqual(r._briefing.chunk_preamble(), '')
         self.assertNotIn('LATER INCREMENT', r._review_instruction(stage))
-        self.assertNotIn('DEFERRED:', r._fix_instruction('f'))
+        self.assertNotIn('DEFERRED:', r._turns.fix_body('f'))
         self.assertNotIn(
             'STAYED INSIDE',
             r._judge.instruction(
@@ -11941,7 +11942,7 @@ class TestAgentsAreToldTheyAreUnattended(_Base):
         self.assertIn('UNATTENDED', sc.message_for_label('review-sec'))
 
     def test_a_test_writer_is_told(self) -> None:
-        # Framed by _test_writer_instruction, which bypasses the task
+        # Framed by the test-writer turn, which bypasses the task
         # block entirely — so it needs the clause in its own right.
         _r, sc, _wt = self._run(_TDD, {'tests': 't', 'build': 'b'})
         self.assertIn('UNATTENDED', sc.message_for_label('tests'))
@@ -11987,9 +11988,9 @@ class TestAgentsAreToldTheyAreUnattended(_Base):
         # Not a spelling test: the guidance is worthless unless it
         # names the trap. A coder removed a swapfile it had created
         # and lost the turn to a modal no permission mode can bypass.
-        self.assertIn('outside your worktree', R._DISPOSABLE_VM)
-        self.assertIn('permission mode', R._DISPOSABLE_VM)
-        self.assertIn('say so in your reply', R._DISPOSABLE_VM)
+        self.assertIn('outside your worktree', _DISPOSABLE_VM)
+        self.assertIn('permission mode', _DISPOSABLE_VM)
+        self.assertIn('say so in your reply', _DISPOSABLE_VM)
 
     def test_the_PLANNER_is_NOT_told(self) -> None:
         # THE one that must not regress. The planner's interactive
@@ -14020,21 +14021,19 @@ class TestAWriterIsToldWhereToBuild(_Base):
 
     def test_an_implementer_is_told(self) -> None:
         r = self._runner(_TDD_FULL)
-        self._says_where(r._writer_instruction(r._stage_by_id['build']))
+        self._says_where(r._turns.first(r._stage_by_id['build']))
 
     def test_a_test_writer_is_told(self) -> None:
         r = self._runner(_TDD_FULL)
-        self._says_where(r._writer_instruction(r._stage_by_id['tests']))
+        self._says_where(r._turns.first(r._stage_by_id['tests']))
 
     def test_a_refactorer_is_told(self) -> None:
         r = self._runner(_JUDGE_REFACTOR)
-        self._says_where(
-            r._writer_instruction(r._stage_by_id['refactor'])
-        )
+        self._says_where(r._turns.first(r._stage_by_id['refactor']))
 
     def test_a_fix_turn_is_told(self) -> None:
         r = self._runner(_TDD_FULL)
-        self._says_where(r._fix_instruction('- a blocking finding'))
+        self._says_where(r._turns.fix_body('- a blocking finding'))
 
     def test_a_tests_only_redrive_is_told(self) -> None:
         self._says_where(tests_only_instruction('  - src/lib.rs'))

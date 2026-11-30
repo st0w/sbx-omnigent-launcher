@@ -94,7 +94,49 @@ def is_planner(
     :returns: ``True`` when the stage's first agent uses the
         ``planner`` template.
     """
+    return _uses_template(stage, config, 'planner')
+
+
+def is_test_writer(
+    stage: pipeline.PipelineStage, config: pipeline.PipelineConfig
+) -> bool:
+    """
+    Whether *stage*'s own agent is the shipped test writer.
+
+    :param stage: The stage.
+    :param config: The parsed pipeline, which defines its agent.
+    :returns: ``True`` for the ``tdd-writer`` template.
+    """
+    return _uses_template(stage, config, 'tdd-writer')
+
+
+def is_refactor(
+    stage: pipeline.PipelineStage, config: pipeline.PipelineConfig
+) -> bool:
+    """
+    Whether *stage*'s own agent is the shipped refactorer.
+
+    :param stage: The stage.
+    :param config: The parsed pipeline, which defines its agent.
+    :returns: ``True`` for the ``refactoring`` template.
+    """
+    return _uses_template(stage, config, 'refactoring')
+
+
+def _uses_template(
+    stage: pipeline.PipelineStage,
+    config: pipeline.PipelineConfig,
+    template: str,
+) -> bool:
+    """
+    Whether *stage*'s first agent uses *template*.
+
+    :param stage: The stage.
+    :param config: The parsed pipeline, which defines its agent.
+    :param template: A shipped template's name, e.g. ``'planner'``.
+    :returns: ``False`` for a stage that runs no agent.
+    """
     if not stage.run:
         return False
     agent = config.agents.get(stage.run[0])
-    return bool(agent and agent.template == 'planner')
+    return bool(agent and agent.template == template)
