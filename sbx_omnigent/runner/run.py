@@ -73,20 +73,14 @@ from sbx_omnigent.runner.parsing.dispositions import (
     parse_blocking_dispositions,
     parse_dispositions,
 )
-from sbx_omnigent.runner.parsing.plans import (
-    _PLAN_REPLY_TAIL,
-    parse_subtasks,
-    select_plan_of_record,
-)
+from sbx_omnigent.runner.parsing.plans import parse_subtasks
 from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
+from sbx_omnigent.runner.plan_approval.approval import PlanApproval
+from sbx_omnigent.runner.plan_approval.source import SessionApproval
 from sbx_omnigent.runner.progress import RunProgress
-from sbx_omnigent.runner.prompts.checks import (
-    _APPROVED_AS_IS,
-    _CHECK_COMPLETE,
-    _PLAN_DECISION_PHRASES,
-)
+from sbx_omnigent.runner.prompts.checks import _CHECK_COMPLETE
 from sbx_omnigent.runner.prompts.triage import blocking_block, findings_block
 from sbx_omnigent.runner.publish import Publisher
 from sbx_omnigent.runner.records.results import (
@@ -284,6 +278,17 @@ class PipelineRunner:
             disputes=self._disputes,
             resume=resume,
             release_session=self._release_completed_session,
+        )
+        self._plan = PlanApproval(
+            self._ctx,
+            progress=self._progress,
+            driver=self._driver,
+            capture=self._capture,
+            checks=self._checks,
+            source=SessionApproval(session_client),
+            parallel=self._parallel,
+            # Read at call time: a resume replaces the set.
+            complete=lambda ids: self._completed.update(ids),
         )
         self._ledger = DecisionLedger(self._ctx)
         self._policy = WriterPolicy(
@@ -1191,7 +1196,7 @@ class PipelineRunner:
                 # just awaits approval.
                 if not in_module and self._config.prewarm:
                     self._writer.prewarm()
-                node.output = self._await_plan_approval(
+                node.output = self._plan.await_approval(
                     session, out, stage
                 )
             else:
@@ -1205,7 +1210,7 @@ class PipelineRunner:
                 # Nobody is in the session to settle a dispute, so one
                 # can only stop the run.
                 self._disputes.halt_on_plan(
-                    stage, self._run_plan_checks(stage, node.output)
+                    stage, self._plan.check(stage, node.output)
                 )
             if not in_module:
                 # Flat/single-pass: the up-front planner's final output
@@ -1231,380 +1236,6 @@ class PipelineRunner:
                     self._progress.module_id,
                     node.output,
                 )
-
-    def _await_plan_approval(
-        self,
-        session: str,
-        first_reply: str,
-        stage: pipeline.PipelineStage | None = None,
-    ) -> str:
-        """
-        Block the pipeline until a human approves the plan in the UI.
-
-        The planner asks its questions; a human answers them directly in
-        the Omnigent plan session and replies ``APPROVED`` once the plan
-        is complete. After approval, the planner is driven ONE more turn
-        to emit a clean, consolidated FINAL plan (the back-and-forth
-        leaves the last message reading like a chat reply); that becomes
-        the plan of record shared downstream and committed to the repo.
-
-        The consolidation reply is captured from the SETTLED session,
-        not the turn's streamed reply: a conversational agy planner is
-        still replying to the human's APPROVED when the turn fires, and
-        its reply lags — trusting the streamed reply captures that prior
-        message. So it waits for the session to settle around the turn
-        and reads the final assistant message. Falls back to the
-        approval text, then the first reply, if nothing was captured.
-
-        When a ``checks:`` stage names this plan (#49), every approval
-        is followed by that check, before the plan is final. A dispute
-        goes back to this session and approval reopens: the human
-        settles it with the planner, and approves again, which
-        re-consolidates and re-checks. :data:`_APPROVED_AS_IS` accepts
-        the plan over the last check's disputes without another check.
-
-        :param session: The planner session.
-        :param first_reply: The planner's first reply, used last.
-        :param stage: The plan stage, to find the checks that name it.
-        :returns: The plan of record.
-        """
-        checks = self._checks.plan_checks(stage) if stage is not None else []
-        click.echo(
-            f'[plan] Planner is awaiting your review in the Omnigent UI '
-            f'(session {session}). Answer its questions there, then send '
-            f'a message whose ENTIRE text is "APPROVED" — a turn that '
-            f'says anything else will not release the gate, deliberately. '
-            f'The pipeline is blocked until you do.'
-            + (
-                f' The plan is then checked by '
-                f'{", ".join(c.id for c in checks)} before it is final.'
-                if checks else ''
-            )
-        )
-        names = ', '.join(c.id for c in checks)
-        self._sc.post_notice(
-            session,
-            'Your move: reply exactly APPROVED when the plan is right',
-            'Ask questions or ask for changes in normal messages first. '
-            'When the plan is right, send a message that is exactly: '
-            'APPROVED\n\nNothing else may be in that message, or it does '
-            'not count. The planner then writes the final plan'
-            + (
-                f', and {names} checks it: a command for each claim the '
-                f'plan makes about existing code. That takes a few '
-                f'minutes.'
-                if checks
-                else ', and the pipeline moves on.'
-            ),
-        )
-        disputes: list[tuple[str, str]] = []
-        while True:
-            approved, phrase = self._wait_for_approval(session, checks)
-            self._sc.post_notice(
-                session,
-                'Approved: the planner is writing the final plan',
-                'The planner is consolidating the final plan from this '
-                'conversation (one more turn).',
-            )
-            plan = self._consolidate_plan(session, approved, first_reply)
-            if not checks:
-                self._sc.post_notice(
-                    session, 'The plan is final: the pipeline moves on'
-                )
-                return plan
-            assert stage is not None
-            if disputes and phrase == _APPROVED_AS_IS:
-                click.echo(
-                    f'[plan] {stage.id}: accepted AS IS over the '
-                    f'disputes the last check raised, without another '
-                    f'check. The disputed round is in the reviews record.'
-                )
-                self._sc.post_notice(
-                    session,
-                    'Accepted as is: the plan is final',
-                    f'Accepted over {len(disputes)} problem(s) from the '
-                    f'last check, without another check. The pipeline '
-                    f'moves on.',
-                )
-                return plan
-            self._sc.post_notice(
-                session,
-                'Checking the plan (a few minutes): nothing to do yet',
-                f'{names}: running a command for each claim the plan '
-                f'makes about existing code, and reading its sections '
-                f'against each other. The result appears here when it '
-                f'finishes.',
-            )
-            disputes = self._run_plan_checks(stage, plan)
-            if not disputes:
-                click.echo(
-                    f'[plan] {stage.id}: the plan check found no false '
-                    f'claim or contradiction; the plan is final.'
-                )
-                self._sc.post_notice(
-                    session,
-                    'Plan check passed: the plan is final',
-                    f'{names} found no false claim and no contradiction. '
-                    f'The pipeline moves on.',
-                )
-                return plan
-            self._report_plan_disputes(session, stage, disputes)
-
-    def _wait_for_approval(
-        self, session: str, checks: list[pipeline.PipelineStage]
-    ) -> tuple[str, str]:
-        """
-        Wait for the human's approval, capturing the session on loss.
-
-        :param session: The planner session.
-        :param checks: The checks naming this plan; with any, the
-            override phrase is accepted too.
-        :returns: ``(approved plan text, phrase sent)``.
-        """
-        phrases = _PLAN_DECISION_PHRASES if checks else ('APPROVED',)
-        try:
-            decision = self._sc.wait_for_plan_decision(
-                session, approval_phrases=phrases
-            )
-            approved = decision.plan
-            click.echo(
-                f'[plan] approval received from the session '
-                f'({len(approved or "")} chars of approved plan); '
-                f'consolidating.'
-            )
-        except KeyboardInterrupt:
-            # The expensive one. A human sits in this conversation for
-            # tens of minutes, and the plan reaches the run state only
-            # once the stage COMPLETES — so interrupting here destroys
-            # every question, answer and draft with the session.
-            self._capture.turn(
-                session, 'interrupted (Ctrl-C) awaiting plan approval'
-            )
-            raise
-        except SwarmSessionError:
-            # The same loss through a different door. The gate gives up
-            # after a long silence, and that path used to propagate
-            # straight past the capture above — the one handler written
-            # precisely to stop this session being thrown away.
-            self._capture.turn(
-                session, 'timed out awaiting plan approval'
-            )
-            raise
-        return approved, decision.phrase
-
-    def _consolidate_plan(
-        self, session: str, approved: str, first_reply: str
-    ) -> str:
-        """
-        Drive the consolidation turn and choose the plan of record.
-
-        :param session: The planner session.
-        :param approved: The plan text the human approved.
-        :param first_reply: The planner's first reply, used last.
-        :returns: The consolidated plan.
-        """
-        # Let the planner's reply to APPROVED settle so the
-        # consolidation turn doesn't race it, drive the turn, then let
-        # THAT settle and read the final message (agy's reply lags).
-        self._sc.wait_for_session_idle(session)
-        self._driver.drive(session, self._plan_consolidation_instruction())
-        self._sc.wait_for_session_idle(session)
-        consolidated = self._sc.read_latest_reply(session)
-        # Never trust the consolidation reply blind: a planner that has
-        # already written the plan may just acknowledge the approval.
-        plan = select_plan_of_record(
-            consolidated,
-            self._sc.read_assistant_replies(session, tail=_PLAN_REPLY_TAIL),
-            approved,
-        )
-        if plan is not None and plan is not consolidated:
-            click.echo(
-                f'[plan] the consolidation turn returned only a short '
-                f'reply ({len(consolidated or "")} chars); recovered the '
-                f'full plan ({len(plan)} chars) from the session.'
-            )
-        return plan or approved or first_reply
-
-    def _run_plan_checks(
-        self, stage: pipeline.PipelineStage, plan: str
-    ) -> list[tuple[str, str]]:
-        """
-        Run every check that names this plan, side by side.
-
-        Each check stage is marked complete here, so the DAG does not
-        run it again after the plan stage.
-
-        :param stage: The plan stage.
-        :param plan: The plan to check.
-        :returns: ``(check id, claim)`` per dispute, check by check.
-        """
-        checks = self._checks.plan_checks(stage)
-        found: dict[str, tuple[str, ...]] = {}
-
-        def run(check: pipeline.PipelineStage) -> None:
-            found[check.id] = self._checks.run_plan_check(check, plan)
-
-        self._parallel(
-            f'{stage.id}-checks',
-            [(check.id, lambda check=check: run(check)) for check in checks],
-        )
-        with self._lock:
-            self._completed.update(check.id for check in checks)
-        return [
-            (check.id, claim)
-            for check in checks
-            for claim in found.get(check.id, ())
-        ]
-
-    def _report_plan_disputes(
-        self,
-        session: str,
-        stage: pipeline.PipelineStage,
-        disputes: list[tuple[str, str]],
-    ) -> None:
-        """
-        Put a plan check's disputes before the human, in their session.
-
-        Sent as one turn to the planner, so the planner can walk the
-        human through each and propose a correction. The checker does
-        not negotiate with the planner, and nothing is changed without
-        the human: approval reopens, and their next reply decides.
-
-        :param session: The planner session.
-        :param stage: The plan stage.
-        :param disputes: ``(check id, claim)`` per dispute.
-        """
-        reports = '\n\n'.join(
-            f'--- {check_id} ---\n{self._nodes[check_id].output}'
-            for check_id in dict.fromkeys(cid for cid, _c in disputes)
-        )
-        self._sc.post_notice(
-            session,
-            f'Plan check found {len(disputes)} problem(s): the planner '
-            f'will propose fixes',
-            'The report from the check follows, sent to the planner, '
-            'which will walk you through each problem.',
-        )
-        self._driver.drive(
-            session,
-            f'From the pipeline, not the human: a read-only check of the '
-            f'plan you just consolidated found {len(disputes)} problem(s): '
-            f'a claim about the existing code that the repository '
-            f'contradicts, or two sections that contradict each other. It '
-            f'ran commands against the repository; its reports are '
-            f'below.\n\n{reports}\n\nWalk the human through each problem '
-            f'and propose what you would change, and wait for them. Do not '
-            f'output a final plan yet. When they reply APPROVED, the plan '
-            f'is consolidated and checked again; if they reply '
-            f'{_APPROVED_AS_IS}, it is accepted as it stands.',
-        )
-        self._sc.post_notice(
-            session,
-            'Your move: reply APPROVED to re-check, or APPROVED AS IS to '
-            'accept',
-            'Settle the problems above with the planner, in normal '
-            'messages. Then send a message that is exactly one of:\n\n'
-            'APPROVED: the planner writes the final plan again, and it is '
-            'checked again.\n\nAPPROVED AS IS: the plan is accepted as it '
-            'stands, with no further check.',
-        )
-        listed = '\n'.join(f'  [{cid}] {claim}' for cid, claim in disputes)
-        click.echo(
-            f'[plan] {stage.id}: the plan check found {len(disputes)} '
-            f'problem(s):\n{listed}\nThey are in the planning session '
-            f'with the full reports. Settle them there, then reply '
-            f'APPROVED (consolidated and checked again) or '
-            f'{_APPROVED_AS_IS} (accepted without another check).'
-        )
-
-    def _plan_consolidation_instruction(self) -> str:
-        """Ask the approved planner for a standalone plan (+ chunks)."""
-        base = (
-            'The plan is APPROVED. Output the COMPLETE, consolidated final '
-            'design plan now as a single self-contained Markdown document '
-            'that folds in every decision from our discussion. No '
-            'questions, no "reply APPROVED", no conversational framing — '
-            'this document is saved as the plan of record and handed to '
-            'the builders. Still prose/design only: do NOT write code or '
-            'files.\n\nCarry every artifact you produced earlier in this '
-            'session forward VERBATIM: diagrams (mermaid included), '
-            'schema and DDL blocks, table definitions, interface '
-            'signatures, worked examples. This document is committed to '
-            'the repository as the design record and must stand alone — '
-            'a reader who never saw this conversation gets only what is '
-            'in it. Consolidating means folding in the decisions we '
-            'reached, NOT summarizing away detail: a shorter document '
-            'that dropped a diagram is a worse one.'
-        )
-        sub = self._progress.active_subtask
-        if sub is not None:
-            # Per-module planner: consolidate THIS module's design only.
-            # The module list is human-supplied, so no SUBTASKS block —
-            # the design plus its work breakdown becomes the module's
-            # tests (the TDD writer turns it into the failing suite).
-            return base + (
-                f'\n\nScope: this is module [{sub.id}] — {sub.title}. '
-                'Design ONLY this module, treating the artifacts from '
-                'prior modules already in your worktree as frozen, fixed '
-                'contracts. Include a concrete work breakdown with '
-                'mechanically verifiable done-criteria the test writer '
-                'can turn directly into a failing test suite.'
-                '\n\nFinally, if this module settled anything that '
-                'CONSTRAINS a later module — a contract another module '
-                'must consume, a convention, an alternative that was '
-                'considered and rejected, an agreement reached with the '
-                'human — end with a block headed exactly "DECISIONS FOR '
-                'LATER MODULES:" and one "- <decision>" line each, each '
-                'written so a planner who was NOT in this conversation '
-                'can act on it. Omit the block entirely if this module '
-                'settled nothing that binds later work.'
-            )
-        return base + (
-            '\n\nThen, as the FINAL section, output an ordered '
-            'implementation plan under a line reading exactly '
-            '"SUBTASKS:" — one line per independently-buildable increment, '
-            'each formatted "- [<short-id>] <one-line goal>" (e.g. '
-            '"- [core] contracts and core skeleton"). Order them by '
-            'DEPENDENCY — whatever later increments build on comes first — '
-            'and the builders implement them one at a time in sequence.'
-            '\n\nSize them deliberately, and err LARGE. Every increment '
-            'pays a full build-and-review cycle: a microVM for every '
-            'writer, reviewer and judge in it, each booting and installing '
-            'a toolchain before it does any work of its own, and some of '
-            'them compiling the project from clean. That cost is fixed '
-            'per increment and identical whether the increment changes '
-            'seven lines or seven hundred. So '
-            'choose the LARGEST increment that can still be reviewed '
-            'properly in one pass, not the smallest that can be separated: '
-            'three increments that are one feature in three parts should '
-            'usually be one. Split only for a reason you can name — an '
-            'artifact that must be frozen before its consumer is written, a '
-            'genuinely independent surface, or an increment so large that '
-            'one review could not do it justice. If the work is genuinely a '
-            'single increment, list exactly one.'
-            # Layer 1 of the tests-only gate. A tests stage that cannot
-            # write its suite against the existing public surface has
-            # nowhere to go at RUN time: in a compiled language a test
-            # naming a type that does not exist fails to build rather
-            # than fails, taking every other test with it. Asked here so
-            # the human meets it at the approval gate they already sit
-            # through, instead of a campaign stopping at 3am. Measured:
-            # across this project's history every greenfield module
-            # needed new surface and every incremental chunk needed
-            # none, so the answer is usually one word.
-            '\n\nFor EACH increment, add a second line reading '
-            '`SURFACE: none` or `SURFACE: <what must exist first>`. It '
-            "answers one question: can that increment's tests be "
-            'written against the public API that already exists when it '
-            'starts? Adding a new crate, module or public type that '
-            'nothing exposes yet means the answer is NOT none — name it. '
-            'Everything else — new behaviour behind an existing '
-            'interface, a new provider method on a trait that is already '
-            'there, anything testable by observing calls and results — '
-            'is `SURFACE: none`, which is the common case. This is not a '
-            'request to design the API; it is a flag so a human can '
-            'decide up front rather than a build stopping halfway.'
-        )
 
     def _redrive_writer(
         self,
