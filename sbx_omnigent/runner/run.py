@@ -34,9 +34,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
-import functools
 import threading
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -68,11 +66,7 @@ from sbx_omnigent.runner.harness_record import HarnessRecord
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.limits import (
     _DEFAULT_MAX_ROUNDS,
-    _LAUNCH_ATTEMPTS,
     _MAX_PARALLEL_NODES,
-    _MAX_SILENT_REVIEW_ROUNDS,
-    _REVIEW_RETRY_BACKOFF_S,
-    _REVIEW_TURN_ATTEMPTS,
 )
 from sbx_omnigent.runner.lineage import review_target, seed_from
 from sbx_omnigent.runner.parsing.dispositions import (
@@ -84,13 +78,7 @@ from sbx_omnigent.runner.parsing.plans import (
     parse_subtasks,
     select_plan_of_record,
 )
-from sbx_omnigent.runner.parsing.text import (
-    _excerpt,
-    _printable,
-)
 from sbx_omnigent.runner.parsing.verdicts import (
-    _UNVERIFIED,
-    _review_done,
     check_finished,
 )
 from sbx_omnigent.runner.progress import RunProgress
@@ -108,9 +96,6 @@ from sbx_omnigent.runner.records.results import (
 from sbx_omnigent.runner.records.reviews import (
     ReviewRecord,
 )
-from sbx_omnigent.runner.render.pr_body import (
-    environment_by_stage,
-)
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.review_book import ReviewBook
 from sbx_omnigent.runner.review_turns import ReviewTurns
@@ -126,13 +111,13 @@ from sbx_omnigent.runner.stage_kinds import (
 )
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.runner.stages.judge import JudgeStage
+from sbx_omnigent.runner.stages.review import ReviewStage
 from sbx_omnigent.runner.stages.scan import ScanStage
 from sbx_omnigent.runner.stages.writer import WriterStage
 from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
 from sbx_omnigent.swarm_session import (
-    SwarmRunnerUnavailable,
     SwarmSessionClient,
     SwarmSessionError,
 )
@@ -300,17 +285,6 @@ class PipelineRunner:
             resume=resume,
             release_session=self._release_completed_session,
         )
-        self._scan = ScanStage(
-            self._ctx,
-            progress=self._progress,
-            book=self._book,
-            driver=self._driver,
-            disposal=self._disposal,
-            capture=self._capture,
-            node_slots=self._node_slots,
-            redrive_writer=self._redrive_writer,
-            run_review=self._run_review,
-        )
         self._ledger = DecisionLedger(self._ctx)
         self._policy = WriterPolicy(
             self._ctx, redrive_writer=self._redrive_writer
@@ -386,6 +360,29 @@ class PipelineRunner:
             policy=self._policy,
             turns=self._turns,
             resume=resume,
+        )
+        self._review = ReviewStage(
+            self._ctx,
+            book=self._book,
+            driver=self._driver,
+            disposal=self._disposal,
+            verdicts=self._verdicts,
+            turns=self._review_turns,
+            disputes=self._disputes,
+            writer=self._writer,
+            node_slots=self._node_slots,
+            parallel=self._parallel,
+        )
+        self._scan = ScanStage(
+            self._ctx,
+            progress=self._progress,
+            book=self._book,
+            driver=self._driver,
+            disposal=self._disposal,
+            capture=self._capture,
+            node_slots=self._node_slots,
+            redrive_writer=self._redrive_writer,
+            run_review=self._review.run,
         )
         self._gate = VerifyGate(
             self._ctx,
@@ -661,7 +658,7 @@ class PipelineRunner:
             # Freeing the VM ends the agent's writes, and a
             # native-terminal writer keeps working past its own settle.
             # Land whatever arrived late before the guest goes.
-            self._reconcile_late_writes(stage.id)
+            self._writer.reconcile_late_writes(stage.id)
         node = self._nodes.get(stage.id)
         session = node.session if node is not None else None
         if session is None or session in self._registry.released:
@@ -903,8 +900,8 @@ class PipelineRunner:
         # The cap counts nodes being DRIVEN, so it is charged to
         # whatever drives one — never to a container. A review stage
         # drives no turn of its own; each reviewer turn takes its own
-        # slot (_review_turn). Charging the stage as well would spend
-        # the cap on threads doing no work, and two review stages
+        # slot (ReviewStage._turn). Charging the stage as well would
+        # spend the cap on threads doing no work, and two review stages
         # running together would leave only half of it for the four
         # reviewers. It also keeps the cap deadlock-free at any nesting
         # depth: only leaves acquire, and a leaf never waits on
@@ -927,7 +924,7 @@ class PipelineRunner:
             'verify': self._run_verify,
             'check': self._checks.run,
             'scan': self._scan.run,
-            'review': self._run_review,
+            'review': self._review.run,
         }.get(kind, self._run_reader)
         with slot:
             run(stage)
@@ -1628,483 +1625,6 @@ class PipelineRunner:
             stage_id, findings, message=message, instruction=instruction
         )
 
-    def _review_turn(
-        self,
-        stage: pipeline.PipelineStage,
-        reviewer: str,
-        target_wt: str,
-        round_no: int,
-        outputs: dict[str, str],
-        verdicts: dict[str, str | None],
-        created: list[str],
-    ) -> None:
-        """
-        One reviewer's whole turn: boot, review, vote, hand the VM back.
-
-        Extracted so a stage's reviewers can run at the same time (see
-        :meth:`_parallel`). They never needed ordering — each mounts
-        the same branch read-only and votes independently — and running
-        them in series made an increment wait through six reviewer
-        turns end to end.
-
-        *outputs* and *verdicts* are written under this reviewer's own
-        key and read only once every reviewer has finished, so they
-        need no lock of their own.
-
-        :param stage: The review stage.
-        :param reviewer: The reviewing agent's name.
-        :param target_wt: The reviewed branch's worktree (mounted ro).
-        :param round_no: Recorded review round.
-        :param outputs: Per-reviewer report text, filled in place.
-        :param verdicts: Per-reviewer verdict, filled in place.
-        :param created: Collects this reviewer's session so the stage
-            frees exactly its own guests. Unlike *outputs*, this IS
-            shared with reviewers running concurrently, so it is
-            appended under the lock.
-        """
-        # A reviewer drives its own turn, so it is what the cap counts.
-        # Held boot to disposal: a reviewer is freed the moment it
-        # votes, so its slot and its guest end together. Blocks rather
-        # than failing — a stage declaring more reviewers than the host
-        # can hold should run them in waves, not refuse to run.
-        with self._node_slots:
-            self._review_guest(stage, reviewer, target_wt, round_no,
-                               outputs, verdicts, created)
-
-    def _drive_reviewer(
-        self,
-        stage: pipeline.PipelineStage,
-        reviewer: str,
-        target_wt: str,
-        label: str,
-        created: list[str],
-    ) -> tuple[str, str]:
-        """
-        Boot a reviewer and drive its turn, retrying once if it dies.
-
-        A reviewer is the safe thing to retry and the one that keeps
-        killing campaigns. Its mount is READ-ONLY, it wrote nothing, and
-        no verdict was recorded — so a second attempt costs a turn and
-        nothing else. It is also much cheaper than the first: the build
-        cache is warm from the attempt that just died.
-
-        Retried on ANY failure rather than only on a diagnosed one. The
-        two live cases both reported `failed: None`, which is precisely
-        the state where classification is impossible — and the cost of
-        guessing wrong is one turn, against a whole campaign for not
-        retrying. See :data:`_REVIEW_TURN_ATTEMPTS`.
-
-        A guest that never started a runner ran no turn at all, so it
-        is retried against its own allowance, :data:`_LAUNCH_ATTEMPTS`,
-        and leaves the turn retry for a turn that actually ran.
-
-        :param stage: The review stage.
-        :param reviewer: The reviewing agent's name.
-        :param target_wt: The reviewed branch's worktree (mounted ro).
-        :param label: The node label used in logs.
-        :param created: Collects every session booted here, so the stage
-            frees the abandoned one too.
-        :returns: ``(session, reply)`` for the attempt that succeeded.
-        :raises PipelineRunError: If the last attempt also fails.
-        :raises SwarmRunnerUnavailable: If every launch failed.
-        """
-        attempt = launches = 0
-        while True:
-            session = self._driver.create(reviewer, target_wt, 'ro', label)
-            # Recorded the moment it exists, not once the turn succeeds,
-            # so a reviewer that dies mid-review still hands its
-            # guest to the stage backstop instead of leaking it.
-            with self._lock:
-                created.append(session)
-            try:
-                return session, self._driver.drive(
-                    session, self._review_turns.instruction(stage),
-                    done=_review_done,
-                )
-            except SwarmRunnerUnavailable as exc:
-                # No turn ran, so this spends a launch, not an attempt.
-                launches += 1
-                if launches == _LAUNCH_ATTEMPTS:
-                    raise
-                click.echo(
-                    f'[review] {label}: its VM never started a runner '
-                    f'(launch {launches} of {_LAUNCH_ATTEMPTS}: {exc}) — '
-                    f'waiting {_REVIEW_RETRY_BACKOFF_S:.0f}s, then '
-                    f'booting a fresh guest.'
-                )
-            except (PipelineRunError, SwarmSessionError) as exc:
-                # SwarmSessionError as well as PipelineRunError: a turn
-                # that never CAME BACK is as safe to retry as one that
-                # came back failed, and every word of this method's
-                # rationale covers it — read-only mount, nothing
-                # written, no verdict recorded. It was escaping because
-                # the two live in disjoint hierarchies, so the stage
-                # died on the first dropped stream or server hiccup.
-                attempt += 1
-                if attempt == _REVIEW_TURN_ATTEMPTS:
-                    raise
-                click.echo(
-                    f'[review] {label}: attempt {attempt} died '
-                    f'({exc}); its mount was read-only and it recorded '
-                    f'no verdict, so nothing is lost — waiting '
-                    f'{_REVIEW_RETRY_BACKOFF_S:.0f}s, then booting a '
-                    f'fresh guest and reviewing again.'
-                )
-            self._disposal.free(
-                session, f'{label}: freeing the guest that died.'
-            )
-            # AFTER the guest is freed, so an outage is not waited out
-            # while a dead VM holds its slot.
-            time.sleep(_REVIEW_RETRY_BACKOFF_S)
-
-    def _review_guest(
-        self,
-        stage: pipeline.PipelineStage,
-        reviewer: str,
-        target_wt: str,
-        round_no: int,
-        outputs: dict[str, str],
-        verdicts: dict[str, str | None],
-        created: list[str],
-    ) -> None:
-        """The turn itself, once a guest slot is in hand."""
-        label = f'{stage.id}-{reviewer}'
-        session, out = self._drive_reviewer(
-            stage, reviewer, target_wt, label, created
-        )
-        verdict, text = self._verdicts.resolve(session, out, label)
-        outputs[reviewer] = text
-        verdicts[reviewer] = verdict
-        # BEFORE the disposal below: disposing a session deletes its
-        # transcript, so this is the last moment the report exists
-        # anywhere.
-        self._book.record_review(
-            stage.id, reviewer, round_no, verdict, session, text
-        )
-        # As soon as it votes, not once the stage ends. A reviewer that
-        # has voted is holding a full guest away from one still
-        # working, and reviewers are told to EXECUTE what they review,
-        # so the others need that memory. Observed live while reviewers
-        # still ran in series: one voted APPROVED and its idle 6 GB
-        # guest stayed up for 1h50m while the remaining reviewer's
-        # build thrashed at load 18 with every linker at 0% CPU.
-        self._disposal.free(
-            session,
-            f'{label}: voted — freeing its microVM now so the '
-            f'reviewers still working are not starved.',
-        )
-
-    def _run_review(self, stage: pipeline.PipelineStage) -> None:
-        target = review_target(stage, self._nodes)
-        # The budget is charged to the STAGE, not to this call: a
-        # gate failure re-enters here, and held in a local the count
-        # started over while the recorded number kept climbing.
-        #
-        # The RECORDED number still comes from the records instead
-        # (`ReviewBook.next_round`). Deriving it from the budget
-        # labelled every re-review "round 1" — six of them on one
-        # branch, which reads as six independent first rounds rather
-        # than one block and the re-reviews that followed — and
-        # collided the run-dir filenames, so each re-review overwrote
-        # the last.
-        inconclusive_rounds = 0
-        while True:
-            outputs: dict[str, str] = {}
-            verdicts: dict[str, str | None] = {}
-            round_no = self._book.next_round(stage.id)
-            created: list[str] = []
-            # Both per ROUND, not once per stage. A blocked round
-            # re-drives the writer, so round two must read what that
-            # fix turn produced — and a native-terminal writer can
-            # still be writing when this round starts.
-            self._reconcile_late_writes(target)
-            target_wt = self._review_snapshot(
-                stage.id, target, round_no
-            )
-            try:
-                self._parallel(
-                    stage.id,
-                    [
-                        (
-                            f'{stage.id}-{reviewer}',
-                            # partial binds every argument NOW. A
-                            # closure would capture the enclosing retry
-                            # loop's variables by reference and read
-                            # whatever the NEXT round rebound them to.
-                            functools.partial(
-                                self._review_turn, stage, reviewer,
-                                target_wt, round_no, outputs, verdicts,
-                                created,
-                            ),
-                        )
-                        for reviewer in stage.run
-                    ],
-                )
-            finally:
-                # Backstop: anything the per-reviewer release could not
-                # free (a delete that failed) is retried here. BY NAME,
-                # not by an index mark — review-a and review-b run
-                # concurrently, and a mark taken by one slices away the
-                # other's live guests.
-                #
-                # Before the snapshot goes: those guests have it
-                # mounted. In a `finally` so a turn that raises frees
-                # both rather than leaking a guest AND a clone.
-                self._disposal.dispose(created)
-                self._dispose_review_snapshot(stage.id, round_no)
-            self._note_environment_limits(stage.id, round_no)
-            # A reviewer that never stated a verdict did not vote
-            # AGAINST the branch — it failed to review. Those are
-            # different failures with different remedies, and
-            # conflating them is expensive: the writer gets re-driven
-            # over a branch nobody objected to, and is handed the
-            # reviewer's own narration in place of findings. Observed
-            # live, a coder replied "there is no actionable finding to
-            # address — it names no defect, file, line, or assertion"
-            # and was right.
-            blocking = [r for r, v in verdicts.items() if v == 'BLOCKING']
-            silent = [r for r, v in verdicts.items() if v is None]
-            # The environment stopped these, not the code. Like
-            # silence, it is no finding the writer can act on: live, a
-            # coder handed "cargo is unavailable" changed a deferred
-            # item instead, and the next round found a defect in it.
-            unverified = [
-                r for r, v in verdicts.items() if v == _UNVERIFIED
-            ]
-            if not blocking and not silent and not unverified:
-                self._nodes[stage.id] = NodeResult(
-                    stage.id, 'review', verdict='APPROVED'
-                )
-                # Every reviewer of this branch installed a toolchain
-                # and ran the suite against it. Remember that, so a
-                # downstream judge is not sent to re-derive it.
-                self._book.reviewed_ok.add(target)
-                return
-            if not blocking:
-                # Nobody objected; the review simply did not conclude.
-                # Retry the REVIEWERS, not the writer.
-                inconclusive_rounds += 1
-                if inconclusive_rounds <= _MAX_SILENT_REVIEW_ROUNDS:
-                    why = '; '.join(
-                        part for part in (
-                            f'{", ".join(silent)} stated no verdict'
-                            if silent else '',
-                            f'{", ".join(unverified)} could not verify '
-                            f'(the environment, not the code)'
-                            if unverified else '',
-                        ) if part
-                    )
-                    click.echo(
-                        f'[review] {stage.id}: {why}, and nobody blocked '
-                        f'— re-running the review on fresh VMs rather '
-                        f'than re-driving {stage.on_block or "the writer"} '
-                        f'over findings that do not exist '
-                        f'({inconclusive_rounds}/'
-                        f'{_MAX_SILENT_REVIEW_ROUNDS}).'
-                    )
-                    continue
-                if unverified:
-                    reasons = '\n'.join(
-                        f'  {r}: {_excerpt(outputs.get(r, ""))}'
-                        for r in unverified
-                    )
-                    click.echo(
-                        f'[review] {stage.id}: {", ".join(unverified)} '
-                        f'could not verify the branch, across '
-                        f'{_MAX_SILENT_REVIEW_ROUNDS + 1} attempts: the '
-                        f'environment stopped the build or the tests, '
-                        f'and no defect was found. Blocking the run — the '
-                        f'writer cannot fix the sandbox. Fix the '
-                        f'environment (toolchain, image, egress) and '
-                        f'--resume. What stopped them:\n{reasons}'
-                    )
-                # Out of retries. Silence is still BLOCKING — the
-                # safe default is intact — but it blocks the RUN. It
-                # must never re-drive the writer, because there is
-                # nothing to hand it: relaying narration that names no
-                # defect, file, line or assertion is precisely the harm
-                # this separation exists to stop.
-                if silent:
-                    click.echo(
-                        f'[review] {stage.id}: {", ".join(silent)} never '
-                        f'stated a verdict, across '
-                        f'{_MAX_SILENT_REVIEW_ROUNDS + 1} attempts. '
-                        f'Blocking — a review that did not conclude is '
-                        f'not a finding anyone can act on. Their reports '
-                        f'are in the run directory.'
-                    )
-                self._nodes[stage.id] = NodeResult(
-                    stage.id, 'review', verdict='BLOCKING'
-                )
-                raise _Blocked(
-                    stage.id, self._book.rounds_spent(stage.id) + 1
-                )
-            self._disputes.halt_on_review(stage, outputs, blocking)
-            rounds = self._book.spend_round(stage.id)
-            if rounds > self._max_rounds or not stage.on_block:
-                self._nodes[stage.id] = NodeResult(
-                    stage.id, 'review', verdict='BLOCKING'
-                )
-                raise _Blocked(stage.id, rounds)
-            # ONLY explicit blockers supply findings.
-            findings = '\n\n'.join(
-                f'[{r}]\n{outputs[r]}' for r in blocking
-            )
-            self._redrive_writer(stage.on_block, findings)
-
-    def _note_environment_limits(self, stage_id: str, round_no: int) -> None:
-        """
-        Say what the sandbox stopped this round's reviewers running.
-
-        Only what is NEW to the stage: an item an earlier round already
-        reported is not repeated, so each is said once per stage (#41).
-        Derived from the records, so a resumed run does not repeat
-        what it said before stopping.
-
-        :param stage_id: The review stage whose round just voted.
-        :param round_no: That round.
-        """
-        with self._lock:
-            records = [r for r in self._book.reviews if r.stage == stage_id]
-        earlier = {
-            text
-            for rec in records
-            if rec.round_no < round_no
-            for text in rec.environment
-        }
-        fresh = [
-            (text, who)
-            for _stage, items in environment_by_stage(
-                [r for r in records if r.round_no == round_no]
-            )
-            for text, who in items
-            if text not in earlier
-        ]
-        if not fresh:
-            return
-        listed = '\n'.join(
-            f'  - {_printable(text)} [{", ".join(who)}]'
-            for text, who in fresh
-        )
-        click.echo(
-            f'[environment] {stage_id}: the sandbox stopped '
-            f'{len(fresh)} supplementary check(s). They were not run, '
-            f'and are not filed as findings:\n{listed}'
-        )
-
-    @staticmethod
-    def _snapshot_label(stage_id: str, round_no: int) -> str:
-        """
-        The snapshot directory name for one review round.
-
-        Keyed on the STAGE, not the reviewed node: two review stages
-        can target one writer, and a stage id is unique by
-        construction while a target is not.
-        """
-        return f'{stage_id}-r{round_no}'
-
-    def _review_snapshot(
-        self, stage_id: str, target: str, round_no: int
-    ) -> str:
-        """
-        Cut the tree this review round reads, at the branch tip.
-
-        Raises rather than falling back to the writer's live clone: the
-        fallback is the behaviour this exists to remove, and taking it
-        silently would leave a round racing a writer with nothing in
-        the log to say so.
-
-        :param stage_id: The review stage (names the snapshot).
-        :param target: The writer node under review.
-        :param round_no: The recorded review round.
-        :returns: The snapshot path, mounted ``:ro`` by every reviewer.
-        :raises PipelineRunError: If the snapshot cannot be cut.
-        """
-        label = self._snapshot_label(stage_id, round_no)
-        try:
-            return self._wt.create_review_snapshot(
-                self._run_id, target, label=label
-            )
-        except click.ClickException as exc:
-            raise PipelineRunError(
-                f'could not snapshot {target!r} for review round '
-                f'{round_no}: {exc}. Reviewers read a snapshot of the '
-                f'branch so a writer still working cannot change the '
-                f'tree under them, and the judge reads the same '
-                f'commit — so this is not something to work around by '
-                f'reading the live worktree.'
-            ) from exc
-
-    def _dispose_review_snapshot(
-        self, stage_id: str, round_no: int
-    ) -> None:
-        """
-        Remove a round's snapshot once its reviewers have voted.
-
-        Best-effort: a clone that will not delete must never fail a
-        review that decided cleanly. It is source-only, and a resume
-        replaces it by name.
-
-        :param stage_id: The review stage that named the snapshot.
-        :param round_no: The recorded review round.
-        """
-        label = self._snapshot_label(stage_id, round_no)
-        with contextlib.suppress(click.ClickException):
-            self._wt.dispose_node_worktrees(self._run_id, [label])
-
-    def _reconcile_late_writes(self, node_id: str) -> None:
-        """
-        Commit work that landed after a writer's stage finished.
-
-        A native-terminal writer keeps working after its turn reports
-        done AND after the settle-and-commit fires. Observed live: a
-        writer committed a 31-line manifest at 23:58 and wrote the
-        1080-line implementation at 00:26 — twenty-eight minutes later
-        — leaving its branch a stub that a human had to fix by hand. No
-        grace at commit time can cover a gap like that, so the branch
-        is reconciled with the worktree at the moment it starts to
-        matter: before reviewers read it.
-
-        That placement is deliberate. Reviewers mount the WORKTREE
-        ``:ro`` while the judge clones the BRANCH, so a divergence
-        means the two disagree about what a candidate even is — one
-        spends half an hour on code the other will never see.
-        Reconciling here makes them agree.
-
-        Best-effort throughout: a reconcile that cannot run must never
-        fail a review that would otherwise proceed.
-
-        :param node_id: The writer node about to be reviewed.
-        """
-        node = self._nodes.get(node_id)
-        stage = self._stage_by_id.get(node_id)
-        if node is None or node.kind != 'writer' or stage is None:
-            return
-        try:
-            dirty = self._wt.node_is_dirty(self._run_id, node_id)
-            # An agent that ran `git commit` itself leaves a CLEAN
-            # tree that the hub has never seen. Asking only about
-            # dirtiness read that as nothing to do, so the work
-            # reached no reviewer, no judge and no publish.
-            ahead = self._wt.node_ahead_of_hub(self._run_id, node_id)
-            if not dirty and not ahead:
-                return
-            click.echo(
-                f'[commit] {node_id}: '
-                + (
-                    'work landed after its stage finished'
-                    if dirty
-                    else 'the agent committed inside its VM and the '
-                         'branch never saw it'
-                )
-                + ' — settling and committing it so the branch matches '
-                'what the reviewers will read.'
-            )
-            if dirty:
-                self._wt.wait_for_node_settle(self._run_id, node_id)
-            self._writer.commit(node_id, f'{node_id}: late write')
-        except click.ClickException as exc:
-            click.echo(f'[commit] {node_id}: could not reconcile: {exc}')
 
     # ── wiring helpers ────────────────────────────────────────────
 

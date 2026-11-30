@@ -533,3 +533,61 @@ class WriterStage:
             message=message,
             author=f'{node_id} <{node_id}@pipeline.local>',
         )
+
+    def reconcile_late_writes(self, node_id: str) -> None:
+        """
+        Commit work that landed after a writer's stage finished.
+
+        A native-terminal writer keeps working after its turn reports
+        done AND after the settle-and-commit fires. Observed live: a
+        writer committed a 31-line manifest at 23:58 and wrote the
+        1080-line implementation at 00:26 — twenty-eight minutes later
+        — leaving its branch a stub that a human had to fix by hand. No
+        grace at commit time can cover a gap like that, so the branch
+        is reconciled with the worktree at the moment it starts to
+        matter: before reviewers read it.
+
+        That placement is deliberate. Reviewers mount the WORKTREE
+        ``:ro`` while the judge clones the BRANCH, so a divergence
+        means the two disagree about what a candidate even is — one
+        spends half an hour on code the other will never see.
+        Reconciling here makes them agree.
+
+        Best-effort throughout: a reconcile that cannot run must never
+        fail a review that would otherwise proceed.
+
+        :param node_id: The writer node about to be reviewed.
+        """
+        node = self.ctx.nodes.get(node_id)
+        stage = self.ctx.stage_by_id.get(node_id)
+        if node is None or node.kind != 'writer' or stage is None:
+            return
+        try:
+            dirty = self.ctx.worktrees.node_is_dirty(self.ctx.run_id, node_id)
+            # An agent that ran `git commit` itself leaves a CLEAN
+            # tree that the hub has never seen. Asking only about
+            # dirtiness read that as nothing to do, so the work
+            # reached no reviewer, no judge and no publish.
+            ahead = self.ctx.worktrees.node_ahead_of_hub(
+                self.ctx.run_id, node_id
+            )
+            if not dirty and not ahead:
+                return
+            click.echo(
+                f'[commit] {node_id}: '
+                + (
+                    'work landed after its stage finished'
+                    if dirty
+                    else 'the agent committed inside its VM and the '
+                         'branch never saw it'
+                )
+                + ' — settling and committing it so the branch matches '
+                'what the reviewers will read.'
+            )
+            if dirty:
+                self.ctx.worktrees.wait_for_node_settle(
+                    self.ctx.run_id, node_id
+                )
+            self.commit(node_id, f'{node_id}: late write')
+        except click.ClickException as exc:
+            click.echo(f'[commit] {node_id}: could not reconcile: {exc}')
