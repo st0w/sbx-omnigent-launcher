@@ -13,6 +13,43 @@ from sbx_omnigent.swarm_session import SwarmSessionClient, SwarmSessionError
 from sbx_omnigent.worktrees import WorktreeManager
 
 
+def refuse_other_pipeline(
+    state: dict | None, run_id: str, pipeline_name: str
+) -> None:
+    """
+    Refuse to resume a run that another pipeline started.
+
+    Run ids are not kept apart by project, so two pipelines sharing a
+    worktree root can each hold a run of the same id, and a resume
+    reads whichever folder has it. :func:`reclaim_for_resume` then
+    disposes the VMs that run's state lists and removes its worktrees,
+    before the runner starts: resuming another pipeline's run would
+    tear down that run's live VMs. Every run state has recorded its
+    pipeline's name since the first release, so one that names none,
+    or another, is refused.
+
+    :param state: The run state, or ``None`` when there is none. That
+        case is left to the runner, which refuses it with its own
+        message, and there is nothing to reclaim.
+    :param run_id: The run being resumed.
+    :param pipeline_name: The name of the pipeline resuming it.
+    :raises click.ClickException: When the state names a different
+        pipeline, or none.
+    """
+    if state is None:
+        return
+    recorded = state.get('pipeline')
+    if recorded == pipeline_name:
+        return
+    raise click.ClickException(
+        f'cannot resume run {run_id!r}: its state names pipeline '
+        f'{recorded!r}, not {pipeline_name!r}. Run ids are not kept '
+        f"apart by pipeline yet, and resuming another pipeline's run "
+        f'would dispose its microVMs. Resume it with its own pipeline '
+        f'file, or start this one with a different --run-id.'
+    )
+
+
 def _resume_worktree_count(
     worktree_root: str, run_id: str, state: dict | None
 ) -> int:
