@@ -447,6 +447,7 @@ def run_verification(
     timeout_s: float = 1800.0,
     cpus: int | None = None,
     memory: str | None = None,
+    user: str | None = None,
     run: Callable[..., subprocess.CompletedProcess[str]] = _run_default,
 ) -> VerifyOutcome:
     """
@@ -484,6 +485,10 @@ def run_verification(
         killed on a branch that built fine everywhere else.
     :param memory: Memory limit for the sandbox (e.g. ``"8g"``);
         ``None`` leaves sbx's default.
+    :param user: The user every step runs as (``sbx exec -u``), or
+        ``None`` for the image's default. A user the sandbox cannot run
+        as fails before the setup marker, so it is reported as the
+        gate's own setup, never as the branch.
     :param run: Command runner (injected in tests).
     :returns: The :class:`VerifyOutcome`.
     :raises VerifyError: If the sandbox could not be created or scoped.
@@ -507,11 +512,14 @@ def run_verification(
                 timeout_s=sbx_cli.MANAGE_TIMEOUT_S,
                 failure=f'could not scope egress for {name!r}',
             )
+        as_user = ['-u', user] if user else []
+        ran_as = f', running as {user!r}' if user else ''
+
         def _step(label: str, program: str) -> StepOutcome:
             try:
                 proc = run(
                     [
-                        'sbx', 'exec', name, '--', 'sh', '-c',
+                        'sbx', 'exec', *as_user, name, '--', 'sh', '-c',
                         on_own_disk(workspace, program),
                     ],
                     timeout=timeout_s + _EXEC_MARGIN_S,
@@ -539,9 +547,9 @@ def run_verification(
                 raise VerifyError(
                     f'the verification sandbox never reached the '
                     f'{label} command: its prologue failed (exit '
-                    f'{proc.returncode}) — copying the branch onto the '
-                    f"sandbox's disk, or verify.setup — not the branch. "
-                    f'Its output:\n'
+                    f'{proc.returncode}{ran_as}) — copying the branch '
+                    f"onto the sandbox's disk, or verify.setup, or the "
+                    f'gate user — not the branch. Its output:\n'
                     + salient_tail(
                         clamp_lines(scrub(combined)), _OUTPUT_TAIL
                     )
