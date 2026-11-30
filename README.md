@@ -471,22 +471,25 @@ delete the line. Details in
 ### Antigravity (agy) egress
 
 Only if you run **Antigravity** agents (`harness: antigravity-native`, which
-drives the `agy` CLI already bundled in the `omnigent-host` image). agy
-authenticates with Google OAuth and calls the Gemini / CloudCode APIs, so the
-default-deny microVM additionally needs those domains allowed — otherwise
-`agy /login` and every turn fail:
+drives the `agy` CLI already bundled in the `omnigent-host` image). Each agy VM
+is given the hosts it needs in its own allowlist, so no machine-wide rule is
+needed for agent VMs:
 
-```bash
-sbx policy allow network "*.googleapis.com,accounts.google.com,antigravity.google,antigravity-unleash.goog,*.googleusercontent.com,antigravity-cli-auto-updater-974169037036.us-central1.run.app"
-```
+- the Vertex AI host for `sandbox.sbx.agy_gcp_location`
+  (`aiplatform.googleapis.com`, plus `aiplatform.us.rep` and `aiplatform.eu.rep`,
+  or `<location>-aiplatform` for a regional location);
+- Code Assist (`cloudcode-pa.googleapis.com`) and userinfo
+  (`www.googleapis.com`);
+- with `agy_update` on, agy's updater and its download host.
 
-This covers OAuth token exchange (`oauth2.googleapis.com`), the model APIs
-(`cloudcode-pa` / `cloudaicompanion.googleapis.com`), feature flags, profile
-assets, and agy's self-updater. It's on top of the dial-back rule above, not a
-replacement. agy stores its OAuth token in the microVM at
-`~/.gemini/antigravity-cli/antigravity-oauth-token`; auth is **not** an API key
-(no proxy-injected secret like the Claude path — see [Credentials](#credentials)).
-Claude-based agents don't need any of this.
+These are exactly the hosts its swap secret covers (see the token harvester
+below). No other Google service is reachable, and a Claude or Codex VM gets none
+of them. Earlier versions left these to a machine-wide
+`sbx policy allow network "*.googleapis.com,..."` rule; on a host without it,
+every agy turn failed with `Approval required for aiplatform.googleapis.com:443`.
+That rule opens Google's APIs to every sandbox on the machine, so remove it if
+you added it. The trusted auth box's own egress is set by `omni-sbx-agy
+bootstrap`. Claude-based agents don't need any of this.
 
 ### Antigravity token harvester (`omni-sbx-agy`)
 
