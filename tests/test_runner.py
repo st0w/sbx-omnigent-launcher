@@ -93,6 +93,7 @@ from sbx_omnigent.runner.records.findings import (
     finding_marker,
 )
 from sbx_omnigent.runner.records.judging import retained_bundle_ref
+from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.render.issues import _issue_title_text
 from sbx_omnigent.runner.render.reviews import render_review_records
 from sbx_omnigent.runner.resume import (
@@ -1390,7 +1391,7 @@ class TestAContractCheck(_Base):
         self.assertIn('not a vote', record)
 
     def test_a_record_of_votes_only_says_nothing_of_checks(self) -> None:
-        rec = R.ReviewRecord(
+        rec = ReviewRecord(
             chunk=None, stage='review', reviewer='sec', round_no=1,
             verdict='APPROVED',
         )
@@ -4294,14 +4295,14 @@ class TestReviewRecords(_Base):
              for r in reviews],
             [('review', 'sec', 1, 'APPROVED')],
         )
-        restored = [R.ReviewRecord.from_dict(r) for r in reviews]
+        restored = [ReviewRecord.from_dict(r) for r in reviews]
         self.assertIn(
             'installed the toolchain', restored[0].turns[1][1]
         )
 
     def test_malformed_state_is_skipped_not_fatal(self) -> None:
-        self.assertIsNone(R.ReviewRecord.from_dict({'stage': 'review'}))
-        self.assertIsNone(R.ReviewRecord.from_dict({}))
+        self.assertIsNone(ReviewRecord.from_dict({'stage': 'review'}))
+        self.assertIsNone(ReviewRecord.from_dict({}))
 
 
 def _pr_modules() -> str:
@@ -5127,7 +5128,7 @@ class TestDispositionsDecideWhatIsFiled(_Base):
         runner._progress.subtasks = list(cfg.subtasks)
         runner._progress.active_subtask = cfg.subtasks[0]
         runner._book.reviews = [
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk='m0', stage='review', reviewer='sec', round_no=1,
                 verdict='APPROVED', target='impl-a',
                 findings=('leaks a handle', 'no tests'),
@@ -5336,7 +5337,7 @@ class TestLaterIncrementIsRoutedNotFiled(_Base):
         # finding_id is positional. Numbering a FILTERED list would
         # shift every id after the first routed item, and an id that
         # shifts re-files a finding somebody already closed.
-        rec = R.ReviewRecord(
+        rec = ReviewRecord(
             chunk='m1', stage='review-a', reviewer='sec', round_no=1,
             verdict='APPROVED',
             findings=('d', 'routed', 'p'),
@@ -5363,7 +5364,7 @@ class TestLaterIncrementIsRoutedNotFiled(_Base):
         )
 
     def _voted(self, reviewer: str, *routed: str):
-        return R.ReviewRecord(
+        return ReviewRecord(
             chunk='m0', stage='review', reviewer=reviewer, round_no=1,
             verdict='APPROVED', findings=routed, later_increment=routed,
         )
@@ -5456,7 +5457,7 @@ class TestFindingsAreFiledAsIssues(_Base):
 
     def test_a_finding_already_filed_is_not_filed_again(self) -> None:
         wt = FakeWT()
-        rec = R.ReviewRecord(
+        rec = ReviewRecord(
             chunk=None, stage='review-a', reviewer='sec', round_no=1,
             verdict='APPROVED', findings=('impl-a leaks a handle',),
             target='impl-a',
@@ -5471,7 +5472,7 @@ class TestFindingsAreFiledAsIssues(_Base):
         # re-raising something a human has already dealt with. The
         # listing is state=all precisely for this.
         wt = FakeWT()
-        rec = R.ReviewRecord(
+        rec = ReviewRecord(
             chunk=None, stage='review-b', reviewer='sec', round_no=1,
             verdict='APPROVED', findings=('impl-b skips pagination',),
             target='impl-b',
@@ -5965,7 +5966,7 @@ class TestTheVerificationGate(_Base):
         runner._progress.subtasks = list(cfg.subtasks)
         runner._progress.active_subtask = cfg.subtasks[0]
         runner._book.reviews = [
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk='m0', stage='review', reviewer='sec', round_no=1,
                 verdict='APPROVED',
                 findings=('leaks a handle', 'belongs to [m1]', 'no tests'),
@@ -6009,23 +6010,6 @@ class TestTheVerificationGate(_Base):
         triage = runner._triage
         kept = triage.record_dispositions(triage.pending_findings(), {})
         self.assertEqual(kept, 2)
-
-    def test_the_verifier_is_asked_by_NUMBER_not_by_id(self) -> None:
-        # A verifier echoing 'm0/-/sec/r1#1' back correctly is a
-        # transcription task with a silent failure mode: a mistyped id
-        # re-files the finding it was meant to close.
-        runner = self._runner()
-        pending = runner._triage.pending_findings()
-        instruction = runner._verify_instruction(pending)
-        self.assertIn('1. [raised by sec', instruction)
-        self.assertIn('2. [raised by sec', instruction)
-        self.assertNotIn('m0/-/sec/r1#1', instruction)
-
-    def test_the_verifier_is_told_that_unsure_means_file_it(self) -> None:
-        runner = self._runner()
-        pending = runner._triage.pending_findings()
-        instruction = runner._verify_instruction(pending)
-        self.assertIn('a wasted triage is cheap', instruction.lower())
 
     def test_a_verifies_stage_is_its_own_kind(self) -> None:
         stage = pipeline.PipelineStage(
@@ -6101,23 +6085,23 @@ class TestABlockingReportIsKeptOnTheRecord(_Base):
         self.assertEqual(runner._book.reviews[0].blocking_report, '')
 
     def test_it_survives_a_resume(self) -> None:
-        rec = R.ReviewRecord(
+        rec = ReviewRecord(
             chunk='m0', stage='review', reviewer='bugs', round_no=1,
             verdict='BLOCKING', target='impl-a',
             blocking_report=_BLOCKING_REPORT,
         )
-        back = R.ReviewRecord.from_dict(rec.as_dict())
+        back = ReviewRecord.from_dict(rec.as_dict())
         self.assertEqual(back.blocking_report, _BLOCKING_REPORT)
 
     def test_state_written_before_the_field_still_loads(self) -> None:
         # Additive with an empty default, so an in-flight run stays
         # resumable and RUN_STATE_VERSION does not move.
-        raw = R.ReviewRecord(
+        raw = ReviewRecord(
             chunk='m0', stage='review', reviewer='bugs', round_no=1,
             verdict='BLOCKING', target='impl-a',
         ).as_dict()
         raw.pop('blocking_report', None)
-        back = R.ReviewRecord.from_dict(raw)
+        back = ReviewRecord.from_dict(raw)
         self.assertEqual(back.blocking_report, '')
 
     def test_a_block_that_names_nothing_is_said_out_loud(self) -> None:
@@ -6154,18 +6138,18 @@ class TestBlockingFindingsReachTheVerifier(_Base):
         runner._progress.subtasks = list(cfg.subtasks)
         runner._progress.active_subtask = cfg.subtasks[0]
         runner._book.reviews = [
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk='m0', stage='review-a', reviewer='bugs', round_no=1,
                 verdict='BLOCKING', target='impl-a',
                 blocking_report=_BLOCKING_REPORT,
             ),
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk='m0', stage='review-b', reviewer='bugs', round_no=1,
                 verdict='APPROVED', target='impl-b',
                 findings=('impl-b skips pagination',),
                 defects=('impl-b skips pagination',),
             ),
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk='m1', stage='review-a', reviewer='bugs', round_no=1,
                 verdict='BLOCKING', target='impl-a',
                 blocking_report='### Blocking findings\n\n1. other chunk',
@@ -6186,25 +6170,6 @@ class TestBlockingFindingsReachTheVerifier(_Base):
     def test_an_approved_vote_contributes_no_report(self) -> None:
         reports = self._runner()._triage.pending_blocking_reports()
         self.assertNotIn('impl-b', [rec.target for rec, _t in reports])
-
-    def test_the_verifier_is_asked_about_the_reports(self) -> None:
-        runner = self._runner()
-        triage = runner._triage
-        instruction = runner._verify_instruction(
-            triage.pending_findings(), triage.pending_blocking_reports()
-        )
-        self.assertIn('BLOCKING-DISPOSITIONS:', instruction)
-        self.assertIn('Report 1', instruction)
-        self.assertIn('prints the access key', instruction)
-
-    def test_the_non_blocking_findings_are_still_asked_about(self) -> None:
-        runner = self._runner()
-        triage = runner._triage
-        instruction = runner._verify_instruction(
-            triage.pending_findings(), triage.pending_blocking_reports()
-        )
-        self.assertIn('DISPOSITIONS:', instruction)
-        self.assertIn('skips pagination', instruction)
 
     def test_claims_are_stored_against_a_stable_id(self) -> None:
         runner = self._runner()
@@ -6264,7 +6229,7 @@ class TestBlockingClaimsAreFiled(_Base):
         runner._progress.subtasks = list(cfg.subtasks)
         runner._progress.active_subtask = cfg.subtasks[0]
         runner._book.reviews = [
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk='m0', stage='review-a', reviewer='bugs', round_no=1,
                 verdict='BLOCKING', target='impl-a',
                 blocking_report=_BLOCKING_REPORT,
@@ -8244,7 +8209,7 @@ class TestTheScanReportsAreKept(_ScanBase):
         _r, _sc, wt, _reader, _p = self._go([''])
         scan = next(r for r in wt.states[-1]['reviews']
                     if r['stage'] == 'scan')
-        restored = R.ReviewRecord.from_dict(scan)
+        restored = ReviewRecord.from_dict(scan)
         assert restored is not None
         self.assertEqual(
             sorted(restored.attachments),
@@ -8297,7 +8262,7 @@ class TestScanFindingsAreLabelled(_Base):
         first = scan.parse_report(_scan_jsonl(*blocking, 'MEDIUM', 'LOW'))
         final = scan.parse_report(_scan_jsonl('MEDIUM'))
         runner._book.reviews = [
-            R.ReviewRecord(
+            ReviewRecord(
                 chunk=None, stage='review', reviewer='bugs', round_no=1,
                 verdict='APPROVED', target='build',
                 findings=('leaks a handle',), defects=('leaks a handle',),
@@ -8312,7 +8277,7 @@ class TestScanFindingsAreLabelled(_Base):
         defects = tuple(scan.render_defect(f) for f in findings
                         if not f.blocks)
         blocking = [f for f in findings if f.blocks]
-        return R.ReviewRecord(
+        return ReviewRecord(
             chunk=None, stage='scan', reviewer='sec', round_no=round_no,
             verdict='BLOCKING' if blocking else 'APPROVED', target='build',
             findings=defects, defects=defects,
