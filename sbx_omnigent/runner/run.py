@@ -73,9 +73,6 @@ from sbx_omnigent.runner.limits import (
     _MAX_SILENT_REVIEW_ROUNDS,
     _REVIEW_RETRY_BACKOFF_S,
     _REVIEW_TURN_ATTEMPTS,
-    _VERDICT_POLL_CEILING_S,
-    _VERDICT_POLL_DEADLINE_S,
-    _VERDICT_POLL_INTERVAL_S,
 )
 from sbx_omnigent.runner.lineage import review_target, seed_from
 from sbx_omnigent.runner.parsing.dispositions import (
@@ -95,16 +92,12 @@ from sbx_omnigent.runner.parsing.verdicts import (
     _UNVERIFIED,
     _review_done,
     check_finished,
-    parse_verdict,
 )
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import (
     _APPROVED_AS_IS,
     _CHECK_COMPLETE,
     _PLAN_DECISION_PHRASES,
-)
-from sbx_omnigent.runner.prompts.review import (
-    _VERDICT_NUDGE,
 )
 from sbx_omnigent.runner.prompts.triage import blocking_block, findings_block
 from sbx_omnigent.runner.publish import Publisher
@@ -121,6 +114,7 @@ from sbx_omnigent.runner.render.pr_body import (
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.review_book import ReviewBook
 from sbx_omnigent.runner.review_turns import ReviewTurns
+from sbx_omnigent.runner.review_verdicts import ReviewVerdicts
 from sbx_omnigent.runner.security_records import SecurityRecords
 from sbx_omnigent.runner.session_disposal import SessionDisposal
 from sbx_omnigent.runner.session_driver import SessionDriver
@@ -321,6 +315,7 @@ class PipelineRunner:
         self._policy = WriterPolicy(
             self._ctx, redrive_writer=self._redrive_writer
         )
+        self._verdicts = ReviewVerdicts(self._ctx, driver=self._driver)
         self._review_turns = ReviewTurns(
             self._ctx,
             progress=self._progress,
@@ -1777,7 +1772,7 @@ class PipelineRunner:
         session, out = self._drive_reviewer(
             stage, reviewer, target_wt, label, created
         )
-        verdict, text = self._reviewer_verdict(session, out, label)
+        verdict, text = self._verdicts.resolve(session, out, label)
         outputs[reviewer] = text
         verdicts[reviewer] = verdict
         # BEFORE the disposal below: disposing a session deletes its
@@ -2110,126 +2105,6 @@ class PipelineRunner:
             self._writer.commit(node_id, f'{node_id}: late write')
         except click.ClickException as exc:
             click.echo(f'[commit] {node_id}: could not reconcile: {exc}')
-
-    def _reviewer_verdict(
-        self, session: str, streamed: str, label: str
-    ) -> tuple[str | None, str]:
-        """
-        Resolve ``(verdict, reply_text)`` for one reviewer turn.
-
-        When the streamed reply already carries a ``VERDICT:`` token it
-        is used directly — no added latency. Otherwise the real verdict
-        may only be in the SETTLED session, for EITHER harness: an agy
-        reviewer streams an opening narration and mirrors its verdict a
-        beat later (premature-idle / reply-lag), and a Claude reviewer
-        emits its verdict in a FINAL message that can sit behind
-        intermediate tool-narration a mid-turn quiescence idle
-        mis-captured as the streamed reply (observed live in
-        mixed-models). Trusting a no-verdict stream reads that as a
-        missing verdict → the gate blocks and loops back spuriously,
-        wasting a build fix turn and a reviewer VM each round. So poll
-        the SETTLED session (settle once, then re-read the recent
-        replies) until a verdict token appears, bounded by a WALL-CLOCK
-        deadline (:data:`_VERDICT_POLL_DEADLINE_S`) — not an attempt
-        count, because agy's premature idles make each settle-wait
-        return in seconds, so a fixed-attempt budget expires long before
-        a slow review's verdict lands (~160s under load). ``None`` after
-        the deadline stays blocking (safe). The returned text is the
-        settled reply when polled (so the reviewer's real findings, not
-        an opening narration, are what loop back to the writer).
-
-        :param session: The reviewer session just driven.
-        :param streamed: The turn's streamed reply.
-        :param label: The reviewer's node label (for the capture log).
-        :returns: ``(verdict, reply_text)`` — verdict is ``'APPROVED'``,
-            ``'BLOCKING'``, or ``None``.
-        """
-        verdict = parse_verdict(streamed)
-        if verdict is not None:
-            self._log_verdict(label, verdict, 'stream')
-            return verdict, streamed
-        text = streamed
-        self._sc.wait_for_session_idle(session)
-        started = time.monotonic()
-        deadline = started + _VERDICT_POLL_DEADLINE_S
-        marker = self._driver.newest_item_id(session)
-        while True:
-            settled = self._sc.read_recent_reply_text(session)
-            if settled:
-                text = settled
-            verdict = parse_verdict(settled)
-            if verdict is not None:
-                self._log_verdict(label, verdict, 'settled')
-                return verdict, text
-            now = time.monotonic()
-            if (
-                now >= deadline
-                or now - started >= _VERDICT_POLL_CEILING_S
-            ):
-                break
-            time.sleep(_VERDICT_POLL_INTERVAL_S)
-            current = self._driver.newest_item_id(session)
-            if current != marker:
-                # It is still producing output, so it is not silent —
-                # restart the silence clock. The ceiling above still
-                # bounds a reviewer that talks without ever voting.
-                marker = current
-                deadline = time.monotonic() + _VERDICT_POLL_DEADLINE_S
-        return self._nudge_for_verdict(session, label, text)
-
-    def _nudge_for_verdict(
-        self, session: str, label: str, text: str
-    ) -> tuple[str | None, str]:
-        """
-        Ask a silent reviewer for a verdict before calling it a block.
-
-        See :data:`_VERDICT_NUDGE`: a reviewer that actually executes
-        what it reviews can outlive its own turn and stop mid-narration,
-        and treating that as a vote against the branch is expensive and
-        wrong. A failed nudge is not fatal — it just leaves the safe
-        default in place.
-
-        :param session: The reviewer session.
-        :param label: Its node label (for the capture log).
-        :param text: The best reply text captured so far.
-        :returns: ``(verdict, reply_text)``.
-        """
-        click.echo(
-            f'[review] {label}: no verdict yet — asking for one before '
-            f'treating it as blocking.'
-        )
-        try:
-            # inline: an agy reviewer would otherwise get this as a
-            # pointer to a file it must choose to re-read — which is
-            # exactly what it does not do when it thinks it is mid-work.
-            nudged = self._driver.drive(
-                session, _VERDICT_NUDGE, inline=True, done=_review_done
-            )
-        except PipelineRunError:
-            self._log_verdict(label, None, 'none')
-            return None, text
-        verdict = parse_verdict(nudged)
-        if verdict is None:
-            self._sc.wait_for_session_idle(session)
-            settled = self._sc.read_recent_reply_text(session)
-            if settled:
-                nudged = settled
-            verdict = parse_verdict(settled)
-        if verdict is None:
-            self._log_verdict(label, None, 'none')
-            return None, text
-        self._log_verdict(label, verdict, 'nudged')
-        # Keep BOTH: the reviewer's own findings live in the earlier
-        # narration, and the nudge reply is often just the token.
-        combined = f'{text}\n\n{nudged}'.strip() if text.strip() else nudged
-        return verdict, combined
-
-    @staticmethod
-    def _log_verdict(label: str, verdict: str | None, source: str) -> None:
-        """Record how a reviewer's verdict was captured (live runs)."""
-        shown = verdict or 'NONE->BLOCKING'
-        click.echo(f'[review] {label}: verdict={shown} (source={source})')
-
 
     # ── wiring helpers ────────────────────────────────────────────
 

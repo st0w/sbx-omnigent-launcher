@@ -48,6 +48,7 @@ from sbx_omnigent.runner.limits import (
     _VM_DISK_BYTES,
     _WORKTREE_DISK_BYTES,
 )
+from sbx_omnigent.runner.parsing import verdicts as V
 from sbx_omnigent.runner.parsing.decisions import parse_decisions_doc
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
@@ -63,7 +64,6 @@ from sbx_omnigent.runner.parsing.plans import (
     _PLAN_RECAP_WINDOW,
     plan_shape_failures,
 )
-from sbx_omnigent.runner.parsing.verdicts import parse_disputes, parse_select
 from sbx_omnigent.runner.preflight.disk import (
     max_concurrent_vms,
     preflight_disk,
@@ -86,7 +86,7 @@ from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH_ASK,
 )
 from sbx_omnigent.runner.prompts.policy import tests_only_instruction
-from sbx_omnigent.runner.prompts.review import _REVIEW_MOUNT
+from sbx_omnigent.runner.prompts.review import _REVIEW_MOUNT, _VERDICT_NUDGE
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
     finding_id,
@@ -746,10 +746,10 @@ class TestAnUnverifiedReviewGoesBackToTheReviewers(_Base):
 
     def test_it_is_parsed(self) -> None:
         self.assertEqual(
-            R.parse_verdict('VERDICT: UNVERIFIED'), 'UNVERIFIED'
+            V.parse_verdict('VERDICT: UNVERIFIED'), 'UNVERIFIED'
         )
         self.assertEqual(
-            R.parse_verdict('VERDICT: UNVERIFIED\nVERDICT: BLOCKING'),
+            V.parse_verdict('VERDICT: UNVERIFIED\nVERDICT: BLOCKING'),
             'BLOCKING',
         )
 
@@ -803,7 +803,7 @@ class TestAnUnverifiedReviewGoesBackToTheReviewers(_Base):
         self.assertIn('VERDICT: UNVERIFIED', msg)
 
     def test_the_verdict_nudge_offers_it(self) -> None:
-        self.assertIn('VERDICT: UNVERIFIED', R._VERDICT_NUDGE)
+        self.assertIn('VERDICT: UNVERIFIED', _VERDICT_NUDGE)
 
 
 class TestCoverageCannotBeSuppressed(_Base):
@@ -1347,7 +1347,7 @@ class TestAContractCheck(_Base):
         # run, so no line of them starts with the marker.
         _r, sc, _wt = self._go()
         self.assertEqual(
-            parse_disputes(sc.message_for_label('check')), ()
+            V.parse_disputes(sc.message_for_label('check')), ()
         )
 
     # ── a dispute ─────────────────────────────────────────────────
@@ -2537,7 +2537,7 @@ class TestReviewVerdict(_Base):
         # poll deadline. Patch the deadline to 0 so the loop makes one
         # read then breaks instead of polling for real minutes.
         with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.0
+            'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             result, _sc, _ = self._run(
                 _AGY_REVIEW,
@@ -2670,7 +2670,7 @@ class TestSilentReviewerIsAsked(_Base):
         # Deadline 0 so the poll loop reads once and falls through to
         # the nudge instead of polling for real minutes.
         with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.0
+            'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             return self._run(_LINEAR, replies, **kw)
 
@@ -2686,7 +2686,7 @@ class TestSilentReviewerIsAsked(_Base):
         self.assertNotIn(
             'build: address review', [m for _, m, _ in wt.commits]
         )
-        self.assertIn(R._VERDICT_NUDGE, [m for _s, m in sc.sent])
+        self.assertIn(_VERDICT_NUDGE, [m for _s, m in sc.sent])
 
     def test_the_loop_back_carries_findings_not_just_the_token(self) -> None:
         # The findings live in the narration the reviewer was cut off
@@ -2728,7 +2728,7 @@ class TestSilentReviewerIsAsked(_Base):
             runner._driver, 'drive',
             side_effect=R.PipelineRunError('vm gone'),
         ):
-            verdict, text = runner._nudge_for_verdict(
+            verdict, text = runner._verdicts.nudge(
                 'sess-9', 'review-sec', 'pool.rs:88 drops the guard'
             )
         self.assertIsNone(verdict)  # the safe default still stands
@@ -3060,7 +3060,7 @@ class TestTheNudgeReachesAnAgyReviewer(_Base):
 
     def _nudged(self, **kw):
         with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.0
+            'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             return self._run(
                 _AGY_REVIEW,
@@ -3103,7 +3103,7 @@ class TestTheNudgeReachesAnAgyReviewer(_Base):
 
     def test_a_claude_reviewer_is_unaffected(self) -> None:
         with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.0
+            'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             _r, sc, _wt = self._run(
                 _LINEAR,
@@ -3112,7 +3112,7 @@ class TestTheNudgeReachesAnAgyReviewer(_Base):
                 ]},
                 settled={'review-sec': 'still going'},
             )
-        self.assertIn(R._VERDICT_NUDGE, [m for _s, m in sc.sent])
+        self.assertIn(_VERDICT_NUDGE, [m for _s, m in sc.sent])
 
 
 class TestAWorkingReviewerIsNotSilent(_Base):
@@ -3139,12 +3139,10 @@ class TestAWorkingReviewerIsNotSilent(_Base):
         if busy:
             sc.busy_labels.add('review-sec')
         began = time.monotonic()
-        with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.05
-        ), mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_CEILING_S', 0.6
-        ), mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_INTERVAL_S', 0.0
+        with mock.patch.multiple(
+            'sbx_omnigent.runner.review_verdicts',
+            _VERDICT_POLL_DEADLINE_S=0.05, _VERDICT_POLL_CEILING_S=0.6,
+            _VERDICT_POLL_INTERVAL_S=0.0,
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             with contextlib.suppress(R.PipelineRunError):
                 R.PipelineRunner(
@@ -3183,7 +3181,7 @@ class TestASilentReviewerIsAFailedReview(_Base):
     def _silent_run(self, **kw):
         # No verdict anywhere: streamed, settled, or after the nudge.
         with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.0
+            'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             return self._run(
                 _LINEAR,
@@ -3239,7 +3237,7 @@ class TestASilentReviewerIsAFailedReview(_Base):
             '    model: claude-fable-5\n  sec:\n',
         ).replace('    run: [sec]', '    run: [sec, bugs]')
         with mock.patch(
-            'sbx_omnigent.runner.run._VERDICT_POLL_DEADLINE_S', 0.0
+            'sbx_omnigent.runner.review_verdicts._VERDICT_POLL_DEADLINE_S', 0.0
         ), mock.patch('sbx_omnigent.runner.run.time.sleep'):
             _r, sc, _wt = self._run(
                 text,
@@ -9793,7 +9791,7 @@ class TestTheLiveCadreCarriesRealArtifacts(_Base):
             'Credentials are declared with a decorator the frozen scan '
             'cannot see, so `repr()` prints the access key verbatim.',
         )
-        self.assertEqual(R.parse_verdict(reply), 'BLOCKING')
+        self.assertEqual(V.parse_verdict(reply), 'BLOCKING')
         self.assertTrue(
             parse_findings(reply) or 'Blocking findings' in reply,
             'a realistic blocking reply carried no extractable finding',
@@ -9804,7 +9802,7 @@ class TestTheLiveCadreCarriesRealArtifacts(_Base):
         _r, _sc, _wt = self._run(
             _LIVE_CADRE, self._replies(pick=_real_judge('impl-b'))
         )
-        self.assertEqual(parse_select(_real_judge('impl-b')), 'impl-b')
+        self.assertEqual(V.parse_select(_real_judge('impl-b')), 'impl-b')
 
     def test_the_cadre_plan_is_representative(self) -> None:
         # Renamed: this collided with an identically named method later
@@ -11772,7 +11770,7 @@ class TestAReviewerIsToldHowToDisputeTheContract(_Base):
         # so the marker only ever appears mid-sentence.
         for surface, text in self._surfaces().items():
             with self.subTest(surface=surface):
-                self.assertEqual(parse_disputes(text), ())
+                self.assertEqual(V.parse_disputes(text), ())
 
 
 class TestAReviewerIsAskedWhatTheSandboxStopped(_Base):
