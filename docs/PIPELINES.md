@@ -977,6 +977,14 @@ no state file (a run predating this, or whose directory was removed) or when
 the state was written by a different `RUN_STATE_VERSION` — better to start
 clean than to resume from something misread.
 
+**A resume only continues its own pipeline's run.** Run ids are not kept apart
+by pipeline, so two pipelines sharing a worktree root can each start a run of the
+same id. The state records the name of the pipeline that started the run, and a
+resume from any other pipeline stops before it reclaims anything: the reclaim
+disposes the microVMs the state lists, which in another pipeline's run are that
+run's live VMs. Resume it with its own pipeline file, or give the new run a
+different `--run-id`.
+
 ## Turn timeout
 
 Each agent turn gets `turn_timeout` seconds (default 1800). Raise it for a

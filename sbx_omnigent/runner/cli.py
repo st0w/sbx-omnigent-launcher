@@ -30,6 +30,7 @@ from sbx_omnigent.runner.preflight.sandbox import (
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
     reclaim_for_resume,
+    refuse_other_pipeline,
 )
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.runner.server_client import (
@@ -217,6 +218,11 @@ def main(
             canonical_root=canonical_root,
             worktree_root=worktree_root,
             default_branch=config.base_branch or 'main',
+        )
+        # Before the reclaim, which disposes the VMs the state lists:
+        # in another pipeline's run, those are that run's live VMs.
+        refuse_other_pipeline(
+            manager.read_run_state(resumed), resumed, config.name
         )
         reclaim_for_resume(
             run_id=resumed,

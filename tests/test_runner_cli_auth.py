@@ -225,7 +225,9 @@ class TestCommand(_WithLogin):
             '--skip-disk-check', '--skip-agy-check',
             session_client=make_client,
             read_operator_egress=mock.Mock(return_value=None),
-            WorktreeManager=mock.DEFAULT,
+            WorktreeManager=mock.Mock(
+                **{'return_value.read_run_state.return_value': None}
+            ),
             reclaim_for_resume=mock.DEFAULT,
             _resume_worktree_count=mock.Mock(return_value=0),
             preflight_codex_auth=mock.DEFAULT,
