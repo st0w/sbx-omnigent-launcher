@@ -95,6 +95,7 @@ Three planes, so the durable refresh credential never touches an untrusted agent
 | Piece | File | What it does |
 |---|---|---|
 | Harvester + trusted-box bootstrap | `sbx_omnigent/agy.py` (`omni-sbx-agy`) | `harvest` loop (poke → read → write secret on stdin) and `bootstrap` (stand up + guide one-time login). Also the shared constants + agent-VM seed builders + the in-VM bridge-patch script. |
+| ADC metadata stand-in | `sbx_omnigent/gce_metadata.py` | The loopback metadata server an updated agy (1.4.x) signs in through, serving the same inert placeholder, and the launch env that points agy at it. |
 | Per-VM credential injection | `sbx_omnigent/launcher.py` (`SbxLauncher._inject_agy_credentials`) | Seeds an **agy** VM's `~/.gemini` + patches its in-VM bridge, **before the runner launches**. Scoped to agy VMs only: the swarm tags them with an `-agy` mount-sentinel suffix (`mount_sentinel(…, agy=True)`), which `_parse_mount_sentinel` reads — a Claude VM in the same server is never touched. |
 | Config wiring | `sbx_omnigent/entrypoint.py` (`_build_sbx_config`) | Parses `sbx.agy_enabled` / `agy_enterprise` / `agy_gcp_project` / `agy_gcp_location`; installs the enterprise onboarding monkeypatch. |
 | Harness-aware launch args + fail-loud gate | `sbx_omnigent/swarm.py` | agy agents get `--dangerously-skip-permissions`; `--agy` gate fails loud if an agy agent is bound without acknowledgment. |

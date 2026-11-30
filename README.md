@@ -538,7 +538,8 @@ Only **one** harvester may run at a time — each cycle rewrites the trusted box
 token file before forcing a re-mint, so two would race. That is enforced with an
 exclusive lock (`~/.sbx-swarm/agy-harvest.lock`): a second one refuses to start,
 and the server and the runner both detect a harvester that's already running and
-use it instead of competing. An auto-started one logs to `~/.sbx-swarm/agy-harvest.log`.
+use it instead of competing. An auto-started one logs to `~/.sbx-swarm/agy-harvest.log`,
+each line led by the local time and its offset.
 
 Each cycle force-expires the trusted box's on-disk token, runs `agy models` (the
 lightest authenticated action) to make agy re-mint via OAuth, reads the fresh

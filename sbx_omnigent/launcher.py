@@ -41,7 +41,7 @@ from omnigent.onboarding.sandboxes.base import (
 )
 from omnigent.onboarding.sandboxes.types import SandboxCapabilities
 
-from sbx_omnigent import agy, claude, codex, image, sbx_cli
+from sbx_omnigent import agy, claude, codex, gce_metadata, image, sbx_cli
 from sbx_omnigent import swarm as swarm_mod
 from sbx_omnigent._compat import repo_workspace
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
@@ -1308,9 +1308,10 @@ class SbxLauncher(ExecModelHostLauncher):
         :param host_id: Server-chosen host id.
         :param host_name: Server-chosen host name.
         :param server_url: URL the host dials back to.
-        :param adc: Start :func:`agy.build_metadata_stub` beside the
-            host and pass :func:`agy.adc_launch_env` through to agy, for
-            an agy VM whose agy was updated (see ``agy_update``).
+        :param adc: Start the metadata stand-in
+            (:func:`gce_metadata.build_metadata_stub`) beside the host
+            and pass :func:`gce_metadata.adc_launch_env` through to agy,
+            for an agy VM whose agy was updated (see ``agy_update``).
         :raises click.ClickException: If *adc* is set without a GCP
             project to sign in against.
         """
@@ -1335,13 +1336,12 @@ class SbxLauncher(ExecModelHostLauncher):
                 f"signs in through a GCP project, and "
                 f"'sandbox.sbx.agy_gcp_project' is not set"
             )
+        stub = gce_metadata.build_metadata_stub(project)
         self.run_background(
             sandbox_id,
             command,
-            background=(
-                f'python3 -c {shlex.quote(agy.build_metadata_stub(project))}'
-            ),
-            extra_env=agy.adc_launch_env(project),
+            background=f'python3 -c {shlex.quote(stub)}',
+            extra_env=gce_metadata.adc_launch_env(project),
         )
 
     def run(

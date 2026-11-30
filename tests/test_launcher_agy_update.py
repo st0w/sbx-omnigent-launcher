@@ -22,7 +22,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import agy, codex, sbx_cli
+from sbx_omnigent import agy, codex, gce_metadata, sbx_cli
 from sbx_omnigent.launcher import _MOUNT_SENTINEL_PREFIX, SbxLauncher
 
 
@@ -261,19 +261,19 @@ class TestTheHostSignsAgyInThroughAdc(_Base):
         remote = self._remote(adc=True)
         stub = remote.index('python3 -c')
         self.assertLess(stub, remote.index('omnigent host'))
-        self.assertIn(str(agy.ADC_METADATA_PORT), remote)
+        self.assertIn(str(gce_metadata.ADC_METADATA_PORT), remote)
         self.assertIn('&', remote[stub:remote.index('omnigent host')])
 
     def test_the_adc_env_reaches_the_harness(self) -> None:
         remote = self._remote(adc=True)
-        for name, value in agy.adc_launch_env('proj-1'):
+        for name, value in gce_metadata.adc_launch_env('proj-1'):
             with self.subTest(name=name):
                 self.assertIn(f'{name}={value}', remote)
         passthrough = next(
             part for part in remote.split()
             if part.startswith('OMNIGENT_RUNNER_ENV_PASSTHROUGH=')
         )
-        for name, _value in agy.adc_launch_env('proj-1'):
+        for name, _value in gce_metadata.adc_launch_env('proj-1'):
             self.assertIn(name, passthrough)
         self.assertIn('HTTPS_PROXY', passthrough)
 
