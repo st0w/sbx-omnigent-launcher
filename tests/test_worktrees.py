@@ -17,6 +17,7 @@ import unittest
 
 import click
 
+from sbx_omnigent.publish_auth import _TOKEN_HELPER
 from sbx_omnigent.worktrees import (
     WorktreeManager,
     _pr_create_command,
@@ -24,7 +25,6 @@ from sbx_omnigent.worktrees import (
     _repo_name,
     _validate_name,
     github_slug,
-    looks_like_auth_failure,
     pr_number,
 )
 
@@ -410,6 +410,19 @@ class TestPublishIdentity(unittest.TestCase):
             # …and NEVER on the command line, where ps would see it.
             self.assertNotIn('tok-secret', ' '.join(cmd))
 
+    def test_a_tokens_push_asks_only_the_token_helper(self) -> None:
+        # git never reads GH_TOKEN itself; without the helper the push
+        # found no credential on a host with none of its own.
+        self._publish(self._mgr(token='tok-secret'))
+        push, pr = (cmd for cmd, _env in self.calls)
+        self.assertEqual(push[:5], ['git', *_TOKEN_HELPER])
+        self.assertEqual(pr[0], 'gh')
+        self.assertNotIn('credential.helper=', ' '.join(pr))
+
+    def test_no_token_leaves_the_push_as_it_was(self) -> None:
+        self._publish(self._mgr())
+        self.assertNotIn('-c', self.calls[0][0][:3])
+
     def test_token_env_keeps_the_rest_of_environ(self) -> None:
         self._publish(self._mgr(token='tok-secret'))
         _cmd, env = self.calls[0]
@@ -439,43 +452,6 @@ class TestPublishIdentity(unittest.TestCase):
         for cmd, env in self.calls:
             self.assertEqual(env['GH_TOKEN'], 'tok-secret')
             self.assertNotIn('tok-secret', ' '.join(cmd))
-
-
-class TestAuthFailureDetection(unittest.TestCase):
-    """
-    Only a REJECTED CREDENTIAL earns a re-read and a retry.
-
-    A repository failure retried with a different token is a failing
-    command run twice; the point of matching narrowly is that it stays
-    one.
-    """
-
-    def test_the_live_failure_is_recognised(self) -> None:
-        # Verbatim from the run that lost a module's pull request.
-        self.assertTrue(
-            looks_like_auth_failure(
-                'remote: Invalid username or token. Password '
-                'authentication is not supported for Git operations.\n'
-                "fatal: Authentication failed for "
-                "'https://github.com/org/repo/'"
-            )
-        )
-
-    def test_gh_api_credential_failures_are_recognised(self) -> None:
-        for text in ('HTTP 401: Bad credentials',
-                     'gh: This API operation requires authentication',
-                     'fatal: could not read Username for https://...'):
-            with self.subTest(text=text):
-                self.assertTrue(looks_like_auth_failure(text))
-
-    def test_repository_failures_are_NOT_recognised(self) -> None:
-        for text in ('error: failed to push some refs (non-fast-forward)',
-                     'GraphQL: Resource not accessible by integration',
-                     'remote: Repository not found.',
-                     'protected branch hook declined',
-                     ''):
-            with self.subTest(text=text):
-                self.assertFalse(looks_like_auth_failure(text))
 
 
 class TestPublishTokenIsReadLate(unittest.TestCase):
