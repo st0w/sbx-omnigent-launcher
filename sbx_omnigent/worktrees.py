@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING
 
 import click
 
+from sbx_omnigent.record_paths import RecordPaths
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -58,11 +60,6 @@ _SAFE_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 #: ``git add -A`` committed it into a writer's branch and a tests-only
 #: stage was failed for it. Anchored to the top, where git makes it.
 GIT_PROBE_EXCLUDE = '/mtime-test-*/'
-
-
-#: The directory under the canonical root that holds the bundles of
-#: implementations a judge did not choose.
-RETAINED_DIR = '_retained'
 
 #: A git object id, short or full, SHA-1 or SHA-256.
 _OBJECT_ID_RE = re.compile(r'[0-9a-f]{7,64}')
@@ -438,6 +435,9 @@ class WorktreeManager:
         be rotated or expired by then — which cost a finished module
         its pull request. A callable is read lazily and re-read once if
         the credential is rejected. See :meth:`_run_publish`.
+    :param pipeline: The pipeline whose run records (retained bundles,
+        disk measurements) this manager files; see
+        :class:`~sbx_omnigent.record_paths.RecordPaths`.
     """
 
     def __init__(
@@ -448,8 +448,12 @@ class WorktreeManager:
         default_branch: str = 'main',
         run: Callable[..., str] = _run_default,
         publish_token: str | Callable[[], str | None] | None = None,
+        pipeline: str | None = None,
     ) -> None:
         self._canonical_root = canonical_root
+        self._records = RecordPaths(canonical_root, None if (
+            pipeline is None
+        ) else _validate_name(pipeline, 'pipeline name'))
         self._worktree_root = worktree_root
         self._default_branch = default_branch
         self._run = run
@@ -2302,48 +2306,14 @@ class WorktreeManager:
         return removed
 
     def metrics_path(self, run_id: str) -> str:
-        """
-        Where a run's disk measurements are recorded.
-
-        :param run_id: Pipeline run id.
-        :returns: The run's JSONL metrics file.
-
-        Under ``canonical_root`` for the same reason as the retained
-        bundles: a COMPLETED run deletes its own run directory, so a
-        record kept there would survive only the runs that failed —
-        exactly the bias that made the planning-session record useless.
-        Nothing under ``canonical_root`` is removed.
-        """
-        return os.path.join(
-            self._canonical_root,
-            '_metrics',
-            f'{_validate_name(run_id, "run id")}.jsonl',
-        )
-
-    def retained_root(self) -> str:
-        """
-        :returns: The directory holding retained losing branches.
-
-        Deliberately under ``canonical_root`` and NOT under
-        ``worktree_root``: everything the launcher deletes goes through
-        :meth:`_remove_under_root`, which refuses anything outside
-        ``worktree_root``, so nothing here can be swept by a run
-        teardown. A run id may legally contain ``_``, so a run called
-        ``_retained`` would otherwise have collided with this directory
-        and taken every retained bundle with it at teardown.
-        """
-        return os.path.join(self._canonical_root, RETAINED_DIR)
+        """:returns: Where a run's disk measurements are recorded."""
+        return self._records.metrics(_validate_name(run_id, 'run id'))
 
     def retained_bundle_path(self, run_id: str, node_id: str) -> str:
-        """
-        :param run_id: Pipeline run id.
-        :param node_id: The node whose branch is retained.
-        :returns: Where that node's bundle lives.
-        """
-        return os.path.join(
-            self.retained_root(),
+        """:returns: Where a node's retained bundle lives."""
+        return self._records.retained_bundle(
             _validate_name(run_id, 'run id'),
-            f'{_validate_name(node_id, "node id")}.bundle',
+            _validate_name(node_id, 'node id'),
         )
 
     def retain_node_bundle(

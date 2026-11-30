@@ -342,6 +342,7 @@ def _worktree_manager(
         worktree_root=worktree_root,
         default_branch=config.base_branch or 'main',
         publish_token=publish_token,
+        pipeline=config.name,
     )
 
 

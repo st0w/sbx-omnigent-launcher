@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from sbx_omnigent.worktrees import RETAINED_DIR
+from sbx_omnigent.record_paths import RETAINED_DIR
 
 
 @dataclass(frozen=True)
@@ -148,9 +148,9 @@ def retained_bundle_ref(path: str) -> str:
     stays in the console and the run state, on that host.
 
     :param path: The bundle's absolute path, e.g.
-        ``/<canonical root>/_retained/<run>/<node>.bundle``.
-    :returns: ``_retained/<run>/<node>.bundle``, or the file name alone
-        for a bundle outside that tree.
+        ``/<canonical root>/_retained/<pipeline>/<run>/<node>.bundle``.
+    :returns: ``_retained/<pipeline>/<run>/<node>.bundle``, or the file
+        name alone for a bundle outside that tree.
     """
     parts = PurePosixPath(path).parts
     if RETAINED_DIR in parts:
