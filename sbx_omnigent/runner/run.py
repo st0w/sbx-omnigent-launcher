@@ -69,10 +69,6 @@ from sbx_omnigent.runner.limits import (
     _MAX_PARALLEL_NODES,
 )
 from sbx_omnigent.runner.lineage import review_target, seed_from
-from sbx_omnigent.runner.parsing.dispositions import (
-    parse_blocking_dispositions,
-    parse_dispositions,
-)
 from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
@@ -80,15 +76,11 @@ from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.plan_approval.source import SessionApproval
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import _CHECK_COMPLETE
-from sbx_omnigent.runner.prompts.triage import blocking_block, findings_block
 from sbx_omnigent.runner.publish import Publisher
 from sbx_omnigent.runner.reader_turns import ReaderTurns
 from sbx_omnigent.runner.records.results import (
     NodeResult,
     RunResult,
-)
-from sbx_omnigent.runner.records.reviews import (
-    ReviewRecord,
 )
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.review_book import ReviewBook
@@ -108,6 +100,7 @@ from sbx_omnigent.runner.stages.judge import JudgeStage
 from sbx_omnigent.runner.stages.reader import ReaderStage
 from sbx_omnigent.runner.stages.review import ReviewStage
 from sbx_omnigent.runner.stages.scan import ScanStage
+from sbx_omnigent.runner.stages.verify import VerifyStage
 from sbx_omnigent.runner.stages.writer import WriterStage
 from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
@@ -336,6 +329,9 @@ class PipelineRunner:
             policy=self._policy,
         )
         self._triage = FindingTriage(chunk_reviews=self._book.module_reviews)
+        self._verify = VerifyStage(
+            self._ctx, triage=self._triage, driver=self._driver
+        )
         self._filing = FindingFiler(
             self._ctx,
             publish_repo=self._publish_repo,
@@ -823,7 +819,7 @@ class PipelineRunner:
         run = {
             'writer': self._writer.run,
             'judge': self._judge.run,
-            'verify': self._run_verify,
+            'verify': self._verify.run,
             'check': self._checks.run,
             'scan': self._scan.run,
             'review': self._review.run,
@@ -978,90 +974,6 @@ class PipelineRunner:
         )
 
     # ── node executors ────────────────────────────────────────────
-
-    def _verify_instruction(
-        self,
-        pending: list[tuple[ReviewRecord, int, str]],
-        reports: list[tuple[ReviewRecord, str]] | None = None,
-    ) -> str:
-        """
-        Ask for a conclusion on each raised finding, against the tree.
-
-        The findings are NUMBERED here and answered by number. A
-        echoing `topology/impl-a/bugs/r4#3` back correctly is a
-        transcription task with a silent failure mode — a mistyped id
-        re-files the finding it was meant to close.
-
-        Blocking reports are asked about in the same turn, under their
-        own header. They arrive as prose rather than a list, so the
-        verifier enumerates the claims itself instead of a reviewer
-        hitting a marker exactly.
-
-        :param pending: ``(record, index, text)`` in presentation order.
-        :param reports: ``(record, report)`` for each BLOCKING vote.
-        :returns: The turn's instruction.
-        """
-        parts: list[str] = []
-        if pending:
-            parts.append(findings_block(pending))
-        if reports:
-            parts.append(blocking_block(reports))
-        return '\n\n'.join(parts)
-
-    def _run_verify(self, stage: pipeline.PipelineStage) -> None:
-        """
-        Check each raised finding against the code before it is filed.
-
-        The gate exists because most non-blocking findings need no work
-        and a human was deriving that one at a time, days later, without
-        the branch in front of them. An agent holding the tree can do it
-        while the context is still true.
-
-        FAILS OPEN at every step. No findings, no agent, an empty reply,
-        an unreadable one — each leaves the dispositions empty, and an
-        empty disposition files everything exactly as before the gate
-        existed. The gate may cost a wasted triage; it may not lose a
-        finding.
-
-        :param stage: The stage declaring ``verifies:``.
-        """
-        pending = self._triage.pending_findings()
-        reports = self._triage.pending_blocking_reports()
-        if not pending and not reports:
-            self._completed.add(stage.id)
-            return
-        agent = stage.run[0]
-        # Always a fresh clone: after a verify-gate fix this stage runs
-        # again, and must read the branch as it now is, not the clone
-        # its first run left behind.
-        wt = self._wt.create_node_worktree(
-            self._run_id, stage.id, from_node=seed_from(stage, self._nodes),
-            replace=True,
-        )
-        session = self._driver.create(agent, wt, 'ro', stage.id)
-        out = self._driver.drive(
-            session, self._verify_instruction(pending, reports)
-        )
-        self._nodes[stage.id] = NodeResult(
-            stage.id, 'verify', worktree=wt, session=session, output=out
-        )
-        verdicts = parse_dispositions(out)
-        kept = self._triage.record_dispositions(pending, verdicts)
-        if pending:
-            click.echo(
-                f'[verify] {stage.id}: {len(pending)} finding(s) checked, '
-                f'{kept} to file, {len(pending) - kept} withheld with a '
-                f'recorded reason.'
-            )
-        if reports:
-            claims = self._triage.record_blocking_dispositions(
-                reports, parse_blocking_dispositions(out)
-            )
-            click.echo(
-                f'[verify] {stage.id}: {len(reports)} blocking report(s) '
-                f'read against the shipping code, {claims} claim(s) that '
-                f'still reproduce.'
-            )
 
     def _redrive_writer(
         self,

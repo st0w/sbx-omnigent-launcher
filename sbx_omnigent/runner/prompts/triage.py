@@ -115,3 +115,32 @@ def blocking_block(
         'claim you say nothing about is NOT filed, so a report you '
         'skip is a defect nobody sees again.'
     )
+
+
+def verify_instruction(
+    pending: list[tuple[ReviewRecord, int, str]],
+    reports: list[tuple[ReviewRecord, str]] | None = None,
+) -> str:
+    """
+    Ask for a conclusion on each raised finding, against the tree.
+
+    The findings are NUMBERED here and answered by number. A verifier
+    echoing `topology/impl-a/bugs/r4#3` back correctly is a
+    transcription task with a silent failure mode — a mistyped id
+    re-files the finding it was meant to close.
+
+    Blocking reports are asked about in the same turn, under their
+    own header. They arrive as prose rather than a list, so the
+    verifier enumerates the claims itself instead of a reviewer
+    hitting a marker exactly.
+
+    :param pending: ``(record, index, text)`` in presentation order.
+    :param reports: ``(record, report)`` for each BLOCKING vote.
+    :returns: The turn's instruction.
+    """
+    parts: list[str] = []
+    if pending:
+        parts.append(findings_block(pending))
+    if reports:
+        parts.append(blocking_block(reports))
+    return '\n\n'.join(parts)
