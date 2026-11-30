@@ -73,7 +73,6 @@ from sbx_omnigent.runner.parsing.dispositions import (
     parse_blocking_dispositions,
     parse_dispositions,
 )
-from sbx_omnigent.runner.parsing.plans import parse_subtasks
 from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
@@ -83,6 +82,7 @@ from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import _CHECK_COMPLETE
 from sbx_omnigent.runner.prompts.triage import blocking_block, findings_block
 from sbx_omnigent.runner.publish import Publisher
+from sbx_omnigent.runner.reader_turns import ReaderTurns
 from sbx_omnigent.runner.records.results import (
     NodeResult,
     RunResult,
@@ -105,6 +105,7 @@ from sbx_omnigent.runner.stage_kinds import (
 )
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.runner.stages.judge import JudgeStage
+from sbx_omnigent.runner.stages.reader import ReaderStage
 from sbx_omnigent.runner.stages.review import ReviewStage
 from sbx_omnigent.runner.stages.scan import ScanStage
 from sbx_omnigent.runner.stages.writer import WriterStage
@@ -135,6 +136,10 @@ class PipelineRunner:
     :param max_review_rounds: Review loop-back cap before blocking.
     :param turn_timeout: Per-turn timeout (seconds).
     :param keep: Leave sessions + worktrees for inspection at the end.
+    :param interactive_plan: Block the PLANNING phase (only) on human
+        approval: the planner asks questions, a human answers and posts
+        APPROVED, and nothing downstream starts until then. Off for
+        automated runs (and unit tests).
     :param resume: Continue a previous run of this id: reuse its hub,
         skip the stages it already finished, and re-cut only what is
         left. See :meth:`_load_state`.
@@ -169,11 +174,6 @@ class PipelineRunner:
         self._publish_repo = publish_repo or config.repo
         self._max_rounds = max_review_rounds
         self._keep = keep
-        #: Block the PLANNING phase (only) on human approval: the
-        #: planner asks questions, a human answers + posts APPROVED,
-        #: and nothing downstream starts until then. Off for automated
-        #: runs (and unit tests).
-        self._interactive_plan = interactive_plan
         #: Continue a previous attempt rather than starting clean.
         self._resume = resume
         #: Stage ids whose stage FULLY completed. The authority on what
@@ -307,6 +307,25 @@ class PipelineRunner:
             parallel=self._parallel,
             # Read at call time: a resume replaces the set.
             complete=lambda ids: self._completed.update(ids),
+        )
+        self._reader_turns = ReaderTurns(
+            self._ctx,
+            progress=self._progress,
+            briefing=self._briefing,
+            ledger=self._ledger,
+            interactive=interactive_plan,
+        )
+        self._reader = ReaderStage(
+            self._ctx,
+            progress=self._progress,
+            driver=self._driver,
+            disputes=self._disputes,
+            ledger=self._ledger,
+            writer=self._writer,
+            plan=self._plan,
+            turns=self._reader_turns,
+            interactive=interactive_plan,
+            resume=resume,
         )
         self._verdicts = ReviewVerdicts(self._ctx, driver=self._driver)
         self._review_turns = ReviewTurns(
@@ -808,7 +827,7 @@ class PipelineRunner:
             'check': self._checks.run,
             'scan': self._scan.run,
             'review': self._review.run,
-        }.get(kind, self._run_reader)
+        }.get(kind, self._reader.run)
         with slot:
             run(stage)
             with self._lock:
@@ -1044,77 +1063,6 @@ class PipelineRunner:
                 f'still reproduce.'
             )
 
-    def _run_reader(self, stage: pipeline.PipelineStage) -> None:
-        agent = stage.run[0]
-        wt = self._wt.create_node_worktree(
-            self._run_id, stage.id, from_node=seed_from(stage, self._nodes),
-            replace=self._resume,
-        )
-        if is_planner(stage, self._config):
-            # BEFORE the instruction is built: the ledger block is
-            # assembled from the ledger, so seeding after would hand
-            # this planner an empty one.
-            self._ledger.seed_from(wt)
-        session = self._driver.create(agent, wt, 'ro', stage.id)
-        out = self._driver.drive(session, self._reader_instruction(stage))
-        node = NodeResult(
-            stage.id, 'reader', worktree=wt, session=session, output=out
-        )
-        self._nodes[stage.id] = node
-        if not is_planner(stage, self._config):
-            self._disputes.halt_on_reader(stage)
-        if is_planner(stage, self._config):
-            in_module = self._progress.active_subtask is not None
-            if self._interactive_plan:
-                # The up-front planner posted its questions; the human
-                # replies in the UI while these writer VMs boot, so
-                # they are warm the instant the plan is approved. A
-                # per-module planner runs inside the loop — its
-                # (namespaced) writers aren't pre-warmable here, so it
-                # just awaits approval.
-                if not in_module and self._config.prewarm:
-                    self._writer.prewarm()
-                node.output = self._plan.await_approval(
-                    session, out, stage
-                )
-            else:
-                # Unattended: an agy planner's reply lags its single
-                # turn, so a turn can return empty under load — leaving
-                # the plan unshared and uncommitted. Read the SETTLED
-                # session for the final plan (the same settled-capture
-                # the interactive consolidation turn uses).
-                self._sc.wait_for_session_idle(session)
-                node.output = self._sc.read_latest_reply(session) or out
-                # Nobody is in the session to settle a dispute, so one
-                # can only stop the run.
-                self._disputes.halt_on_plan(
-                    stage, self._plan.check(stage, node.output)
-                )
-            if not in_module:
-                # Flat/single-pass: the up-front planner's final output
-                # is THE plan of record (shared with builders, committed
-                # on publish) and carries the ordered chunk list.
-                self._progress.plan_of_record = node.output
-                self._progress.subtasks = parse_subtasks(node.output)
-                if self._progress.subtasks:
-                    ids = ', '.join(s.id for s in self._progress.subtasks)
-                    click.echo(
-                        f'[plan] {len(self._progress.subtasks)} subtask(s) '
-                        f'proposed: {ids}'
-                    )
-            else:
-                # Per-module: this planner's design reaches THIS
-                # module's builders via the briefing (needs the
-                # planner node) and is committed per-module in
-                # Campaign._publish — it never overwrites the human
-                # module list nor the plan of record. What it CAN
-                # contribute beyond its own module is the decisions it
-                # settled that bind later ones.
-                self._ledger.record_decisions(
-                    self._progress.module_id,
-                    node.output,
-                )
-
     def _redrive_writer(
         self,
         stage_id: str,
@@ -1142,105 +1090,6 @@ class PipelineRunner:
     # ── session + turn plumbing ───────────────────────────────────
 
     # ── instruction composition ───────────────────────────────────
-
-    def _reader_instruction(self, stage: pipeline.PipelineStage) -> str:
-        # A planner must be told to PLAN the feature, not handed the raw
-        # "Task: add <feature>" implementation directive — else the
-        # concrete build instruction overrides its plan-only role prompt
-        # and it tries to implement (or hunt for a writable path).
-        if is_planner(stage, self._config):
-            return self._planner_instruction(stage)
-        ctx = self._briefing.reader_context(stage)
-        return self._briefing.task_block() + (f'\n\n{ctx}' if ctx else '')
-
-    def _planner_instruction(self, stage: pipeline.PipelineStage) -> str:
-        """
-        Frame a planner node's turn as producing a design plan.
-
-        Describes the feature to PLAN rather than telling the agent to
-        build it, so the concrete instruction agrees with the plan-only
-        role prompt: design in prose, implement nothing, write nothing.
-        Kept deliberately terse — the ``planner`` template carries the
-        full role rules, and the per-turn text must stay under agy's
-        paste cap (:data:`_AGY_PASTE_SAFE_MAX`) so the planner turn
-        renders inline instead of collapsing into a placeholder.
-        """
-        sub = self._progress.active_subtask
-        if sub is not None:
-            # Per-module planner: design THIS module against the frozen
-            # prior modules already in the worktree. The task text is
-            # the shared brief (context); the module row is the scope.
-            ledger = self._ledger.planner_block(self._progress.subtasks)
-            instr = (
-                'Produce a DESIGN PLAN (prose only — do NOT write code, '
-                'files, or commands; your role prompt has the full '
-                'rules). If ambiguous, end with a QUESTIONS: block.\n\n'
-                f'Module to design: [{sub.id}] {sub.title}\n\n'
-                'The full module sequence for this component, yours '
-                'marked with an arrow. Every other row is designed and '
-                'built in its OWN run — do not design, implement, or '
-                'pull their scope into yours:\n'
-                f'{self._briefing.module_table(sub)}\n\n'
-                + (
-                    'This is the FIRST module of this run: no '
-                    'earlier module of this run has been built, so '
-                    'design from the brief rather than looking for '
-                    'artifacts of the modules below. Anything already '
-                    'committed in your worktree is earlier, separate '
-                    'work — treat it as a fixed contract, and a '
-                    'genuine need to change it is a halt-and-escalate '
-                    'to the human, never a silent edit.'
-                    if self._progress.active_is_first
-                    else 'The artifacts from prior modules are already '
-                    'implemented and FROZEN in your worktree — design '
-                    'against them as fixed contracts; a genuine need to '
-                    'change a frozen artifact is a halt-and-escalate to '
-                    'the human, never a silent edit. Each earlier '
-                    "module's approved design is committed under "
-                    '`docs/plans/` in your worktree; read the ones your '
-                    'module builds on.'
-                )
-                + (
-                    ''
-                    if not ledger
-                    else '\n\nDecisions earlier modules already settled '
-                    'with the human. These are BINDING — design against '
-                    'them and do NOT re-open or re-ask them:\n'
-                    f'{ledger}'
-                )
-                + '\n\nProject brief (shared context):\n'
-                f'{self._config.task}'
-            )
-        else:
-            instr = (
-                'Produce a DESIGN PLAN (prose only — do NOT write code, '
-                'files, or commands; your role prompt has the full '
-                'rules). If ambiguous, end with a QUESTIONS: block.\n\n'
-                f'Feature to plan:\n{self._config.task}'
-            )
-        if self._config.acceptance:
-            instr += (
-                '\n\nAcceptance contract (satisfy every clause):\n'
-                f'{self._config.acceptance}'
-            )
-        instr += (
-            '\n\nYour VM deliberately has NO project toolchain, and you do '
-            'not need one: you are designing, not building. Do NOT install '
-            'a compiler, package manager, or database, and do not try to '
-            'build, run, or test anything — read the existing sources, '
-            'docs, and plans as TEXT. A missing tool is expected here, '
-            'never a problem for you to solve.'
-        )
-        if self._interactive_plan:
-            instr += (
-                '\n\nA human reviewer is in this session and answers your '
-                'questions — ask what you need, then invite them to reply '
-                '"APPROVED" to release the plan.'
-            )
-        ctx = self._briefing.reader_context(stage)
-        if ctx:
-            instr += f'\n\n{ctx}'
-        return instr
 
     # ── publish + teardown ────────────────────────────────────────
 

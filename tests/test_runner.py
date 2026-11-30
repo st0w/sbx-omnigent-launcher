@@ -14025,7 +14025,7 @@ class TestAWriterIsToldWhereToBuild(_Base):
 
     def test_a_reader_is_not(self) -> None:
         r = self._runner(_TDD_FULL)
-        msg = r._reader_instruction(r._stage_by_id['plan'])
+        msg = r._reader_turns.instruction(r._stage_by_id['plan'])
         self.assertNotIn('build-target', msg)
 
 
