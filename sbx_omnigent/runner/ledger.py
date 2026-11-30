@@ -18,10 +18,12 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.parsing.decisions import (
     parse_decisions,
     parse_decisions_doc,
+    parse_referrals_doc,
 )
 from sbx_omnigent.runner.paths import decisions_ledger_path
 from sbx_omnigent.runner.prompts.review import _REVIEW_SETTLED
 from sbx_omnigent.runner.records.reviews import ReviewRecord
+from sbx_omnigent.runner.render.decisions import add_sections, ledger_header
 
 
 class DecisionLedger:
@@ -78,17 +80,18 @@ class DecisionLedger:
 
     def seed_from(self, worktree: str) -> None:
         """
-        Load decisions this campaign recorded in an EARLIER run.
+        Load what this campaign recorded in EARLIER runs.
 
         The decisions are otherwise filled only from run state, which is
         per-run — so a project that builds one module per run started
         every planner with an empty ledger and carried nothing forward,
         while the committed document sat in the worktree unread. The
         repo is the thing that survives a run; this is what reads it
-        back.
+        back. The referrals are read back too: until 2026-11-30 they
+        were not, so a planner saw only its own run's.
 
         Deduplicated on text against what is already held, so a resumed
-        run that has the decisions in its state does not double them.
+        run that has them in its state does not double them.
         Best-effort: an unreadable or heading-less ledger seeds nothing
         and the run proceeds exactly as it did before, because a missing
         ledger is the normal first-module case.
@@ -102,22 +105,21 @@ class DecisionLedger:
             text = self.ctx.worktrees.read_tracked_file(worktree, self.path)
         except click.ClickException:
             return
-        seen = {held for _module, held in self.decisions}
-        fresh: list[tuple[str, str]] = []
-        for module, item in parse_decisions_doc(text):
-            if item in seen:
+        decisions = _unheld(parse_decisions_doc(text), self.decisions)
+        referrals = _unheld(parse_referrals_doc(text), self.referrals)
+        self.decisions.extend(decisions)
+        self.referrals.extend(referrals)
+        for fresh, what in (
+            (decisions, 'decision(s)'), (referrals, 'referral(s)')
+        ):
+            if not fresh:
                 continue
-            seen.add(item)
-            fresh.append((module, item))
-        if not fresh:
-            return
-        self.decisions.extend(fresh)
-        modules = sorted({module for module, _ in fresh})
-        click.echo(
-            f'[plan] carried {len(fresh)} decision(s) forward from '
-            f'{", ".join(f"[{m}]" for m in modules)} — recorded by an '
-            f'earlier run and read back from {self.path}.'
-        )
+            modules = sorted({module for module, _ in fresh})
+            click.echo(
+                f'[plan] carried {len(fresh)} {what} forward from '
+                f'{", ".join(f"[{m}]" for m in modules)} — recorded by '
+                f'an earlier run and read back from {self.path}.'
+            )
 
     def record_referrals(
         self, module_id: str | None, reviews: Iterable[ReviewRecord]
@@ -208,46 +210,32 @@ class DecisionLedger:
             return ''
         return _REVIEW_SETTLED + '\n'.join(parts)
 
-    def document(self, subtasks: Sequence[pipeline.Subtask]) -> str:
+    def document(
+        self,
+        subtasks: Sequence[pipeline.Subtask],
+        existing: str | None = None,
+    ) -> str:
         """
         The ledger as the committed Markdown document.
 
+        Built on what is already committed, never in its place: see
+        :mod:`sbx_omnigent.runner.render.decisions` for what rebuilding
+        it lost.
+
         :param subtasks: The campaign's modules, for their titles.
-        :returns: The document, which :func:`parse_decisions_doc` reads
-            back into the decisions.
+        :param existing: The ledger already on the branch, or ``None``
+            (or empty) when there is none yet.
+        :returns: *existing* with each module's missing sections added,
+            or a new document holding them all. Either reads back
+            through :func:`parse_decisions_doc` and
+            :func:`parse_referrals_doc`.
         """
-        titles = {s.id: s.title for s in subtasks}
-        lines = [
-            f'# Decisions carried forward — {self.ctx.config.name}',
-            '',
-            "Recorded by each module's approved plan as BINDING on the "
-            'modules that follow. A later module designs against these; '
-            'a genuine need to change one is a halt-and-escalate to the '
-            'human, never a silent edit.',
-        ]
-        for module_id, items in _by_module(self.decisions):
-            title = titles.get(module_id, '')
-            lines += ['', f'## [{module_id}] {title}'.rstrip(), '']
-            lines += [f'- {text}' for text in items]
-        referrals = _by_module(self.referrals)
-        if referrals:
-            lines += [
-                '',
-                '# Raised by review, for a later module',
-                '',
-                'A reviewer noticed these and said they belong to a '
-                'module that had not been planned yet, so they are '
-                'routed here rather than filed as issues addressed to '
-                'nobody. They are NOT binding, unlike everything above: '
-                'the module that owns one decides what to do about it, '
-                'and deciding it is wrong is a legitimate outcome.',
-            ]
-            for module_id, items in referrals:
-                title = titles.get(module_id, '')
-                head = f'## Raised in [{module_id}] {title}'.rstrip()
-                lines += ['', head, '']
-                lines += [f'- {text}' for text in items]
-        return '\n'.join(lines) + '\n'
+        return add_sections(
+            existing or ledger_header(self.ctx.config.name),
+            decisions=_by_module(self.decisions),
+            referrals=_by_module(self.referrals),
+            titles={s.id: s.title for s in subtasks},
+        )
 
     def commit(
         self, winner: str, subtasks: Sequence[pipeline.Subtask]
@@ -260,6 +248,9 @@ class DecisionLedger:
         human reviewing the PRs gets one document instead of having to
         reconstruct the reasoning from N separate plans.
 
+        Nothing is written when every section is already there, which
+        is the case for a resume that publishes the module again.
+
         :param winner: The node whose branch this module publishes.
         :param subtasks: The campaign's modules, for their titles.
         """
@@ -268,16 +259,49 @@ class DecisionLedger:
         ):
             return
         wt = self.ctx.worktrees
-        wt.write_tracked_file(
-            wt.node_worktree_path(self.ctx.run_id, winner),
-            self.path,
-            self.document(subtasks),
-        )
+        tree = wt.node_worktree_path(self.ctx.run_id, winner)
+        try:
+            existing = wt.read_tracked_file(tree, self.path)
+        except click.ClickException as exc:
+            # Writing without the committed ledger is how a rebuild
+            # loses what people added, so this one is left alone.
+            click.echo(
+                f'[plan] could not read {self.path} ({exc.message}); '
+                f'left it as it is rather than write it blind.'
+            )
+            return
+        doc = self.document(subtasks, existing)
+        if doc == existing:
+            return
+        wt.write_tracked_file(tree, self.path, doc)
         wt.commit_node(
             self.ctx.run_id, winner,
             message='docs: record decisions binding later modules',
             author='planner <planner@pipeline.local>',
         )
+
+
+def _unheld(
+    read: list[tuple[str, str]], held: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """
+    What was read back that is not already held, once each.
+
+    Deduplicated on text, as :meth:`DecisionLedger.record_decisions`
+    and :meth:`DecisionLedger.record_referrals` are: a resumed run
+    already holds them in its state.
+
+    :param read: ``(module, text)`` read from the committed ledger.
+    :param held: ``(module, text)`` already held.
+    :returns: The new entries, in document order.
+    """
+    seen = {text for _module, text in held}
+    fresh: list[tuple[str, str]] = []
+    for module, text in read:
+        if text not in seen:
+            seen.add(text)
+            fresh.append((module, text))
+    return fresh
 
 
 def _by_module(entries: list[tuple[str, str]]) -> list[tuple[str, list[str]]]:
