@@ -15,6 +15,7 @@ import click
 from sbx_omnigent import pipeline
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
+from sbx_omnigent.runner.parallel import Parallel
 from sbx_omnigent.runner.parsing.plans import (
     _PLAN_REPLY_TAIL,
     select_plan_of_record,
@@ -28,7 +29,6 @@ from sbx_omnigent.runner.prompts.checks import (
 from sbx_omnigent.runner.prompts.plans import consolidation_instruction
 from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.stages.check import CheckStage
-from sbx_omnigent.runner.stages.review import Parallel
 from sbx_omnigent.swarm_session import SwarmSessionError
 
 
