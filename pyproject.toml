@@ -46,6 +46,7 @@ packages = [
     "sbx_omnigent",
     "sbx_omnigent.runner",
     "sbx_omnigent.runner.parsing",
+    "sbx_omnigent.runner.plan_approval",
     "sbx_omnigent.runner.preflight",
     "sbx_omnigent.runner.prompts",
     "sbx_omnigent.runner.records",

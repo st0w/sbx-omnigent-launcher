@@ -107,11 +107,12 @@ class TestTheApprovedTextIsNeverDiscarded(unittest.TestCase):
     """
     The text the HUMAN approved is always a candidate plan of record.
 
-    `_await_plan_approval` already holds it: `wait_for_plan_approval`
-    returns the last assistant message before the approval turn, which
-    is the document the human read and said APPROVED to. It was then
-    passed to nothing, and `select_plan_of_record` judged only the
-    consolidation reply and a SECOND read of the session.
+    `PlanApproval.await_approval` already holds it:
+    `wait_for_plan_approval` returns the last assistant message before
+    the approval turn, which is the document the human read and said
+    APPROVED to. It was then passed to nothing, and
+    `select_plan_of_record` judged only the consolidation reply and a
+    SECOND read of the session.
 
     Cost, live, on `ingestion-m2-4`: the gate returned 128,861
     characters of approved plan; the consolidation turn answered with an

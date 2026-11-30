@@ -79,12 +79,12 @@ from sbx_omnigent.runner.preflight.harnesses import (
     preflight_codex_login,
 )
 from sbx_omnigent.runner.preflight.sandbox import ensure_pipeline_image
-from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts import writer as W
 from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH,
     _CHECK_FINISH_ASK,
 )
+from sbx_omnigent.runner.prompts.plans import consolidation_instruction
 from sbx_omnigent.runner.prompts.policy import tests_only_instruction
 from sbx_omnigent.runner.prompts.review import _REVIEW_MOUNT, _VERDICT_NUDGE
 from sbx_omnigent.runner.records.findings import (
@@ -948,7 +948,7 @@ class TestAWriterDisputeHaltsTheRun(_Base):
         # The claim after the marker is ONE LINE; the reasoning that
         # makes it actionable is the rest of the reply. Halting
         # without capturing destroys it -- the same loss
-        # `_await_plan_approval` captures for. Live on
+        # `PlanApproval.await_approval` captures for. Live on
         # `ingestion-m2-5`: the halt fired correctly, the human got
         # "m2 cannot be marked complete under the binding
         # constraints", and every word of why went with the session.
@@ -5745,9 +5745,7 @@ class TestATestsStageMayOnlyWriteTests(_Base):
     ) -> None:
         # So a human meets this at the approval gate they already sit
         # through, rather than a campaign stopping at 3am.
-        r = object.__new__(R.PipelineRunner)
-        r._progress = RunProgress()
-        ask = R.PipelineRunner._plan_consolidation_instruction(r)
+        ask = consolidation_instruction(None)
         self.assertIn('SURFACE:', ask)
         self.assertIn('SURFACE: none', ask)
         self.assertIn('decide up front', ask)
@@ -12351,9 +12349,7 @@ class TestChunkGranularity(unittest.TestCase):
 
     @staticmethod
     def _ask() -> str:
-        r = object.__new__(R.PipelineRunner)
-        r._progress = RunProgress()
-        return R.PipelineRunner._plan_consolidation_instruction(r)
+        return consolidation_instruction(None)
 
     def test_the_planner_is_told_to_err_large(self) -> None:
         ask = self._ask()
@@ -13264,24 +13260,9 @@ class TestPlanningSessionCommitted(_Base):
 
 
     def test_consolidation_instruction_requests_subtasks(self) -> None:
-        cfg = _make_min_cfg()
-        runner = R.PipelineRunner(
-            cfg, session_client=FakeSC({}), worktree_manager=FakeWT(),
-            run_id='r1', agent_ids={n: n for n in cfg.agents},
-        )
-        instr = runner._plan_consolidation_instruction()
+        instr = consolidation_instruction(None)
         self.assertIn('SUBTASKS:', instr)
         self.assertIn('[<short-id>]', instr)
-
-
-def _make_min_cfg() -> pipeline.PipelineConfig:
-    tmp = Path(tempfile.mkdtemp(prefix='rn-min-'))
-    p = tmp / 'pipeline.yaml'
-    p.write_text(
-        'name: m\nrepo: ./p\nagents:\n  build: {template: coder}\n',
-        encoding='utf-8',
-    )
-    return pipeline.load_pipeline(p)
 
 
 class TestProvisionOnly(_Base):
