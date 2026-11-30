@@ -109,7 +109,6 @@ from sbx_omnigent.runner.prompts.checks import (
     _CHECK_COMPLETE,
     _PLAN_DECISION_PHRASES,
 )
-from sbx_omnigent.runner.prompts.environment import setup_block
 from sbx_omnigent.runner.prompts.review import (
     _ENVIRONMENT_ASK,
     _FINDINGS_ASK,
@@ -123,13 +122,7 @@ from sbx_omnigent.runner.prompts.review import (
 )
 from sbx_omnigent.runner.prompts.triage import blocking_block, findings_block
 from sbx_omnigent.runner.prompts.writer import (
-    _DISPOSABLE_VM,
-    _FIX_MUST_VERIFY,
-    _FIX_NO_WEAKENING,
-    _FROZEN_TESTS_CONTRACT,
-    _UNATTENDED,
     _WORK_COMPLETE,
-    _WRITER_BUILD,
     _WRITER_FINISH,
     _WRITER_FINISH_ASK,
 )
@@ -152,6 +145,7 @@ from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.session_registry import SessionRegistry
 from sbx_omnigent.runner.stage_kinds import (
     is_planner,
+    is_refactor,
     stage_kind,
     writer_is_terminal,
 )
@@ -160,6 +154,7 @@ from sbx_omnigent.runner.stages.judge import JudgeStage
 from sbx_omnigent.runner.stages.scan import ScanStage
 from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
+from sbx_omnigent.runner.writer_turns import WriterTurns
 from sbx_omnigent.swarm_session import (
     SwarmRunnerUnavailable,
     SwarmSessionClient,
@@ -289,6 +284,9 @@ class PipelineRunner:
             self._ctx, registry=self._registry, keep=keep
         )
         self._briefing = Briefing(self._ctx, progress=self._progress)
+        self._turns = WriterTurns(
+            self._ctx, progress=self._progress, briefing=self._briefing
+        )
         self._disputes = Disputes(self._ctx, capture=self._capture)
         self._driver = SessionDriver(
             self._ctx,
@@ -1750,7 +1748,7 @@ class PipelineRunner:
                     node.session,
                     self._driver.drive(
                         node.session,
-                        self._writer_instruction(stage) + _WRITER_FINISH,
+                        self._turns.first(stage) + _WRITER_FINISH,
                         done=_writer_done,
                     ),
                 )
@@ -1929,21 +1927,12 @@ class PipelineRunner:
         self._book.reviewed_ok.discard(stage_id)
         self._ensure_writer_session(stage)
         assert node.session is not None
-        # A loop-back reuses the writer's session so its fix turn keeps
-        # the prior review context — but a RESUMED run re-attaches the
-        # node to a fresh session, so there is no history to keep. A
-        # refactorer therefore has its contract restated on every fix
-        # turn rather than once: it is the one writer whose findings
-        # routinely ask for work it is forbidden to do, so the turn
-        # that relays them is exactly the turn that must also say so.
-        turn = instruction or self._fix_instruction(findings)
-        if instruction is None and self._is_refactor(stage):
-            turn = f'{self._refactor_contract()}\n\n{turn}'
-        # Same reason, same shape: the tests stage is the other writer
-        # whose findings routinely ask for work its contract forbids,
-        # and a fix turn is exactly when it decides what to assert.
-        if instruction is None and self._is_test_writer(stage):
-            turn = f'{_FROZEN_TESTS_CONTRACT}\n\n{turn}'
+        # A writer's own contract rides on its fix turn; see
+        # WriterTurns.fix. A turn the caller wrote stands as written.
+        turn = (
+            instruction if instruction is not None
+            else self._turns.fix(stage, findings)
+        )
         node.output = self._finish_writer(
             stage_id, node.session,
             self._driver.drive(
@@ -2748,162 +2737,6 @@ class PipelineRunner:
             instr += f'\n\n{ctx}'
         return instr
 
-    def _writer_instruction(self, stage: pipeline.PipelineStage) -> str:
-        # A test-writer IS a writer node, but its turn must be framed as
-        # "write tests for this task", NOT the raw implementation task —
-        # else the concrete "Task: add <feature>" directive overrides
-        # its write-tests-only role prompt and it builds the feature.
-        if self._is_test_writer(stage):
-            return self._test_writer_instruction(stage)
-        # A refactor node is a writer seeded from the judge's winner;
-        # its turn is "clean up this working code", NOT "implement the
-        # feature" — same role-framing reason as the test writer.
-        if self._is_refactor(stage):
-            return self._refactor_instruction(stage)
-        instr = f'{self._briefing.task_block()}\n\n{_WRITER_BUILD}'
-        ctx = self._briefing.reader_context(stage)
-        if ctx:
-            instr += f'\n\n{ctx}'
-        if self._has_upstream_tests(stage):
-            instr += (
-                '\n\nA failing test suite has already been written for '
-                'you in this worktree and is the BINDING CONTRACT: make '
-                'every test pass without weakening, skipping, or deleting '
-                'any test. Any design plan above is guidance for how to '
-                'structure your implementation — follow it, but if it '
-                'ever conflicts with the tests, the TESTS win.'
-            )
-        return instr
-
-    def _test_writer_instruction(
-        self, stage: pipeline.PipelineStage
-    ) -> str:
-        """
-        Frame a test-writer node's turn as writing a failing test suite.
-
-        The turn describes the feature to TEST rather than telling the
-        agent to build it, so the concrete instruction agrees with the
-        test-author role prompt: add tests only, do not implement.
-        """
-        instr = (
-            f'{self._briefing.chunk_preamble()}'
-            'Write a failing TEST SUITE for the feature described below. '
-            'A separate implementer will write the production code to make '
-            'your tests pass — you must NOT implement the feature yourself '
-            'or modify any production code (add test files only).\n\n'
-            f'Feature to test:\n{self._config.task}'
-        )
-        if self._config.acceptance:
-            instr += (
-                '\n\nAcceptance contract (encode every clause as tests):\n'
-                f'{self._config.acceptance}'
-            )
-        instr += (
-            f'\n\n{_FROZEN_TESTS_CONTRACT}'
-            f'\n\n{_UNATTENDED}\n\n{_DISPOSABLE_VM}\n\n{_WRITER_BUILD}'
-            + setup_block(self._config)
-        )
-        ctx = self._briefing.reader_context(stage)
-        if ctx:
-            instr += f'\n\n{ctx}'
-        return instr
-
-    @staticmethod
-    def _refactor_contract() -> str:
-        """
-        The refactor contract, in the words that bound it.
-
-        Held apart from :meth:`_refactor_instruction` because it must
-        be repeated on EVERY turn, not stated once. A loop-back drives
-        the writer with reviewer findings alone and leans on session
-        history to carry the framing — and after a resume there is no
-        history to lean on, because the node is re-attached to its
-        worktree with a FRESH session. Observed live: a campaign
-        resumed five times, and every fix turn after the first arrived
-        as a bare list of blocking findings. The agent kept its role
-        prompt and lost the one paragraph saying which of those
-        findings were its to close.
-
-        :returns: The contract paragraph.
-        """
-        return (
-            'You are REFACTORING. Your job is to make working code '
-            'better at producing THE SAME OUTPUTS FROM THE SAME '
-            'INPUTS: simpler, with lower cyclomatic complexity and '
-            'less duplication; clearer to read; cheaper to run; easier '
-            'to audit and maintain. That is the whole job.\n\n'
-            'You may NOT change behaviour, the public API, or the '
-            'feature set. No new features, no new modules, no bug '
-            '"fixes" that alter results, no scope beyond cleanup. You '
-            'are not responsible for whether the implementation '
-            'satisfies its plan, is complete, or is well designed — '
-            'that was settled before this code reached you, by agents '
-            'whose job it was. Every existing test must still pass: '
-            'run them, keep them green, and do not weaken, skip, '
-            'delete or rewrite one.'
-        )
-
-    def _refactor_instruction(
-        self, stage: pipeline.PipelineStage
-    ) -> str:
-        """
-        Frame a refactor node's turn as behavior-preserving cleanup.
-
-        The winning implementation is already in the node's worktree
-        (seeded from the judge). The turn describes the code to CLEAN
-        UP — keep behavior, keep tests green, no new features — rather
-        than the raw implementation task, so the agent polishes the
-        existing code instead of re-implementing from scratch.
-
-        :param stage: The refactor stage being driven.
-        :returns: The first-turn instruction.
-        """
-        instr = (
-            f'{self._briefing.chunk_preamble()}'
-            'A COMPLETE, WORKING implementation (the winning candidate) '
-            'is already in your worktree.\n\n'
-            f'{self._refactor_contract()}\n\n'
-            'The feature it implements (context only — do NOT '
-            f're-implement it):\n{self._config.task}'
-        )
-        if self._config.acceptance:
-            instr += (
-                '\n\nThe behavior to PRESERVE (acceptance contract):\n'
-                f'{self._config.acceptance}'
-            )
-        instr += (
-            f'\n\n{_UNATTENDED}\n\n{_DISPOSABLE_VM}\n\n{_WRITER_BUILD}'
-            + setup_block(self._config)
-        )
-        ctx = self._briefing.reader_context(stage)
-        if ctx:
-            instr += f'\n\n{ctx}'
-        return instr
-
-    def _is_test_writer(self, stage: pipeline.PipelineStage) -> bool:
-        """Whether this stage's own agent is the shipped test-writer."""
-        if not stage.run:
-            return False
-        agent = self._config.agents.get(stage.run[0])
-        return bool(agent and agent.template == 'tdd-writer')
-
-    def _is_refactor(self, stage: pipeline.PipelineStage) -> bool:
-        """Whether this stage's own agent is the shipped refactorer."""
-        if not stage.run:
-            return False
-        agent = self._config.agents.get(stage.run[0])
-        return bool(agent and agent.template == 'refactoring')
-
-    def _has_upstream_tests(self, stage: pipeline.PipelineStage) -> bool:
-        seed = seed_from(stage, self._nodes)
-        if seed is None:
-            return False
-        seed_stage = self._stage_by_id.get(seed)
-        if seed_stage is None or not seed_stage.run:
-            return False
-        agent = self._config.agents.get(seed_stage.run[0])
-        return bool(agent and agent.template == 'tdd-writer')
-
     def _review_instruction(self, stage: pipeline.PipelineStage) -> str:
         # A refactor review asks a DIFFERENT question from an
         # implementation review, and asking the implementation one
@@ -2950,7 +2783,9 @@ class PipelineRunner:
         except PipelineRunError:
             return False
         target_stage = self._stage_by_id.get(target)
-        return target_stage is not None and self._is_refactor(target_stage)
+        return target_stage is not None and is_refactor(
+            target_stage, self._config
+        )
 
     def _refactor_review_instruction(
         self, stage: pipeline.PipelineStage
@@ -3067,37 +2902,6 @@ class PipelineRunner:
             # has the tree and the rest of its instruction.
             return []
 
-    def _defer_block(self) -> str:
-        """
-        The one way a writer may answer a finding instead of fixing it.
-
-        A blocking finding is otherwise unconditional, so a reviewer
-        that asks for a later increment's work leaves the writer no move
-        but to build it — which is how `gcp-scope-topology-1` acquired
-        service-account pagination during a [topology] fix turn.
-
-        Deliberately narrow: one prescribed form, the owning increment
-        named, and nothing silent. The reviewer sees the deferral in the
-        next round and can block again if it disagrees, so this shifts
-        who must justify the scope call — it does not remove the veto.
-
-        :returns: The paragraph, or ``''`` outside a campaign.
-        """
-        if self._progress.active_subtask is None:
-            return ''
-        return (
-            'One finding may be answered instead of fixed, and only this '
-            'one way: if a finding asks for work the increment list '
-            'above assigns to a LATER increment, and this change did not '
-            'introduce it, reply with `DEFERRED: [<increment-id>] <one '
-            'line>` and leave the code alone. Nothing else counts as '
-            'answering a finding — not "out of scope" on its own, not '
-            'silence, and not a partial fix. Deferring is on the record '
-            'and the reviewer sees it next round; if it disagrees it '
-            'will block again and say why. Everything you do NOT defer, '
-            'you fix.\n\n'
-        )
-
     def _scope_block(self) -> str:
         """
         Tell a reviewer that the increment bounds its verdict.
@@ -3128,27 +2932,6 @@ class PipelineRunner:
             'belongs to a later increment" is not a shield for something '
             'this change broke. If you cannot tell which, say so and '
             'block — an honest uncertainty is worth a round.'
-        )
-
-    def _fix_instruction(self, findings: str) -> str:
-        """
-        The turn handed to a writer whose review blocked.
-
-        Carries the environment note as well as the findings: this turn
-        is frequently the FIRST one a re-attached session ever sees, in
-        a VM that has never had a toolchain installed. See
-        :data:`_FIX_MUST_VERIFY`.
-
-        :param findings: The blocking reviewers' reports.
-        :returns: The instruction text.
-        """
-        return (
-            'The reviewers reported BLOCKING issues. Address every one, '
-            f'then stop.\n\n{findings}\n\n{self._defer_block()}'
-            f'{_FIX_NO_WEAKENING}\n\n'
-            f'{_FIX_MUST_VERIFY}\n\n{_UNATTENDED}\n\n{_DISPOSABLE_VM}'
-            f'\n\n{_WRITER_BUILD}'
-            + setup_block(self._config)
         )
 
     # ── publish + teardown ────────────────────────────────────────
