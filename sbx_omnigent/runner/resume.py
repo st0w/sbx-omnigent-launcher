@@ -7,7 +7,7 @@ from pathlib import Path
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig, _iter_stages
 from sbx_omnigent.runner.stage_kinds import writer_is_terminal
 from sbx_omnigent.swarm_session import SwarmSessionClient, SwarmSessionError
 from sbx_omnigent.worktrees import WorktreeManager
@@ -113,7 +113,7 @@ def _reclaim_finished_writers(
     wt: WorktreeManager,
     run_id: str,
     state: dict,
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     echo: Callable[[str], None],
 ) -> int:
     """
@@ -141,7 +141,7 @@ def _reclaim_finished_writers(
     :param echo: Output sink.
     :returns: How many clones were removed.
     """
-    stages = list(pipeline._iter_stages(config.stages))
+    stages = list(_iter_stages(config.stages))
     stage_ids = {s.id for s in stages}
     chunk_ids = [
         s['id'] for s in state.get('subtasks') or []
@@ -211,7 +211,7 @@ def reclaim_for_resume(
     client: SwarmSessionClient | None = None,
     manager: WorktreeManager | None = None,
     echo: Callable[[str], None] = click.echo,
-    config: pipeline.PipelineConfig | None = None,
+    config: PipelineConfig | None = None,
 ) -> int:
     """
     Free what the previous attempt provably no longer needs.

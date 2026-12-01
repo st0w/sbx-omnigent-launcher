@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from sbx_omnigent import pipeline
-from sbx_omnigent.pipeline import PipelineStage
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.lineage import review_target, seed_from, seed_ref
@@ -89,7 +89,7 @@ class TestSeedRef(unittest.TestCase):
             base=f'base_branch: {base}\n' if base else '',
         ), encoding='utf-8')
         return RunContext(
-            config=pipeline.load_pipeline(path), worktrees=self.wt,
+            config=load_pipeline(path), worktrees=self.wt,
             sessions=mock.Mock(), run_id='r1', nodes=nodes, stage_by_id={},
             lock=threading.RLock(), max_rounds=3,
         )

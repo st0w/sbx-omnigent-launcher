@@ -14,7 +14,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineStage, Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.publish import Publisher, series_note
@@ -43,8 +44,8 @@ _SUBTASKS = (
 _GITHUB = 'https://github.com/org/proj'
 _START = 'a' * 40
 _END = 'b' * 40
-_M0 = pipeline.Subtask(id='m0', title='contracts and core')
-_M1 = pipeline.Subtask(
+_M0 = Subtask(id='m0', title='contracts and core')
+_M1 = Subtask(
     id='m1', title='storage and schema — the tables and their indexes',
 )
 
@@ -101,7 +102,7 @@ class _PublishTest(unittest.TestCase):
         path.write_text(_PIPELINE.format(
             mode=mode, repo=repo, subtasks=_SUBTASKS if per_module else '',
         ), encoding='utf-8')
-        cfg = pipeline.load_pipeline(path)
+        cfg = load_pipeline(path)
         ctx = RunContext(
             config=cfg, worktrees=self.wt, sessions=mock.Mock(),
             run_id='r1', nodes={}, stage_by_id=stage_by_id or {},
@@ -305,7 +306,7 @@ class TestASinglePass(_PublishTest):
 class TestThePullRequestBody(_PublishTest):
     def test_a_contract_check_is_not_in_the_roster(self) -> None:
         # It read the contract, not the branch.
-        checks = pipeline.PipelineStage(
+        checks = PipelineStage(
             'm1-check', run=('build',), checks='m1-plan',
         )
         publisher = self.publisher(stage_by_id={'m1-check': checks})

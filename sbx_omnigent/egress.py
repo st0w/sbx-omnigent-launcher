@@ -29,7 +29,7 @@ from dataclasses import dataclass
 import click
 
 from sbx_omnigent import sbx_cli
-from sbx_omnigent.pipeline import _sanitize
+from sbx_omnigent.pipeline.model import _sanitize
 
 #: The file the server publishes its allowlist to, in ``worktree_root``.
 POLICY_FILE = '.sbx-omnigent-egress.json'

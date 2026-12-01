@@ -11,7 +11,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent.pipeline import PipelineAgent, PipelineStage
+from sbx_omnigent.pipeline.model import PipelineAgent, PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.disputes import Disputes

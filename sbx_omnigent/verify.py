@@ -34,7 +34,7 @@ from dataclasses import dataclass
 import click
 
 from sbx_omnigent import sbx_cli
-from sbx_omnigent.pipeline import _sanitize
+from sbx_omnigent.pipeline.model import _sanitize
 
 #: Max length of a generated sandbox name (kept well under any sbx
 #: limit; a long run/node id is truncated rather than rejected).

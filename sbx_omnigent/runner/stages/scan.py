@@ -15,7 +15,8 @@ from pathlib import PurePosixPath
 
 import click
 
-from sbx_omnigent import pipeline, security_scan
+from sbx_omnigent import security_scan
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError, _Blocked
@@ -58,7 +59,7 @@ class ScanStage:
         capture: TurnCapture,
         node_slots: threading.Semaphore,
         redrive_writer: RedriveWriter,
-        run_review: Callable[[pipeline.PipelineStage], None],
+        run_review: Callable[[PipelineStage], None],
     ) -> None:
         self.ctx = ctx
         self._progress = progress
@@ -70,7 +71,7 @@ class ScanStage:
         self._redrive_writer = redrive_writer
         self._run_review = run_review
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Scan the branch about to ship with the claude-security plugin.
 
@@ -120,7 +121,7 @@ class ScanStage:
                     self._run_review(review)
 
     def _round(
-        self, stage: pipeline.PipelineStage, round_no: int
+        self, stage: PipelineStage, round_no: int
     ) -> tuple[security_scan.ScanFinding, ...]:
         """
         One scan: clone, drive the plugin, read and record its results.
@@ -158,7 +159,7 @@ class ScanStage:
 
     def _save_report(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         round_no: int,
         report: security_scan.ScanReport,
     ) -> tuple[str, ...]:
@@ -190,7 +191,7 @@ class ScanStage:
         return tuple(saved)
 
     def _drive(
-        self, stage: pipeline.PipelineStage, worktree: str, base: str
+        self, stage: PipelineStage, worktree: str, base: str
     ) -> security_scan.ScanReport | None:
         """
         Run the plugin in a session of its own, then hand the VM back.
@@ -221,7 +222,7 @@ class ScanStage:
 
     def _record(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         round_no: int,
         findings: tuple[security_scan.ScanFinding, ...],
         base: str,

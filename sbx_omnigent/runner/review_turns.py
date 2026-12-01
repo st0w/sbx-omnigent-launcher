@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
@@ -61,7 +61,7 @@ class ReviewTurns:
         self._ledger = ledger
         self._policy = policy
 
-    def instruction(self, stage: pipeline.PipelineStage) -> str:
+    def instruction(self, stage: PipelineStage) -> str:
         """
         A reviewer's turn, framed by what it reviews.
 
@@ -99,7 +99,7 @@ class ReviewTurns:
             + _REVIEW_VERDICT_LINE
         )
 
-    def _reviews_a_refactor(self, stage: pipeline.PipelineStage) -> bool:
+    def _reviews_a_refactor(self, stage: PipelineStage) -> bool:
         """
         Whether this review stage's target is the shipped refactorer.
 
@@ -119,7 +119,7 @@ class ReviewTurns:
         )
 
     def refactor(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> str:
         """
         Ask a refactor's reviewers the question a refactor answers.

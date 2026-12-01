@@ -8,7 +8,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from sbx_omnigent.pipeline import Subtask
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.plan_approval.source import SessionApproval
 from sbx_omnigent.runner.prompts.checks import (

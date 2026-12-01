@@ -13,7 +13,7 @@ from collections.abc import Iterable
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig, PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.lineage import review_target, seed_ref
@@ -117,7 +117,7 @@ def _matches(path: str, globs: Iterable[str]) -> bool:
     )
 
 
-def is_generated(config: pipeline.PipelineConfig, path: str) -> bool:
+def is_generated(config: PipelineConfig, path: str) -> bool:
     """
     Whether *path* is build output rather than implementation.
 
@@ -129,7 +129,7 @@ def is_generated(config: pipeline.PipelineConfig, path: str) -> bool:
     return _matches(path, config.generated or _GENERATED_GLOBS)
 
 
-def is_test_path(config: pipeline.PipelineConfig, path: str) -> bool:
+def is_test_path(config: PipelineConfig, path: str) -> bool:
     """
     Whether *path* is something a tests-only stage may write.
 
@@ -142,7 +142,7 @@ def is_test_path(config: pipeline.PipelineConfig, path: str) -> bool:
     return _matches(path, tests + _DEPENDENCY_MANIFEST_GLOBS)
 
 
-def is_guarded(config: pipeline.PipelineConfig, path: str) -> bool:
+def is_guarded(config: PipelineConfig, path: str) -> bool:
     """
     Whether *path* is one of the project's declared checks.
 
@@ -167,7 +167,7 @@ class WriterPolicy:
         self.ctx = ctx
         self._redrive_writer = redrive_writer
 
-    def enforce(self, stage: pipeline.PipelineStage) -> None:
+    def enforce(self, stage: PipelineStage) -> None:
         """
         Run every check on a writer that just committed.
 
@@ -180,7 +180,7 @@ class WriterPolicy:
             self._enforce_tests_only(stage)
         self._require_implementation(stage)
 
-    def guarded_block(self, stage: pipeline.PipelineStage) -> str:
+    def guarded_block(self, stage: PipelineStage) -> str:
         """
         Name the declared checks a review's branch changed.
 
@@ -192,7 +192,7 @@ class WriterPolicy:
         hits = self._guarded_changes(stage)
         return guarded_block(hits) if hits else ''
 
-    def _non_test_changes(self, stage: pipeline.PipelineStage) -> list[str]:
+    def _non_test_changes(self, stage: PipelineStage) -> list[str]:
         """
         Production files a tests-only stage changed.
 
@@ -219,7 +219,7 @@ class WriterPolicy:
         )
 
     def _suppressed_coverage(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> list[str]:
         """
         Coverage-exclusion markers this writer's branch ADDED.
@@ -242,7 +242,7 @@ class WriterPolicy:
         ]
 
     def _enforce_no_coverage_suppression(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> None:
         """
         Refuse coverage bought with exclusion markers rather than tests.
@@ -298,7 +298,7 @@ class WriterPolicy:
             f'to add on its own.'
         )
 
-    def _enforce_tests_only(self, stage: pipeline.PipelineStage) -> None:
+    def _enforce_tests_only(self, stage: PipelineStage) -> None:
         """
         Hold a tests-only stage to test code, re-driving if it strays.
 
@@ -356,7 +356,7 @@ class WriterPolicy:
         )
 
     def _guarded_changes(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> list[str]:
         """
         Declared checks the branch under review changed.
@@ -385,7 +385,7 @@ class WriterPolicy:
         return sorted(f for f in changed if is_guarded(self.ctx.config, f))
 
     def _require_implementation(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> None:
         """
         Refuse to pass on a writer that did not actually implement.

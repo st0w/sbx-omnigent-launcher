@@ -12,7 +12,7 @@ from unittest import mock
 import click
 
 from sbx_omnigent import agy
-from sbx_omnigent.pipeline import PipelineAgent
+from sbx_omnigent.pipeline.model import PipelineAgent
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import (

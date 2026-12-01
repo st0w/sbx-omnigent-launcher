@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.paths import (
     history_record_path,
@@ -92,7 +92,7 @@ class RepoRecords:
         winner: str,
         plan_path: str,
         *,
-        module: pipeline.Subtask | None,
+        module: Subtask | None,
     ) -> str | None:
         """
         Commit the reviewer reports onto the branch about to publish.
@@ -127,7 +127,7 @@ class RepoRecords:
         winner: str,
         plan_path: str,
         *,
-        module: pipeline.Subtask | None,
+        module: Subtask | None,
     ) -> str | None:
         """
         Commit the judge's choice onto the branch about to publish.
@@ -166,7 +166,7 @@ class RepoRecords:
         winner: str,
         plan_path: str,
         *,
-        module: pipeline.Subtask | None,
+        module: Subtask | None,
     ) -> None:
         """
         Commit the planner's whole conversation beside its plan.
@@ -209,7 +209,7 @@ class RepoRecords:
         winner: str,
         plan_path: str,
         *,
-        module: pipeline.Subtask | None,
+        module: Subtask | None,
     ) -> None:
         """
         Commit every version of the plan, and its diffs, beside it.
@@ -326,6 +326,6 @@ class RepoRecords:
         return bool(committed)
 
 
-def _module_suffix(module: pipeline.Subtask | None) -> str:
+def _module_suffix(module: Subtask | None) -> str:
     """`` [<id>] <title>`` for a module's record titles, else ``''``."""
     return f' [{module.id}] {module.title}' if module is not None else ''

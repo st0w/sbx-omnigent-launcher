@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from unittest import mock
 
 from sbx_omnigent import claude_plugins, image, sbx_cli
-from sbx_omnigent.pipeline import ImageSpec
+from sbx_omnigent.pipeline.model import ImageSpec
 
 _TAG = 'localhost/omni-sbx-demo:0123456789abcdef'
 _BOX = 'image-build-demo-abc123'

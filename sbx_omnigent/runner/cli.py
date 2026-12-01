@@ -9,8 +9,10 @@ from collections.abc import Callable
 
 import click
 
-from sbx_omnigent import agy, pipeline
+from sbx_omnigent import agy
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.agents import resolve_agent_ids
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
@@ -196,7 +198,7 @@ def main(
     skip_codex_check: bool,
 ) -> None:
     """Fire a pipeline.yaml; provision-only when it has no task."""
-    config = pipeline.load_pipeline(config_path)
+    config = load_pipeline(config_path)
     login = login_home(login_home_path)
     require_login_for_sharing(login, share_with)
     client = session_client(
@@ -339,7 +341,7 @@ def _exit_now(code: int) -> None:
 
 
 def _worktree_manager(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     canonical_root: str,
     worktree_root: str,
@@ -364,7 +366,7 @@ def _worktree_manager(
 
 
 def _drive(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     resume: bool = False,
     turn_timeout: float | None = None,

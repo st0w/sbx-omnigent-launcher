@@ -36,7 +36,7 @@ class TestResolvesAgainstInstalledOmnigent(unittest.TestCase):
 
     def test_model_family_mismatch_still_rejects_a_mismatch(self) -> None:
         # Contract, not identity: a Claude model on the codex harness
-        # is the case pipeline.py relies on being reported.
+        # is the case pipeline validation relies on being reported.
         self.assertIsNotNone(
             _compat.model_family_mismatch('codex', 'claude-opus-5')
         )

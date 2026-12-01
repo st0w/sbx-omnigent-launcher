@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
@@ -62,7 +62,7 @@ class Disputes:
             + '; '.join(repr(line) for line in missed)
         )
 
-    def halt_on_writer(self, stage: pipeline.PipelineStage) -> None:
+    def halt_on_writer(self, stage: PipelineStage) -> None:
         """
         Stop when a WRITER says its own contract cannot be satisfied.
 
@@ -108,7 +108,7 @@ class Disputes:
             f'contract, and re-run.'
         )
 
-    def halt_on_reader(self, stage: pipeline.PipelineStage) -> None:
+    def halt_on_reader(self, stage: PipelineStage) -> None:
         """
         Stop when a READER says the contract cannot be satisfied.
 
@@ -144,7 +144,7 @@ class Disputes:
 
     def halt_on_plan(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         disputes: list[tuple[str, str]],
     ) -> None:
         """
@@ -172,7 +172,7 @@ class Disputes:
 
     def halt_on_review(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         outputs: dict[str, str],
         blocking: list[str],
     ) -> None:
@@ -233,7 +233,7 @@ class Disputes:
         )
 
     def _stage_disputes(
-        self, stage: pipeline.PipelineStage, captured_as: str
+        self, stage: PipelineStage, captured_as: str
     ) -> tuple[str, ...]:
         """
         The disputes in a finished stage's reply, its reply captured.

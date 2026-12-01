@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import unittest
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.parsing.dispositions import Disposition
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion
@@ -30,7 +30,7 @@ def _full_state() -> RunState:
         run_id='r1',
         pipeline='demo',
         plan_of_record='# Plan',
-        subtasks=[pipeline.Subtask(id='m1', title='Parser')],
+        subtasks=[Subtask(id='m1', title='Parser')],
         active_subtask='m1',
         active_is_first=True,
         completed={'plan', 'm1-impl'},
@@ -234,7 +234,7 @@ class TestMalformedEntriesAreDropped(unittest.TestCase):
         raw = _encoded(subtasks=[{'id': 'm1'}, {'id': 'm2', 'title': 'B'}])
         self.assertEqual(
             decode(raw, 'r1').subtasks,
-            [pipeline.Subtask(id='m2', title='B')],
+            [Subtask(id='m2', title='B')],
         )
 
     def test_a_malformed_reader_turn_is_dropped(self) -> None:

@@ -16,7 +16,11 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from sbx_omnigent import image, pipeline
+from sbx_omnigent import image
+from sbx_omnigent.pipeline.bundles import materialize_agents
+from sbx_omnigent.pipeline.errors import PipelineError
+from sbx_omnigent.pipeline.image_spec import image_tag
+from sbx_omnigent.pipeline.load import load_pipeline
 
 #: Where a ``--pipeline`` config materializes its per-agent bundle dirs.
 #: Under the user's home so the server can read them for its process
@@ -91,10 +95,10 @@ def ensure_pipeline_image(
     if not path or not os.environ.get(_PIPELINE_IMAGE_ENV):
         return
     try:
-        config = pipeline.load_pipeline(path)
-    except pipeline.PipelineError as exc:
+        config = load_pipeline(path)
+    except PipelineError as exc:
         raise ValueError(f'pipeline error: {exc}') from exc
-    tag = pipeline.image_tag(config)
+    tag = image_tag(config)
     spec = config.image
     if tag is None or spec is None or worktree_root is None:
         return
@@ -210,12 +214,12 @@ def register_pipeline_agents(
         startup, pointing at the config).
     """
     try:
-        config = pipeline.load_pipeline(pipeline_path)
+        config = load_pipeline(pipeline_path)
         dest = _PIPELINE_AGENTS_ROOT / config.name
-        mapping = pipeline.materialize_agents(config, dest)
-    except pipeline.PipelineError as exc:
+        mapping = materialize_agents(config, dest)
+    except PipelineError as exc:
         raise SystemExit(f'pipeline error: {exc}') from exc
-    tag = pipeline.image_tag(config)
+    tag = image_tag(config)
     if tag is not None and config.image is not None:
         os.environ[_PIPELINE_IMAGE_ENV] = tag
         os.environ[_PIPELINE_IMAGE_BASE_ENV] = config.image.base

@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from sbx_omnigent import harness_versions
-from sbx_omnigent.pipeline import Subtask
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.parsing.dispositions import Disposition
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion

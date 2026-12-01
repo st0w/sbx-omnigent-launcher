@@ -15,8 +15,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
-from sbx_omnigent.pipeline import PipelineStage, Subtask
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig, PipelineStage, Subtask
 from sbx_omnigent.runner.campaign import (
     Campaign,
     CampaignHooks,
@@ -175,7 +175,7 @@ class _CampaignTest(unittest.TestCase):
 
     def config(self, *, per_module: bool = True,
                branch: str | None = None,
-               planner: str = 'plan') -> pipeline.PipelineConfig:
+               planner: str = 'plan') -> PipelineConfig:
         publish = (
             f'publish:\n  mode: local\n  branch: {branch}\n'
             if branch else 'publish: local\n'
@@ -187,7 +187,7 @@ class _CampaignTest(unittest.TestCase):
         path.write_text(text.format(
             subtasks=_SUBTASKS if per_module else '', publish=publish,
         ), encoding='utf-8')
-        return pipeline.load_pipeline(path)
+        return load_pipeline(path)
 
     def run_stage(self, stage: PipelineStage) -> None:
         self.events.append(f'run {stage.id}')
@@ -202,7 +202,7 @@ class _CampaignTest(unittest.TestCase):
     def gate(self, winner: str, stages: Sequence[PipelineStage]) -> None:
         self.events.append(f'gate {winner}')
 
-    def campaign(self, cfg: pipeline.PipelineConfig, *,
+    def campaign(self, cfg: PipelineConfig, *,
                  keep: bool = False) -> Campaign:
         ctx = RunContext(
             config=cfg, worktrees=self.wt, sessions=mock.Mock(),

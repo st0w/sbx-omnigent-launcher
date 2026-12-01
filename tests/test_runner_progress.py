@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import unittest
 
-from sbx_omnigent.pipeline import Subtask
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.progress import RunProgress
 
 _MODULES = [

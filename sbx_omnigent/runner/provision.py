@@ -7,7 +7,7 @@ drive the topology by hand.
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.forfeits import Forfeits
 from sbx_omnigent.runner.lineage import review_target, seed_from
@@ -75,7 +75,7 @@ class Provisioner:
             bindings=list(self.bindings),
         )
 
-    def _stage(self, stage: pipeline.PipelineStage) -> None:
+    def _stage(self, stage: PipelineStage) -> None:
         """
         Provision one stage, each of a parallel stage's in turn.
 
@@ -102,7 +102,7 @@ class Provisioner:
             self._judge(stage)
 
     def _node(
-        self, stage: pipeline.PipelineStage, kind: str, mode: str
+        self, stage: PipelineStage, kind: str, mode: str
     ) -> None:
         """
         Provision a node that has its own clone.
@@ -128,7 +128,7 @@ class Provisioner:
         )
         self._bind(stage.id, agent, session, wt, mode)
 
-    def _review(self, stage: pipeline.PipelineStage) -> None:
+    def _review(self, stage: PipelineStage) -> None:
         """
         Provision a reviewer per agent, on the reviewed writer's clone.
 
@@ -144,7 +144,7 @@ class Provisioner:
             self._bind(label, reviewer, session, target_wt, 'ro')
         self.ctx.nodes[stage.id] = NodeResult(stage.id, 'review')
 
-    def _judge(self, stage: pipeline.PipelineStage) -> None:
+    def _judge(self, stage: PipelineStage) -> None:
         """
         Provision a judge on a clone holding its candidates.
 

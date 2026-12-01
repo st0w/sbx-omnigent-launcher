@@ -33,13 +33,13 @@ from sbx_omnigent import (
     egress,
     harness_versions,
     pane,
-    pipeline,
     sbx_cli,
     security_scan,
     verify,
 )
 from sbx_omnigent import image as sbx_image
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
+from sbx_omnigent.pipeline import image_spec, load, model, templates
 from sbx_omnigent.runner import cli, limits, server_client
 from sbx_omnigent.runner import run as R
 from sbx_omnigent.runner.errors import RunInterrupted
@@ -463,10 +463,10 @@ class _Base(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def _cfg(self, text: str) -> pipeline.PipelineConfig:
+    def _cfg(self, text: str) -> model.PipelineConfig:
         p = self.root / 'pipeline.yaml'
         p.write_text(text, encoding='utf-8')
-        return pipeline.load_pipeline(p)
+        return load.load_pipeline(p)
 
     def _run(
         self, text, replies, *, settled=None, settled_seq=None,
@@ -6012,7 +6012,7 @@ class TestTheVerificationGate(_Base):
         self.assertEqual(kept, 2)
 
     def test_a_verifies_stage_is_its_own_kind(self) -> None:
-        stage = pipeline.PipelineStage(
+        stage = model.PipelineStage(
             id='triage', run=('sec',), verifies='findings'
         )
         self.assertEqual(stage_kind(stage), 'verify')
@@ -6021,7 +6021,7 @@ class TestTheVerificationGate(_Base):
         # Nothing loops back to a verifier, so holding its guest through
         # publish is the waste SessionRelease.after_stage stops.
         runner = self._runner()
-        stage = pipeline.PipelineStage(
+        stage = model.PipelineStage(
             id='triage', run=('sec',), verifies='findings'
         )
         runner._nodes['triage'] = R.NodeResult(
@@ -6342,7 +6342,7 @@ class TestTheIncrementBoundsEveryRole(_Base):
             swap_age_s=lambda: 0.0,
         )
         runner._progress.subtasks = [
-            pipeline.Subtask(id=i, title=f'do the {i} work')
+            model.Subtask(id=i, title=f'do the {i} work')
             for i in self._SUBTASKS
         ]
         runner._progress.completed_chunks = set(published)
@@ -11541,7 +11541,7 @@ class TestReviewerMustVerify(_Base):
 
     def test_shipped_reviewer_templates_carry_the_rule(self) -> None:
         for name in ('security-reviewer', 'bug-reviewer'):
-            body = pipeline.template_prompt(name)
+            body = templates.template_prompt(name)
             with self.subTest(template=name):
                 self.assertIn('Verify before you vote', body)
                 self.assertIn('INSTALL IT', body)
@@ -11551,7 +11551,7 @@ class TestReviewerMustVerify(_Base):
         # Server-side: a change here needs a server restart to reach a
         # registered agent, unlike the runner's per-turn instruction.
         for name in ('security-reviewer', 'bug-reviewer'):
-            body = pipeline.template_prompt(name)
+            body = templates.template_prompt(name)
             with self.subTest(template=name):
                 self.assertIn('FINDINGS:', body)
                 self.assertIn('RECORDED, NOT ACTED ON', body)
@@ -11605,10 +11605,10 @@ class TestAReviewerIsToldHowToDisputeTheContract(_Base):
         return {
             'implementation review': self._implementation_review(),
             'refactor review': self._refactor_review(),
-            'security-reviewer.md': pipeline.template_prompt(
+            'security-reviewer.md': templates.template_prompt(
                 'security-reviewer'
             ),
-            'bug-reviewer.md': pipeline.template_prompt('bug-reviewer'),
+            'bug-reviewer.md': templates.template_prompt('bug-reviewer'),
         }
 
     def test_every_reviewer_surface_explains_the_dispute(self) -> None:
@@ -11667,7 +11667,7 @@ class TestAReviewerIsAskedWhatTheSandboxStopped(_Base):
 
     def _templates(self) -> dict[str, str]:
         return {
-            name: pipeline.template_prompt(name)
+            name: templates.template_prompt(name)
             for name in ('security-reviewer', 'bug-reviewer')
         }
 
@@ -14153,7 +14153,7 @@ class TestThePipelineImageIsReadyBeforeTheRun(_Base):
         return cfg, is_built, build, out.getvalue()
 
     def _serve(self, cfg_text: str = _WITH_IMAGE) -> str:
-        tag = pipeline.image_tag(self._cfg(cfg_text))
+        tag = image_spec.image_tag(self._cfg(cfg_text))
         assert tag is not None
         sbx_image.publish_agent_image(self.wt, tag)
         return tag
@@ -14295,7 +14295,7 @@ class TestTheGateBootsThePipelineImage(_Base):
         with patch:
             runner.run()
         self.assertEqual(
-            calls[0]['image'], pipeline.image_tag(self._cfg(text))
+            calls[0]['image'], image_spec.image_tag(self._cfg(text))
         )
 
     def test_without_one_the_gate_boots_the_host_image(self) -> None:

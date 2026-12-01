@@ -18,8 +18,11 @@ from unittest import mock
 from omnigent.spec import parse
 
 from sbx_omnigent import entrypoint as E
-from sbx_omnigent import image, pipeline
+from sbx_omnigent import image
 from sbx_omnigent import server_pipeline as SP
+from sbx_omnigent.pipeline.image_spec import image_tag
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import ImageSpec, PipelineConfig
 
 _PIPE = (
     'name: p\n'
@@ -137,11 +140,11 @@ class _PipelineImageBase(unittest.TestCase):
         built.start()
         self.addCleanup(built.stop)
 
-    def _register(self, text: str) -> pipeline.PipelineConfig:
+    def _register(self, text: str) -> PipelineConfig:
         path = self.root / 'pipeline.yaml'
         path.write_text(text, encoding='utf-8')
         SP.register_pipeline_agents(str(path), register_dirs=REGISTER)
-        return pipeline.load_pipeline(str(path))
+        return load_pipeline(str(path))
 
 
 
@@ -159,13 +162,13 @@ class TestThePipelinesImageReachesItsAgents(_PipelineImageBase):
 
     def test_agents_boot_the_pipelines_image(self) -> None:
         cfg = self._register(_PIPE + _IMAGE_BLOCK)
-        self.assertEqual(self._agent_image(), pipeline.image_tag(cfg))
+        self.assertEqual(self._agent_image(), image_tag(cfg))
 
     def test_the_server_publishes_it_for_the_runner(self) -> None:
         cfg = self._register(_PIPE + _IMAGE_BLOCK)
         self._agent_image()
         self.assertEqual(
-            image.read_agent_image(self.wt), pipeline.image_tag(cfg)
+            image.read_agent_image(self.wt), image_tag(cfg)
         )
 
     def test_without_an_image_the_config_decides(self) -> None:
@@ -278,12 +281,12 @@ class TestTheServerBuildsThePipelineImage(_PipelineImageBase):
         kwargs = self.builds[0]
         self.assertEqual(
             kwargs['tag'],
-            pipeline.image_tag(
-                pipeline.load_pipeline(str(self.root / 'pipeline.yaml'))
+            image_tag(
+                load_pipeline(str(self.root / 'pipeline.yaml'))
             ),
         )
         spec = kwargs['spec']
-        assert isinstance(spec, pipeline.ImageSpec)
+        assert isinstance(spec, ImageSpec)
         self.assertEqual(spec.setup, 'apt-get install -y jq')
         self.assertEqual(kwargs['egress'], ('pypi.org',))
         self.assertIn('building', err)

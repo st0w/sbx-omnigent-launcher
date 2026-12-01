@@ -11,7 +11,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent.pipeline import PipelineStage
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import _Blocked
 from sbx_omnigent.runner.forfeits import Forfeits

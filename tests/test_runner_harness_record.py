@@ -12,7 +12,7 @@ from unittest import mock
 import click
 
 from sbx_omnigent import harness_versions
-from sbx_omnigent.pipeline import PipelineAgent
+from sbx_omnigent.pipeline.model import PipelineAgent
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.harness_record import HarnessRecord
 from sbx_omnigent.runner.session_registry import SessionRegistry

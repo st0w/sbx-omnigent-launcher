@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sbx_omnigent.pipeline import PipelineConfig, PipelineError, load_pipeline
+from sbx_omnigent.pipeline.errors import PipelineError
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.verify_spec import VerifySpec
 
 _BASE = 'repo: ./p\nagents:\n  a: {template: coder}\nverify:\n'

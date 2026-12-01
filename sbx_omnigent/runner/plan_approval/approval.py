@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.parallel import Parallel
@@ -101,7 +101,7 @@ class PlanApproval:
         self.history: dict[str, tuple[PlanVersion, ...]] = {}
 
     def await_approval(
-        self, session: str, stage: pipeline.PipelineStage
+        self, session: str, stage: PipelineStage
     ) -> str:
         """
         Block the pipeline until a human approves the plan in the UI.
@@ -198,7 +198,7 @@ class PlanApproval:
             self._report_disputes(session, stage, disputes, version)
 
     def _open(
-        self, session: str, checks: list[pipeline.PipelineStage]
+        self, session: str, checks: list[PipelineStage]
     ) -> None:
         """
         Tell the human the plan waits for them, and how to approve it.
@@ -242,7 +242,7 @@ class PlanApproval:
     def _announce(
         self,
         session: str,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         versions: PlanVersions,
         version: PlanVersion,
         before: PlanVersion | None,
@@ -276,7 +276,7 @@ class PlanApproval:
     def _rewrite(
         self,
         session: str,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         versions: PlanVersions,
     ) -> _Rewrite | None:
         """
@@ -343,7 +343,7 @@ class PlanApproval:
 
     def _save(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         number: int,
         text: str,
         changes: str,
@@ -369,7 +369,7 @@ class PlanApproval:
         return path
 
     def check(
-        self, stage: pipeline.PipelineStage, plan: str, *, note: str = ''
+        self, stage: PipelineStage, plan: str, *, note: str = ''
     ) -> list[tuple[str, str]]:
         """
         Run every check that names this plan, side by side.
@@ -386,7 +386,7 @@ class PlanApproval:
         checks = self._checks.plan_checks(stage)
         found: dict[str, tuple[str, ...]] = {}
 
-        def run(check: pipeline.PipelineStage) -> None:
+        def run(check: PipelineStage) -> None:
             found[check.id] = self._checks.run_plan_check(
                 check, plan, note=note
             )
@@ -404,7 +404,7 @@ class PlanApproval:
         ]
 
     def _wait(
-        self, session: str, checks: list[pipeline.PipelineStage]
+        self, session: str, checks: list[PipelineStage]
     ) -> tuple[str, str]:
         """
         Wait for the human's approval, capturing the session on loss.
@@ -448,7 +448,7 @@ class PlanApproval:
     def _report_disputes(
         self,
         session: str,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         disputes: list[tuple[str, str]],
         version: PlanVersion,
     ) -> None:
@@ -492,7 +492,7 @@ class PlanApproval:
     def _refuse_edits(
         self,
         session: str,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         version: PlanVersion | None,
         reasons: list[str],
     ) -> None:

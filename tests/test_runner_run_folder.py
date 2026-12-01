@@ -144,9 +144,7 @@ class TestCommand(unittest.TestCase):
         manager = mock.Mock(name='manager')
         manager.read_run_state.return_value = {'pipeline': 'app'}
         replaced: dict[str, mock.Mock] = {
-            'pipeline': mock.Mock(
-                **{'load_pipeline.return_value': loaded}
-            ),
+            'load_pipeline': mock.Mock(return_value=loaded),
             'preflight_sbx': mock.Mock(),
             'resolve_publish_token': mock.Mock(),
             'read_operator_egress': mock.Mock(return_value=None),

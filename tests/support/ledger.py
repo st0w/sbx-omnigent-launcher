@@ -8,7 +8,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.ledger import DecisionLedger
 
@@ -29,8 +30,8 @@ stages:
 
 #: The modules :data:`CAMPAIGN` declares.
 SUBTASKS = (
-    pipeline.Subtask(id='m0', title='contracts and core'),
-    pipeline.Subtask(id='m1', title='storage and schema'),
+    Subtask(id='m0', title='contracts and core'),
+    Subtask(id='m1', title='storage and schema'),
 )
 
 
@@ -76,7 +77,7 @@ def make_ledger(
     path = root / 'pipeline.yaml'
     path.write_text(text, encoding='utf-8')
     return DecisionLedger(RunContext(
-        config=pipeline.load_pipeline(path),
+        config=load_pipeline(path),
         worktrees=worktrees,
         sessions=mock.Mock(),
         run_id='r1',

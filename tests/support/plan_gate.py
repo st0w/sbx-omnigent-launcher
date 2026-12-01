@@ -10,7 +10,7 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
-from sbx_omnigent.pipeline import PipelineStage
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.progress import RunProgress

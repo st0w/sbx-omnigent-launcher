@@ -11,7 +11,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import _iter_stages
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -110,11 +111,11 @@ class FilingTest(unittest.TestCase):
     def filer(self, mode: str = 'pr', run_id: str = 'r1') -> FindingFiler:
         path = self.root / 'pipeline.yaml'
         path.write_text(PIPELINE.format(mode=mode), encoding='utf-8')
-        cfg = pipeline.load_pipeline(path)
+        cfg = load_pipeline(path)
         ctx = RunContext(
             config=cfg, worktrees=self.wt, sessions=mock.Mock(), run_id=run_id,
             nodes={},
-            stage_by_id={s.id: s for s in pipeline._iter_stages(cfg.stages)},
+            stage_by_id={s.id: s for s in _iter_stages(cfg.stages)},
             lock=threading.RLock(), max_rounds=3,
         )
         self.triage = FindingTriage(chunk_reviews=lambda: self.reviews)

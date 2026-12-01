@@ -19,7 +19,8 @@ from unittest import mock
 import click
 from click.testing import CliRunner, Result
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner import cli
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.records.results import RunResult
@@ -55,7 +56,7 @@ class _RunnerTest(unittest.TestCase):
         self, text: str = _PIPELINE, *, resume: bool = False
     ) -> PipelineRunner:
         (self.root / 'pipeline.yaml').write_text(text, encoding='utf-8')
-        config = pipeline.load_pipeline(self.root / 'pipeline.yaml')
+        config = load_pipeline(self.root / 'pipeline.yaml')
         self.wt = mock.Mock(name='worktrees')
         self.status = RunStatus(self.path, run_id='r1', pipeline='app')
         return PipelineRunner(
@@ -166,7 +167,7 @@ class TestEachStage(_RunnerTest):
         runner = self.runner()
         seen: dict = {}
 
-        def executed(stage: pipeline.PipelineStage) -> None:
+        def executed(stage: PipelineStage) -> None:
             seen.update(self.status.record)
             runner._progress.plan_of_record = 'THE PLAN'
 
@@ -212,7 +213,7 @@ class TestTheExitStatus(unittest.TestCase):
         else:
             runner.run.return_value = outcome
         replaced: dict[str, mock.Mock] = {
-            'pipeline': mock.Mock(**{'load_pipeline.return_value': loaded}),
+            'load_pipeline': mock.Mock(return_value=loaded),
             'session_client': mock.Mock(),
             'preflight_sbx': mock.Mock(),
             'resolve_publish_token': mock.Mock(),

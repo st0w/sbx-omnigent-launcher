@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.disputes import Disputes
 from sbx_omnigent.runner.ledger import DecisionLedger
@@ -71,7 +71,7 @@ class ReaderStage:
         self._interactive = interactive
         self._resume = resume
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Drive a reader's one turn on a read-only clone.
 
@@ -103,7 +103,7 @@ class ReaderStage:
 
     def _settle_plan(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         node: NodeResult,
         session: str,
         out: str,

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.bundles import namespaced_agent_name
+from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.errors import PipelineRunError
 
 
 def resolve_agent_ids(
-    config: pipeline.PipelineConfig, catalog: list[dict[str, object]]
+    config: PipelineConfig, catalog: list[dict[str, object]]
 ) -> dict[str, str]:
     """
     Map each declared agent to its registered id from the catalog.
@@ -30,7 +31,7 @@ def resolve_agent_ids(
     ids: dict[str, str] = {}
     missing: list[str] = []
     for name in config.agents:
-        spec_name = pipeline.namespaced_agent_name(config.name, name)
+        spec_name = namespaced_agent_name(config.name, name)
         agent_id = by_name.get(spec_name)
         if agent_id is None:
             missing.append(spec_name)

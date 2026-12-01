@@ -13,7 +13,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.parsing.decisions import parse_decisions_doc
 from sbx_omnigent.runner.paths import decisions_ledger_path
@@ -56,7 +56,7 @@ class _LedgerTest(unittest.TestCase):
         return make_ledger(self.root, self.wt, text)
 
     @property
-    def subtasks(self) -> tuple[pipeline.Subtask, ...]:
+    def subtasks(self) -> tuple[Subtask, ...]:
         return SUBTASKS
 
 

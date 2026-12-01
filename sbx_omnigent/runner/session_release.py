@@ -13,7 +13,7 @@ import contextlib
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.session_disposal import SessionDisposal
@@ -60,7 +60,7 @@ class SessionRelease:
         #: it on a resume.
         self.reader_turns: dict[str, tuple[tuple[str, str], ...]] = {}
 
-    def after_stage(self, stage: pipeline.PipelineStage, kind: str) -> None:
+    def after_stage(self, stage: PipelineStage, kind: str) -> None:
         """
         Free a finished reader's or judge's microVM straight away.
 
@@ -174,7 +174,7 @@ class SessionRelease:
         )
 
     def _writer_never_re_driven(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> bool:
         """
         Whether nothing left in the pipeline can drive this writer.

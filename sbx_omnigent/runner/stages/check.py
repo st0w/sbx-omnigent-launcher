@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
@@ -68,7 +68,7 @@ class CheckStage:
         briefing: Briefing,
         disputes: Disputes,
         resume: bool,
-        release_session: Callable[[pipeline.PipelineStage, str], None],
+        release_session: Callable[[PipelineStage, str], None],
     ) -> None:
         self.ctx = ctx
         self._book = book
@@ -79,7 +79,7 @@ class CheckStage:
         self._resume = resume
         self._release_session = release_session
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Read the frozen contract once, before any writer builds on it.
 
@@ -143,7 +143,7 @@ class CheckStage:
         )
 
     def run_plan_check(
-        self, check: pipeline.PipelineStage, plan: str, *, note: str = ''
+        self, check: PipelineStage, plan: str, *, note: str = ''
     ) -> tuple[str, ...]:
         """
         Drive one plan check on a fresh read-only clone, and record it.
@@ -205,8 +205,8 @@ class CheckStage:
         return claims
 
     def plan_checks(
-        self, stage: pipeline.PipelineStage
-    ) -> list[pipeline.PipelineStage]:
+        self, stage: PipelineStage
+    ) -> list[PipelineStage]:
         """
         The ``checks:`` stages that name *stage*, a planner.
 
@@ -245,7 +245,7 @@ class CheckStage:
         return self._driver.drive(session, _CHECK_FINISH_ASK, done=_check_done)
 
     def _halt_on_unfinished(
-        self, stage: pipeline.PipelineStage, session: str, out: str
+        self, stage: PipelineStage, session: str, out: str
     ) -> None:
         """
         Stop when a contract check never said it finished.
@@ -271,7 +271,7 @@ class CheckStage:
             f'under turns/. A --resume runs {stage.id} again.'
         )
 
-    def instruction(self, stage: pipeline.PipelineStage) -> str:
+    def instruction(self, stage: PipelineStage) -> str:
         """
         Frame a contract check's turn: check it, and build nothing.
 
@@ -322,7 +322,7 @@ class CheckStage:
         )
 
     def plan_instruction(
-        self, stage: pipeline.PipelineStage, plan: str, *, note: str = ''
+        self, stage: PipelineStage, plan: str, *, note: str = ''
     ) -> str:
         """
         Frame a plan check's turn: check its facts, build nothing.
