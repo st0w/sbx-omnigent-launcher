@@ -147,22 +147,45 @@ and adds what is its own:
 extends: ../pipeline-config/base.yaml   # relative to this file
 repo: /path/to/project
 task_file: brief.md
-agents:
-  build: { model: claude-opus-5 }        # overrides one key of the base's agent
+image:
+  setup: |                              # this project's toolchain
+    apt-get install -y build-essential
+publish: pr                             # the base names the branch
 ```
 
 - **The base is read first, and the project file is merged onto it.** A
-  mapping (`agents:`, one agent, `verify:`, `disk:`) merges key by key. Any
-  other value (a list such as `stages:`, a string, a number) replaces the
-  base's. A key set to null leaves the base's value as it is.
-- **A relative path resolves against the file that wrote it.** A base's
-  `prompt_file` or `context_file` is read from the base's folder; the project's
+  mapping (`image:`, `publish:`) merges key by key. Any other value (a list
+  such as `stages:`, a string, a number) replaces the base's. A key set to null
+  leaves the base's value as it is.
+- **A relative path resolves against the file that wrote it.** A base agent's
+  `prompt_file` or `skills` is read from the base's folder; the project's
   `task_file` from the project's.
 - **A base may extend another base,** and files that extend each other in a
   circle are refused.
 - **Every check runs on the merged document,** never on one file alone, and a
   refusal names the files it merged. The pipeline's name defaults to the
   project file's name.
+
+**What each file may hold.** The base lives in a config repo the projects share,
+and the project file in the project's own repo. Each file holds only its own
+tier's settings, checked before the merge, and a refusal names the file and
+every setting it may not hold:
+
+| Tier | Settings |
+|---|---|
+| Base | `agents`, `stages`, `prewarm`, `turn_timeout`; `image.from`, `image.claude_plugins`, `image.cpus`, `image.memory`, `image.timeout`; `publish.branch` |
+| Project | `name`, `repo`, `base_branch`; `task`, `acceptance`, `subtasks`, `context`, `setup` and their `*_file` forms; `plan_artifact`, `generated`, `guarded`, `test_paths`, `egress`; `verify` (the whole block); `disk`; `image.setup`; `publish.mode` |
+| Both | `version`, `extends` |
+| Host only | none: logins, tokens, keys, the server URL and the VM budget are never pipeline settings |
+
+- **The lists are fixed.** A setting no list names is refused in both tiers, so
+  a new setting can be shared or overridden only once it is placed on purpose.
+- **A project publishes only when its file says so.** The base may name which
+  stage's branch is published, but not whether anything is: with no
+  `publish:` in the project file, nothing is published. `publish: pr` (or
+  `local`) in the project file keeps the base's branch.
+- **A file that extends nothing** is a whole pipeline on its own and may hold
+  every setting, as before.
 
 ### `agents:`
 
