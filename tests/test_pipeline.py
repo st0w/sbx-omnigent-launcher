@@ -1382,8 +1382,8 @@ class TestDuplicateKeysAreRejected(_Base):
         # broke every anchor/merge config that loads fine today.
         cfg = self._load(
             'repo: ./proj\n'
-            '_d: &d {template: coder, model: claude-sonnet-5}\n'
             'agents:\n'
+            '  b: &d {template: coder, model: claude-sonnet-5}\n'
             '  a:\n'
             '    <<: *d\n'
             '    model: claude-opus-4-8\n'

@@ -22,6 +22,11 @@ requires-python = ">=3.12"
 # tests/test_packaging.py fails on an import that isn't listed here.
 dependencies = [
     "click>=8.0,<10",
+    # pydantic pins the exact pydantic-core it needs. The launcher
+    # imports pydantic-core's error type directly, so it is listed too,
+    # with the range every pydantic 2 release falls in.
+    "pydantic>=2.0,<3",
+    "pydantic-core>=2.0,<3",
     "pyyaml>=6.0,<7",
 ]
 

@@ -16,6 +16,9 @@ from sbx_omnigent.runner.reader_turns import ReaderTurns
 
 _STAGE = PipelineStage(id='plan', run=('planner',))
 
+#: The module a module planner designs.
+_INGEST = Subtask(id='m1', title='ingest')
+
 
 class _TurnsTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -81,13 +84,15 @@ class TestAPlanner(_TurnsTest):
         )
 
     def test_a_module_planner_designs_its_module(self) -> None:
-        self.progress.start_module(Subtask('m1', 'ingest'), first=True)
+        self.progress.start_module(_INGEST, first=True)
         told = self.told()
         self.assertIn('Module to design: [m1] ingest', told)
         self.assertIn('TABLE', told)
 
     def test_a_module_planner_gets_the_binding_decisions(self) -> None:
-        self.progress.start_module(Subtask('m2', 'export'), first=False)
+        self.progress.start_module(
+            Subtask(id='m2', title='export'), first=False
+        )
         self.ledger.planner_block.return_value = '- use UTC'
         self.assertIn('BINDING', self.told())
         self.assertIn('- use UTC', self.told())
@@ -107,7 +112,7 @@ class TestWhatTheApprovedPlanEndsWith(_TurnsTest):
         self.assertIn('"SUBTASKS:"', self.told())
 
     def test_a_module_plan_hands_on_its_decisions(self) -> None:
-        self.progress.start_module(Subtask('m1', 'ingest'), first=True)
+        self.progress.start_module(_INGEST, first=True)
         told = self.told()
         self.assertIn('DECISIONS FOR LATER MODULES:', told)
         self.assertNotIn('SUBTASKS:', told)

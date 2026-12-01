@@ -307,7 +307,7 @@ class TestThePullRequestBody(_PublishTest):
     def test_a_contract_check_is_not_in_the_roster(self) -> None:
         # It read the contract, not the branch.
         checks = PipelineStage(
-            'm1-check', run=('build',), checks='m1-plan',
+            id='m1-check', run=('build',), checks='m1-plan',
         )
         publisher = self.publisher(stage_by_id={'m1-check': checks})
         vote = ReviewRecord(chunk='m1', stage='m1-review', reviewer='sec',

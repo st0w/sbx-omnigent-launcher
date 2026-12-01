@@ -7,7 +7,7 @@ published on its own, and becomes the base the next module builds on.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import click
 
@@ -390,7 +390,9 @@ def namespace_stages(
                 for sub in stage.parallel
             )
             out.append(
-                replace(stage, id=f'{chunk_id}-{stage.id}', parallel=subs)
+                stage.model_copy(
+                    update={'id': f'{chunk_id}-{stage.id}', 'parallel': subs}
+                )
             )
         else:
             out.append(
@@ -428,12 +430,11 @@ def _namespace_one(
         and not any(n in writer_ids for n in stage.needs)
     ):
         new_from = 'campaign'
-    return replace(
-        stage,
-        id=f'{chunk_id}-{stage.id}',
-        needs=tuple(ns(n) for n in stage.needs),
-        from_branch=new_from,
-        on_block=ns(stage.on_block) if stage.on_block else None,
-        checks=ns(stage.checks) if stage.checks else None,
-        scans=ns(stage.scans) if stage.scans else None,
-    )
+    return stage.model_copy(update={
+        'id': f'{chunk_id}-{stage.id}',
+        'needs': tuple(ns(n) for n in stage.needs),
+        'from_branch': new_from,
+        'on_block': ns(stage.on_block) if stage.on_block else None,
+        'checks': ns(stage.checks) if stage.checks else None,
+        'scans': ns(stage.scans) if stage.scans else None,
+    })

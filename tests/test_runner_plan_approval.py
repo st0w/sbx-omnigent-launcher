@@ -75,7 +75,7 @@ class TestAConversationalApproval(GateTest):
         )
 
     def test_in_a_module_the_rewrite_is_of_that_module(self) -> None:
-        module = Subtask('m0', 'core')
+        module = Subtask(id='m0', title='core')
         self.progress.active_subtask = module
         self.approve()
         self.driver.drive.assert_called_once_with(
@@ -315,17 +315,21 @@ class TestCheckingAPlan(GateTest):
         self.assertEqual(self.gate().check(PLAN, 'the plan'), [])
 
 
+#: The module the rewrite-scope tests plan.
+_M6A = Subtask(id='m6a', title='ingest the feed')
+
+
 class TestTheRewriteScope(unittest.TestCase):
     def test_a_module_planner_designs_only_its_module(self) -> None:
-        told = consolidation_instruction(Subtask('m6a', 'ingest the feed'))
+        told = consolidation_instruction(_M6A)
         self.assertIn('module [m6a] — ingest the feed', told)
 
     def test_a_module_planner_hands_on_its_decisions(self) -> None:
-        told = consolidation_instruction(Subtask('m6a', 'ingest the feed'))
+        told = consolidation_instruction(_M6A)
         self.assertIn('DECISIONS FOR LATER MODULES:', told)
 
     def test_a_module_planner_lists_no_increments(self) -> None:
-        told = consolidation_instruction(Subtask('m6a', 'ingest the feed'))
+        told = consolidation_instruction(_M6A)
         self.assertNotIn('SUBTASKS:', told)
 
 

@@ -32,7 +32,8 @@ from typing import IO
 import click
 
 from sbx_omnigent import claude_plugins, sbx_cli
-from sbx_omnigent.pipeline.model import ImageSpec, _sanitize
+from sbx_omnigent.pipeline.image_spec import ImageSpec
+from sbx_omnigent.pipeline.model import _sanitize
 from sbx_omnigent.verify import clamp_lines, salient_tail, scrub
 
 #: ``sbx template save``: a spike saved a 3 GB sandbox in 145 s, so a

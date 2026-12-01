@@ -1,11 +1,44 @@
-"""The typed form of a ``pipeline.yaml``, and how its stages nest."""
+"""
+The typed form of a ``pipeline.yaml``, and how its stages nest.
+
+The blocks a file spells out as they are (:class:`PipelineStage`,
+:class:`PublishSpec`, :class:`DiskSpec`, :class:`Subtask`, and
+``image:`` and ``verify:`` in their own modules) are pydantic models
+read straight from it.
+:class:`PipelineAgent` and :class:`PipelineConfig` hold what the
+launcher made of the file, with prompts read and names cleaned, so
+they stay dataclasses (the rule is in ``AGENTS.md``).
+"""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
+from pydantic import (
+    BeforeValidator,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
+
+from sbx_omnigent.pipeline.image_spec import ImageSpec
+from sbx_omnigent.pipeline.schema import (
+    AgentNames,
+    FileModel,
+    Flag,
+    NonNegativeNumber,
+    StageNames,
+    Text,
+    block_error,
+    field_error,
+    file_keys,
+    is_file,
+    list_of,
+    whole_error,
+)
 from sbx_omnigent.verify_spec import VerifySpec
 
 #: Characters allowed in a sanitized name segment (dir + agent name).
@@ -18,8 +51,7 @@ def _sanitize(segment: str) -> str:
     return out or 'x'
 
 
-@dataclass(frozen=True)
-class Subtask:
+class Subtask(FileModel):
     """
     One ordered build increment (a campaign chunk / module).
 
@@ -33,12 +65,11 @@ class Subtask:
         directive alongside the plan of record.
     """
 
-    id: str
-    title: str
+    id: Text
+    title: Text
 
 
-@dataclass(frozen=True)
-class DiskSpec:
+class DiskSpec(FileModel):
     """
     Per-unit disk estimates for the startup preflight (``disk:``).
 
@@ -82,11 +113,15 @@ class DiskSpec:
         are not counted (see
         :func:`sbx_omnigent.runner.preflight.disk.writer_worktrees`).
     :param headroom_gb: Space left for the host itself.
+
+    Each must be a non-negative number. Zero is allowed: deliberately
+    zeroing a term is a legitimate way to say "this project does not
+    pay that cost".
     """
 
-    per_vm_gb: float = 3.5
-    per_worktree_gb: float = 4.0
-    headroom_gb: float = 5.0
+    per_vm_gb: NonNegativeNumber = 3.5
+    per_worktree_gb: NonNegativeNumber = 4.0
+    headroom_gb: NonNegativeNumber = 5.0
 
 
 @dataclass(frozen=True)
@@ -119,8 +154,33 @@ class PipelineAgent:
     skills_dir: Path | None
 
 
-@dataclass(frozen=True)
-class PipelineStage:
+#: The claude-security plugin's tiers a scan stage may use. ``high`` is
+#: the most thorough and the most expensive.
+SCAN_EFFORTS = ('low', 'medium', 'high')
+
+
+def _stage_list(value: object) -> list[object]:
+    """
+    The entries of a ``stages:`` or ``parallel:`` list.
+
+    A stage without an ``id`` is named by its position, ``stage-<n>``.
+
+    :param value: The raw list.
+    :returns: The entries, each with an id.
+    :raises PydanticCustomError: If it is not a non-empty list.
+    """
+    entries = list_of(value, 'must be a non-empty list')
+    if not entries:
+        raise field_error('must be a non-empty list')
+    return [
+        {**entry, 'id': f'stage-{index}'}
+        if isinstance(entry, dict) and entry.get('id') is None
+        else entry
+        for index, entry in enumerate(entries)
+    ]
+
+
+class PipelineStage(FileModel):
     """
     One node in the pipeline DAG.
 
@@ -158,31 +218,104 @@ class PipelineStage:
     :param scan_effort: The scan's tier: ``low``, ``medium`` (the
         default for a scan) or ``high``; ``None`` for any other stage.
     :param parallel: Concurrent sub-stages (each a full PipelineStage),
-        for competing isolated writers.
+        for competing isolated writers. A parallel stage sets nothing
+        but its ``id`` and ``parallel``: anything else used to be
+        ignored without a word.
     """
 
-    id: str
-    run: tuple[str, ...] = ()
-    write: bool = False
-    needs: tuple[str, ...] = ()
-    from_branch: str | None = None
-    gate: str | None = None
-    on_block: str | None = None
-    selects: str | None = None
-    verifies: str | None = None
-    checks: str | None = None
-    scans: str | None = None
-    scan_effort: str | None = None
+    id: Text
+    run: AgentNames = ()
+    write: Flag = False
+    needs: StageNames = ()
+    from_branch: Text | None = Field(default=None, validation_alias='from')
+    gate: Text | None = None
+    on_block: Text | None = None
+    selects: Text | None = None
+    verifies: Text | None = None
+    checks: Text | None = None
+    scans: Text | None = None
+    scan_effort: Text | None = None
     #: Hold this writer to TEST code only — every path it changes must
     #: match ``test_paths`` (or ``generated``). Declared per stage
     #: rather than inferred from the template: a pipeline may run the
     #: tdd-writer template somewhere that legitimately is not gated.
-    tests_only: bool = False
-    parallel: tuple[PipelineStage, ...] = ()
+    tests_only: Flag = False
+    parallel: Annotated[
+        tuple[PipelineStage, ...], BeforeValidator(_stage_list)
+    ] = ()
+
+    @model_validator(mode='after')
+    def _one_kind(self, info: ValidationInfo) -> PipelineStage:
+        """
+        Hold a stage read from a file to one kind of stage.
+
+        Either a fan-out or agents that run, and a scan's tier only on
+        a scan. A stage the launcher builds in Python (a campaign's
+        copies, the default swarm) is not checked again.
+
+        :param info: Carries the file marker when reading a file.
+        :returns: The stage, its scan tier filled in when it scans.
+        :raises PydanticCustomError: On a parallel stage with other
+            keys, a stage with no agent to run, or a bad scan tier.
+        """
+        if not is_file(info):
+            return self
+        if self.parallel:
+            names = {name: key for key, name in file_keys(type(self)).items()}
+            others = sorted(
+                names[name]
+                for name in self.model_fields_set - {'id', 'parallel'}
+            )
+            if others:
+                raise block_error(
+                    f'a parallel stage sets only id and parallel, not '
+                    f'{", ".join(others)}; set those on its sub-stages'
+                )
+            return self
+        if not self.run:
+            raise block_error('run must be an agent name or list of names')
+        return self._with_scan_effort()
+
+    def _with_scan_effort(self) -> PipelineStage:
+        """
+        Check a scan's tier, and default it to ``medium``.
+
+        :returns: The stage, with ``scan_effort`` set when it scans.
+        :raises PydanticCustomError: On an unknown tier, or a tier
+            without a scan.
+        """
+        effort = self.scan_effort
+        if effort is not None and self.scans is None:
+            raise block_error('scan_effort is only for a stage that scans:')
+        if effort is not None and effort not in SCAN_EFFORTS:
+            raise block_error(
+                f'scan_effort {effort!r} must be one of '
+                f'{", ".join(SCAN_EFFORTS)}'
+            )
+        if self.scans is not None and effort is None:
+            return self.model_copy(update={'scan_effort': 'medium'})
+        return self
 
 
-@dataclass(frozen=True)
-class PublishSpec:
+#: The ``stages:`` list of a pipeline file.
+StageList = Annotated[
+    tuple[PipelineStage, ...], BeforeValidator(_stage_list)
+]
+
+
+#: The ways a pipeline may publish.
+_PUBLISH_MODES = ('pr', 'local', 'none')
+
+
+def _publish_mode(value: object) -> str:
+    """:returns: *value* lowercased, when it is a publish mode."""
+    mode = value.strip().lower() if isinstance(value, str) else value
+    if mode not in _PUBLISH_MODES:
+        raise field_error(f'{value!r} must be pr|local|none')
+    return str(mode)
+
+
+class PublishSpec(FileModel):
     """
     How to publish the pipeline's result.
 
@@ -193,11 +326,54 @@ class PublishSpec:
 
     Every pull request targets the pipeline's ``base_branch``. Chunks
     used to be stacked on each other, and merging one PR with its
-    branch deleted closed the next; see :func:`_parse_publish`.
+    branch deleted closed the next; see :meth:`_as_mapping`.
+
+    A file may write the mode alone (``publish: pr``). A ``publish:``
+    mapping without a ``mode`` publishes a pull request.
     """
 
-    mode: str = 'none'
-    branch: str | None = None
+    mode: Annotated[str, BeforeValidator(_publish_mode)] = 'none'
+    branch: Text | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def _as_mapping(cls, data: object, info: ValidationInfo) -> object:
+        """
+        Read the shorthand and the retired ``stack`` key from a file.
+
+        Stacking based each chunk's PR on the previous chunk's branch.
+        Merging that PR with its branch deleted closed the next one,
+        which cannot be reopened while its base is gone. ``false`` is
+        what every chunk now does, so an existing config saying so
+        still loads.
+
+        :param data: The raw ``publish:`` value.
+        :param info: Carries the file marker when reading a file.
+        :returns: The value as a mapping with its mode.
+        :raises PydanticCustomError: On ``stack`` set to anything but
+            ``false``.
+        """
+        if not is_file(info):
+            return data
+        if isinstance(data, str):
+            return {'mode': data}
+        if not isinstance(data, dict):
+            return data
+        entry = dict(data)
+        stack = entry.pop('stack', None)
+        if stack is not None and not isinstance(stack, bool):
+            raise whole_error('publish.stack must be true or false')
+        if stack:
+            raise whole_error(
+                'publish.stack is no longer supported: every pull request '
+                'now targets base_branch. A PR stacked on the previous '
+                "chunk's branch was closed when that PR merged with its "
+                'branch deleted. Remove the key, or set it to false; each '
+                "chunk's PR links a view of its own changes instead."
+            )
+        if entry.get('mode') is None:
+            entry['mode'] = 'pr'
+        return entry
 
 
 @dataclass(frozen=True)
@@ -299,29 +475,3 @@ def _iter_stages(
         out.append(stage)
         out.extend(stage.parallel)
     return out
-
-
-@dataclass(frozen=True)
-class ImageSpec:
-    """
-    The pipeline's toolchain image (``image:``, #38).
-
-    Built once per recipe into a local sbx template, which every agent
-    sandbox and the verify gate then boot from, instead of each one
-    installing the same toolchain at run time.
-
-    :param base: The image the build starts from (``image.from``); it
-        must carry Omnigent's host, so it is the host image the server
-        runs, e.g. ``ghcr.io/omnigent-ai/omnigent-host:v0.20.0``.
-    :param setup: Shell run once, as root, in the build sandbox.
-    :param cpus: CPUs for the build sandbox; ``None`` for sbx's default.
-    :param memory: Memory for the build sandbox, e.g. ``"8g"``.
-    :param timeout_s: How long the setup may run.
-    """
-
-    base: str
-    setup: str
-    cpus: int | None = None
-    memory: str | None = None
-    timeout_s: float = 3600.0
-    claude_plugins: tuple[str, ...] = ()

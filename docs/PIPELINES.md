@@ -48,7 +48,7 @@ DAG/stage edits are picked up by the runner without a restart.
 ## Anatomy of a pipeline.yaml
 
 ```yaml
-version: 1
+version: 1                 # optional; the file format, and 1 is the only one
 name: my-pipeline          # optional; defaults to the file stem. Namespace root.
 repo: /path/to/project     # or a GitHub URL — worktrees are cut from here
 base_branch: main          # optional; default branch to cut from / publish onto
@@ -115,6 +115,26 @@ stages:                    # the DAG — what runs, in what order, with what edg
     gate: consensus
     on_block: build
 ```
+
+### What the file is checked against
+
+The file is checked before anything starts. Every key and value that is wrong
+is named at once, one per line; the checks across stages (references, which
+kind a stage is) follow and name the first problem they find.
+
+- **Unknown keys are refused, everywhere.** A misspelt key (`on_blok:`) used to
+  be ignored, so the stage ran without it and nothing said so. The refusal names
+  the block, the key, and the keys that block takes.
+- **Only the documented spelling of a key is read**, e.g. `from:` on a stage
+  and `timeout:` in `verify:` and `image:`.
+- **A key set to null is the same as leaving it out.**
+- **`true`/`false` keys take only `true` or `false`.** `write: 1` is refused.
+- **A `parallel:` stage sets only its `id` and `parallel:`.** Anything else
+  goes on its sub-stages.
+
+YAML anchors and merge keys (`<<: *defaults`) still work, but the anchor has to
+sit on a real key, such as the first agent that uses it: a top-level key kept
+only to hold an anchor is an unknown key.
 
 ### `agents:`
 
@@ -193,7 +213,7 @@ Stage keys:
   security scan of that writer's branch with the `claude-security` plugin. See
   [A security scan before publishing](#a-security-scan-before-publishing).
 - **`parallel: [ <stage>, ... ]`** — concurrent isolated sub-nodes (competing
-  writers).
+  writers). A parallel stage sets nothing but its `id` and `parallel:`.
 
 **Omit `stages:` entirely** and the runner synthesizes the classic swarm:
 `build` (the first coder/tdd-writer agent, or one named `build`/`coder`) →

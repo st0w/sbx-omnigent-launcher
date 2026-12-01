@@ -22,7 +22,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parent.parent
 
 #: Import name -> distribution name, where they differ.
-_DISTRIBUTION = {'yaml': 'pyyaml'}
+_DISTRIBUTION = {'yaml': 'pyyaml', 'pydantic_core': 'pydantic-core'}
 
 #: Imported but deliberately undeclared: the environment the launcher
 #: installs into provides it (see ``pyproject.toml``).

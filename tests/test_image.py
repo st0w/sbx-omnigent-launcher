@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import os
 import pathlib
@@ -15,7 +14,7 @@ from collections.abc import Sequence
 from unittest import mock
 
 from sbx_omnigent import claude_plugins, image, sbx_cli
-from sbx_omnigent.pipeline.model import ImageSpec
+from sbx_omnigent.pipeline.image_spec import ImageSpec
 
 _TAG = 'localhost/omni-sbx-demo:0123456789abcdef'
 _BOX = 'image-build-demo-abc123'
@@ -286,7 +285,7 @@ class TestPluginsAreInstalledFromTheHost(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.spec = dataclasses.replace(_SPEC, claude_plugins=(self._ID,))
+        self.spec = _SPEC.model_copy(update={'claude_plugins': (self._ID,)})
 
     def test_they_are_copied_added_and_installed_after_setup(self) -> None:
         sbx = _FakeSbx()

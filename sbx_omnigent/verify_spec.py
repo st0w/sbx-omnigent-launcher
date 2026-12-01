@@ -2,11 +2,52 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from typing import Annotated
+
+from pydantic import BeforeValidator, Field, model_validator
+
+from sbx_omnigent.pipeline.schema import (
+    FileModel,
+    Memory,
+    Percent,
+    PositiveInt,
+    PositiveNumber,
+    Shell,
+    Text,
+    block_error,
+    field_error,
+)
+
+#: A plain username: what ``useradd`` accepts by default, and nothing
+#: ``sbx exec -u`` would read as a uid or a ``user:group`` pair.
+_GATE_USER_RE = re.compile(r'[a-z_][a-z0-9_-]{0,31}')
 
 
-@dataclass(frozen=True)
-class VerifySpec:
+def _gate_user(value: object) -> str:
+    """
+    Validate ``verify.user``, the user the gate's steps run as.
+
+    :param value: The raw field.
+    :returns: The username.
+    :raises PydanticCustomError: If it is root, uid 0, or not a plain
+        username.
+    """
+    if value in ('root', '0') or (type(value) is int and value == 0):
+        raise field_error(
+            'must not be root: leave it unset to run the gate as root, or '
+            'name the ordinary user the image creates'
+        )
+    if not isinstance(value, str) or not _GATE_USER_RE.fullmatch(value):
+        raise field_error(
+            'must be a plain username: lowercase letters, digits, _ and -, '
+            'starting with a letter or _, at most 32 characters; no uid '
+            'and no group'
+        )
+    return value
+
+
+class VerifySpec(FileModel):
     """
     The mechanical pre-publish gate (``verify:``).
 
@@ -69,15 +110,37 @@ class VerifySpec:
         image must create this user with a home directory.
     """
 
-    command: str
-    setup: str | None = None
-    demo: str | None = None
-    coverage_min: float | None = None
-    timeout_s: float = 1800.0
-    image: str | None = None
-    cpus: int | None = None
-    memory: str | None = None
-    user: str | None = None
+    command: Text
+    setup: Shell | None = None
+    demo: Text | None = None
+    coverage_min: Percent | None = None
+    timeout_s: PositiveNumber = Field(
+        default=1800.0, validation_alias='timeout'
+    )
+    image: Text | None = None
+    cpus: PositiveInt | None = None
+    memory: Memory | None = None
+    user: Annotated[str, BeforeValidator(_gate_user)] | None = None
+
+    @model_validator(mode='after')
+    def _threshold_for_placeholder(self) -> VerifySpec:
+        """
+        Refuse a ``{coverage_min}`` with no value to put in it.
+
+        It would otherwise reach the shell as a literal brace and fail
+        cryptically inside a microVM.
+
+        :returns: The spec.
+        :raises PydanticCustomError: If a command uses the placeholder
+            and ``coverage_min`` is unset.
+        """
+        if self.coverage_min is None and '{coverage_min}' in (
+            self.command + (self.demo or '')
+        ):
+            raise block_error(
+                'command uses {coverage_min} but coverage_min is not set'
+            )
+        return self
 
     def rendered(self) -> str:
         """
