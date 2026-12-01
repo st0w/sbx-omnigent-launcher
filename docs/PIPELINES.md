@@ -362,9 +362,11 @@ If a pipeline has a **`planner`**-templated agent, the plan stage is
    `sandbox.host_config.runner.idle_timeout_s: 0` there to turn that off, or
    to the longest wait you want; the launcher still removes the VMs when the
    run ends.
-3. On approval the planner is driven one more turn to emit a **clean,
-   consolidated final plan**, which becomes the *plan of record* shared with
-   every builder and committed to the repo (below). Every reviewer, the judge
+3. What you approve is the planner's last message. When that is the whole
+   plan, it becomes the *plan of record* exactly as written, shared with
+   every builder and committed to the repo (below). When it isn't, such as a
+   list of changes, the planner writes the plan out in full and you approve
+   that too (see [Plan of record](#plan-of-record)). Every reviewer, the judge
    and the triage verifier get it too, after the task. They are told that
    where the plan and the task differ, the plan governs, because you approved
    it after the task was written. So a departure you settled in planning is
@@ -409,20 +411,35 @@ final. See [A plan check inside approval](#a-plan-check-inside-approval).
 
 ### Plan of record
 
-On approval the planner is driven one more turn to re-emit its design as a
-standalone document. A conversational planner (agy, typically) sometimes answers
-that turn with an acknowledgement — *"the plan is approved and frozen"* — instead
-of the plan; the runner refuses to accept such a reply as the plan of record and
-recovers the last substantive design from the session, reporting that it did.
-Otherwise a few hundred characters of chat would be handed to every builder AS
-the design.
+**Each plan you approve is a numbered version, kept exactly as written.** Your
+approval is of the planner's last message, and the planner template asks it to
+make that message the complete plan:
 
-That consolidation turn also tells the planner to carry every artifact it
-produced forward **verbatim** — diagrams, DDL, table definitions, worked examples
-— because consolidating means folding in the decisions, not summarizing away the
-detail.
+- **An approval of a whole plan** makes it the next version, unchanged. Nothing
+  rewrites it.
+- **An approval of anything else** (a list of changes, a question) has the
+  planner write the whole plan out once more. You haven't seen that text, so a
+  notice shows it, with every change from the version before, and it waits for
+  your `APPROVED` before anything checks it. Talk to the planner instead and
+  your next approval starts over. A rewrite identical to the version before is
+  reported as such, and nothing changes.
+- **Every version you accept** gets a notice with every change from the version
+  before it. Each one, and its diff, is saved in the run folder as
+  `plans/<plan stage>/v<N>.md` and `v<N>.diff`.
 
-When a planner runs, its approved (consolidated) plan is committed to the branch
+Until 2026-11-30 every approval was followed by a rewrite of the whole plan
+that nobody saw, and that rewrite was what got checked and built. A decision
+agreed in an earlier round could drop out of it without anyone noticing.
+
+The rewrite turn tells the planner to carry every artifact it produced forward
+**verbatim** — diagrams, DDL, table definitions, worked examples. A
+conversational planner (agy, typically) sometimes answers it with an
+acknowledgement, *"the plan is approved and frozen"*, instead of the plan. The
+runner never takes such a reply as the plan: it recovers the last plan the
+planner wrote in the session, says that it did, and shows you that text to
+approve.
+
+When a planner runs, its approved plan, the last version, is committed to the branch
 being published as **`docs/plans/<name>.md`** — a `docs: add plan of record`
 commit made just before publish — so the approved design travels with the code in
 the PR. Override the path with the top-level **`plan_artifact:`** key. Skipped
@@ -500,7 +517,7 @@ and nine SQL blocks; the revision that superseded it carried four and no diagram
 So the planner's **whole conversation** is committed beside it, as
 **`docs/plans/<name>-session.md`** (per module:
 `docs/plans/<name>-<module>-session.md`): every draft, the questions it asked,
-your answers, and the artifacts that did not survive consolidation. The plan
+your answers, and the artifacts that did not make it into the final plan. The plan
 stays the canonical design; the session is the reasoning behind it, including the
 alternatives that were rejected and why.
 
@@ -623,15 +640,19 @@ stages:
   - { id: tests, run: tdd, write: true, needs: [plan] }
 ```
 
-Its agent (the `plan-checker` template) gets the consolidated plan, the brief
+Its agent (the `plan-checker` template) gets the version of the plan you approved, the brief
 and the acceptance contract, on a read-only copy of the tree the plan was
 written against: the same commit its planner started from. For every claim about existing code it runs a command and reports the claim, the
 command and its output. It also reads the plan's sections against each other.
 Whether the design is right isn't its call.
 
-**It runs inside the approval, not after it.** When you reply `APPROVED`, the
-plan is consolidated and then checked. A notice card in the session says so
-while the check runs, which takes a few minutes:
+**It runs inside the approval, not after it.** When you reply `APPROVED` to a
+version of the plan, that version is checked. A notice card in the session says
+so while the check runs, which takes a few minutes. The checker is told which
+version it reads. On a re-check it also gets every change since the version it
+checked last: it still reads the whole plan, since a change can contradict text
+it didn't touch. Both are part of its turn, so the reviews record keeps them
+beside its report.
 
 - **No dispute:** the plan is final. Every claim that held is listed in the
   check's record under `CLAIMS CHECKED:`, so the approval isn't taken on trust.
@@ -641,9 +662,14 @@ while the check runs, which takes a few minutes:
   planner has replied, a "Your move" notice gives the two replies and what each
   does. The console prints the claims too. Approval reopens. Settle each dispute
   with the planner, then reply:
-  - **`APPROVED`:** the plan is consolidated and checked again.
-  - **`APPROVED AS IS`:** the plan is accepted without another check. Use it when
-    the checker is wrong. The disputed round stays in the reviews record.
+  - **`APPROVED`:** the next version is checked: the planner's revised plan,
+    or, when its last message was something else, the rewrite you approve
+    first.
+  - **`APPROVED AS IS`:** the plan is accepted without another check, and
+    nothing is rewritten. That is the planner's revised plan when its last
+    message is one, the rewrite you were shown when you approve that, and
+    otherwise the version just checked. Use it when the checker is wrong. The
+    disputed round stays in the reviews record.
 
   `APPROVED AS IS` only means something after a dispute. On the first approval
   the plan is always checked.
@@ -865,7 +891,7 @@ accident. Three things are threaded deliberately:
   `docs/plans/<name>-<module>.md` on its branch, so the campaign thread carries
   them into every later module's worktree; later planners are pointed at the
   directory and told the designs are binding.
-- **A decisions ledger.** A module's consolidation turn is asked to end with a
+- **A decisions ledger.** A module's planner is asked to end its plan with a
   block headed `DECISIONS FOR LATER MODULES:` listing anything it settled that
   **constrains** later work — a contract another module consumes, a convention,
   a rejected alternative, an agreement reached with you. The runner parses it,

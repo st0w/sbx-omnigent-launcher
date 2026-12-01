@@ -126,7 +126,7 @@ class ReaderStage:
             # aren't pre-warmable here, so it just awaits approval.
             if not in_module and self.ctx.config.prewarm:
                 self._writer.prewarm()
-            node.output = self._plan.await_approval(session, out, stage)
+            node.output = self._plan.await_approval(session, stage)
         else:
             # Unattended: an agy planner's reply lags its single turn,
             # so a turn can return empty under load — leaving the plan

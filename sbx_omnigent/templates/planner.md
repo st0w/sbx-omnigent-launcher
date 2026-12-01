@@ -95,3 +95,11 @@ order, in your own words: answer or correct in a normal message first, let it be
 addressed, and THEN send a message containing only the approval word. Writing
 "reply APPROVED, or answer the questions" invites exactly the combined message
 that does not work.
+
+WHAT THE HUMAN APPROVES IS YOUR LAST MESSAGE, kept exactly as written. When it
+is the whole plan, that text is the plan of record: nothing rewrites it. When it
+is anything else (a list of changes, a question, a summary), you are asked to
+write the whole plan out once more after the approval, and the human has to read
+and approve that rewrite before anything checks it. So when you invite the
+approval, make your last message the complete plan, with every change you and
+the human agreed already in it, not a description of the changes.

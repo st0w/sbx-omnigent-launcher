@@ -1,14 +1,22 @@
 """The plan gate: nothing is built until the plan is approved.
 
 The planner asks its questions in its session and a human answers them
-there. Once the plan is approved, the planner writes it as one
-document in one more turn, and every ``checks:`` stage naming the plan
-checks it before it is final (#49).
+there. What the human approves becomes a numbered version of the plan
+(see :mod:`~sbx_omnigent.runner.plan_approval.versions`), and every
+``checks:`` stage naming the plan checks it before it is final (#49).
+
+An approval of a complete plan is that plan, kept exactly as written.
+Only an approval of a conversational message, such as a change
+proposal, has the planner write the whole plan out, and that rewrite is
+shown to the human, with what changed, and waits for its own approval
+before anything checks it. Until 2026-11-30 every approval was followed
+by a rewrite that nobody saw, and that was what got checked and built.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import click
 
@@ -18,9 +26,17 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.parallel import Parallel
 from sbx_omnigent.runner.parsing.plans import (
     _PLAN_REPLY_TAIL,
+    plan_shape_failures,
     select_plan_of_record,
 )
+from sbx_omnigent.runner.plan_approval import notices
 from sbx_omnigent.runner.plan_approval.source import ApprovalSource
+from sbx_omnigent.runner.plan_approval.versions import (
+    PlanVersion,
+    PlanVersions,
+    plan_diff,
+    same_text,
+)
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import (
     _APPROVED_AS_IS,
@@ -38,8 +54,8 @@ class PlanApproval:
 
     :param ctx: The run.
     :param progress: The module being planned, which scopes the
-        consolidation turn.
-    :param driver: Drives the consolidation and dispute turns.
+        rewrite turn.
+    :param driver: Drives the rewrite and dispute turns.
     :param capture: Keeps the planning conversation when the wait for
         approval is lost.
     :param checks: Finds and runs the checks naming a plan.
@@ -71,42 +87,106 @@ class PlanApproval:
         self._complete = complete
 
     def await_approval(
-        self, session: str, first_reply: str, stage: pipeline.PipelineStage
+        self, session: str, stage: pipeline.PipelineStage
     ) -> str:
         """
         Block the pipeline until a human approves the plan in the UI.
 
         The planner asks its questions; a human answers them directly in
         the Omnigent plan session and replies ``APPROVED`` once the plan
-        is complete. After approval, the planner is driven ONE more turn
-        to emit a clean, consolidated FINAL plan (the back-and-forth
-        leaves the last message reading like a chat reply); that becomes
-        the plan of record shared downstream and committed to the repo.
+        is complete. What they approved is the planner's last message:
+        when that is a complete plan, it is the next version as it
+        stands. When it is conversational (a change proposal, say), the
+        planner writes the whole plan out once more, and that rewrite is
+        shown with what changed and waits for an approval of its own.
 
-        The consolidation reply is captured from the SETTLED session,
-        not the turn's streamed reply: a conversational agy planner is
-        still replying to the human's APPROVED when the turn fires, and
-        its reply lags — trusting the streamed reply captures that prior
-        message. So it waits for the session to settle around the turn
-        and reads the final assistant message. Falls back to the
-        approval text, then the first reply, if nothing was captured.
-
-        When a ``checks:`` stage names this plan (#49), every approval
-        is followed by that check, before the plan is final. A dispute
+        When a ``checks:`` stage names this plan (#49), every new
+        version is checked before the plan is final, and the checker is
+        told what changed since the version it checked last. A dispute
         goes back to this session and approval reopens: the human
-        settles it with the planner, and approves again, which
-        re-consolidates and re-checks. :data:`_APPROVED_AS_IS` accepts
-        the plan over the last check's disputes without another check.
+        settles it with the planner, and approves again.
+        :data:`_APPROVED_AS_IS` accepts the plan over the last check's
+        disputes without another check.
 
         :param session: The planner session.
-        :param first_reply: The planner's first reply, used last.
         :param stage: The plan stage, to find the checks that name it.
-        :returns: The plan of record.
+        :returns: The plan of record: the last version accepted.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
         :raises SwarmSessionError: When the planner session is gone.
+        :raises PipelineRunError: When a rewrite holds no plan at all.
         """
         sessions = self.ctx.sessions
         checks = self._checks.plan_checks(stage)
+        self._open(session, checks)
+        names = ', '.join(c.id for c in checks)
+        versions = PlanVersions()
+        pending: _Rewrite | None = None
+        disputes: list[tuple[str, str]] = []
+        while True:
+            approved, phrase = self._wait(session, checks)
+            as_is = bool(disputes) and phrase == _APPROVED_AS_IS
+            before = versions.latest
+            version = _accept(versions, pending, approved, as_is=as_is)
+            if version is None:
+                pending = self._rewrite(session, stage, versions)
+                continue
+            pending = None
+            self._announce(session, stage, versions, version, before)
+            if not checks:
+                sessions.post_notice(
+                    session, 'The plan is final: the pipeline moves on'
+                )
+                return version.text
+            if as_is:
+                click.echo(
+                    f'[plan] {stage.id}: accepted AS IS over the '
+                    f'disputes the last check raised, without another '
+                    f'check. The disputed round is in the reviews record.'
+                )
+                sessions.post_notice(
+                    session,
+                    'Accepted as is: the plan is final',
+                    f'Version {version.number} is accepted over '
+                    f'{len(disputes)} problem(s) from the last check, '
+                    f'without another check. The pipeline moves on.',
+                )
+                return version.text
+            sessions.post_notice(
+                session,
+                'Checking the plan (a few minutes): nothing to do yet',
+                f'{names}: running a command for each claim version '
+                f'{version.number} makes about existing code, and reading '
+                f'its sections against each other. The result appears '
+                f'here when it finishes.',
+            )
+            disputes = self.check(
+                stage, version.text, note=versions.check_note(version)
+            )
+            versions.checked(version)
+            if not disputes:
+                click.echo(
+                    f'[plan] {stage.id}: the plan check found no false '
+                    f'claim or contradiction in version '
+                    f'{version.number}; the plan is final.'
+                )
+                sessions.post_notice(
+                    session,
+                    'Plan check passed: the plan is final',
+                    f'{names} found no false claim and no contradiction '
+                    f'in version {version.number}. The pipeline moves on.',
+                )
+                return version.text
+            self._report_disputes(session, stage, disputes)
+
+    def _open(
+        self, session: str, checks: list[pipeline.PipelineStage]
+    ) -> None:
+        """
+        Tell the human the plan waits for them, and how to approve it.
+
+        :param session: The planner session.
+        :param checks: The checks naming this plan.
+        """
         click.echo(
             f'[plan] Planner is awaiting your review in the Omnigent UI '
             f'(session {session}). Answer its questions there, then send '
@@ -120,75 +200,156 @@ class PlanApproval:
             )
         )
         names = ', '.join(c.id for c in checks)
-        sessions.post_notice(
+        self.ctx.sessions.post_notice(
             session,
             'Your move: reply exactly APPROVED when the plan is right',
             'Ask questions or ask for changes in normal messages first. '
             'When the plan is right, send a message that is exactly: '
             'APPROVED\n\nNothing else may be in that message, or it does '
-            'not count. The planner then writes the final plan'
+            'not count. What you approve is the last message from the '
+            'planner: '
+            'when that is the whole plan, it is kept exactly as written. '
+            'Otherwise the planner writes the plan out in full, and you '
+            'approve that too'
             + (
-                f', and {names} checks it: a command for each claim the '
+                f'. Then {names} checks it: a command for each claim the '
                 f'plan makes about existing code. That takes a few '
                 f'minutes.'
                 if checks
                 else ', and the pipeline moves on.'
             ),
         )
-        disputes: list[tuple[str, str]] = []
-        while True:
-            approved, phrase = self._wait(session, checks)
-            sessions.post_notice(
-                session,
-                'Approved: the planner is writing the final plan',
-                'The planner is consolidating the final plan from this '
-                'conversation (one more turn).',
+
+    def _announce(
+        self,
+        session: str,
+        stage: pipeline.PipelineStage,
+        versions: PlanVersions,
+        version: PlanVersion,
+        before: PlanVersion | None,
+    ) -> None:
+        """
+        Show the human the version just accepted, and keep it.
+
+        :param session: The planner session.
+        :param stage: The plan stage.
+        :param versions: The plan's versions.
+        :param version: The version accepted.
+        :param before: The newest version before this approval.
+        """
+        new = version is not before
+        changes = versions.changes(version) if new else ''
+        if new:
+            self._save(stage, version.number, version.text, changes)
+        click.echo(
+            f'[plan] {stage.id}: version {version.number} accepted '
+            f'({len(version.text)} chars, '
+            + (
+                f'{version.source})'
+                if new
+                else 'unchanged)'
             )
-            plan = self._consolidate(session, approved, first_reply)
-            if not checks:
-                sessions.post_notice(
-                    session, 'The plan is final: the pipeline moves on'
-                )
-                return plan
-            if disputes and phrase == _APPROVED_AS_IS:
-                click.echo(
-                    f'[plan] {stage.id}: accepted AS IS over the '
-                    f'disputes the last check raised, without another '
-                    f'check. The disputed round is in the reviews record.'
-                )
-                sessions.post_notice(
-                    session,
-                    'Accepted as is: the plan is final',
-                    f'Accepted over {len(disputes)} problem(s) from the '
-                    f'last check, without another check. The pipeline '
-                    f'moves on.',
-                )
-                return plan
-            sessions.post_notice(
-                session,
-                'Checking the plan (a few minutes): nothing to do yet',
-                f'{names}: running a command for each claim the plan '
-                f'makes about existing code, and reading its sections '
-                f'against each other. The result appears here when it '
-                f'finishes.',
+        )
+        headline, details = notices.accepted(version, changes, new=new)
+        self.ctx.sessions.post_notice(session, headline, details)
+
+    def _rewrite(
+        self,
+        session: str,
+        stage: pipeline.PipelineStage,
+        versions: PlanVersions,
+    ) -> _Rewrite | None:
+        """
+        Have the planner write the plan out, and show it for approval.
+
+        Driven only when the human approved a conversational message.
+        The reply is captured from the SETTLED session, not the turn's
+        streamed reply: a conversational agy planner is still replying
+        to the human's APPROVED when the turn fires, and its reply lags.
+
+        :param session: The planner session.
+        :param stage: The plan stage.
+        :param versions: The plan's versions.
+        :returns: The rewrite, waiting for the human's approval, or
+            ``None`` when it is the newest version unchanged.
+        :raises PipelineRunError: When no reply in the session is a
+            plan.
+        """
+        sessions = self.ctx.sessions
+        sessions.post_notice(
+            session,
+            'Approved: the planner is writing the plan out in full',
+            'Your approval was of a message that is not the whole plan, '
+            'so the planner is writing the plan out (one more turn). You '
+            'approve that before anything checks it.',
+        )
+        sessions.wait_for_session_idle(session)
+        self._driver.drive(
+            session, consolidation_instruction(self._progress.active_subtask)
+        )
+        sessions.wait_for_session_idle(session)
+        reply = sessions.read_latest_reply(session)
+        # Never trust the reply blind: a planner that has already
+        # written the plan may just acknowledge the approval.
+        text = select_plan_of_record(
+            reply, sessions.read_assistant_replies(
+                session, tail=_PLAN_REPLY_TAIL
+            ),
+        )
+        if text is not reply:
+            click.echo(
+                f'[plan] the rewrite turn returned only a short reply '
+                f'({len(reply or "")} chars); recovered the full plan '
+                f'({len(text)} chars) from the session.'
             )
-            disputes = self.check(stage, plan)
-            if not disputes:
-                click.echo(
-                    f'[plan] {stage.id}: the plan check found no false '
-                    f'claim or contradiction; the plan is final.'
-                )
-                sessions.post_notice(
-                    session,
-                    'Plan check passed: the plan is final',
-                    f'{names} found no false claim and no contradiction. '
-                    f'The pipeline moves on.',
-                )
-                return plan
-            self._report_disputes(session, stage, disputes)
+        latest = versions.latest
+        if latest is not None and same_text(latest.text, text):
+            sessions.post_notice(session, *notices.unchanged(latest))
+            return None
+        number = latest.number + 1 if latest else 1
+        changes = (
+            plan_diff(latest, PlanVersion(number, text, 'rewritten'))
+            if latest else ''
+        )
+        saved = self._save(stage, number, text, changes)
+        click.echo(
+            f'[plan] {stage.id}: the rewrite ({len(text)} chars) waits for '
+            f'approval as version {number}.'
+        )
+        sessions.post_notice(
+            session, *notices.rewrite(number, text, changes, saved=saved)
+        )
+        return _Rewrite(text=text, reply=reply or '')
+
+    def _save(
+        self,
+        stage: pipeline.PipelineStage,
+        number: int,
+        text: str,
+        changes: str,
+    ) -> str:
+        """
+        Keep a version, and its diff, in the run folder.
+
+        Best-effort, like every run-folder record.
+
+        :param stage: The plan stage.
+        :param number: The version's number.
+        :param text: The plan.
+        :param changes: Its diff from the version before, or ``''``.
+        :returns: The plan's path in the run folder.
+        """
+        path = f'plans/{stage.id}/v{number}.md'
+        worktrees = self.ctx.worktrees
+        worktrees.write_run_artifact(self.ctx.run_id, path, text)
+        if changes:
+            worktrees.write_run_artifact(
+                self.ctx.run_id, f'plans/{stage.id}/v{number}.diff', changes
+            )
+        return path
 
     def check(
-        self, stage: pipeline.PipelineStage, plan: str
+        self, stage: pipeline.PipelineStage, plan: str, *, note: str = ''
     ) -> list[tuple[str, str]]:
         """
         Run every check that names this plan, side by side.
@@ -198,13 +359,17 @@ class PlanApproval:
 
         :param stage: The plan stage.
         :param plan: The plan to check.
+        :param note: Which version it is, and what changed since the
+            version checked last.
         :returns: ``(check id, claim)`` per dispute, check by check.
         """
         checks = self._checks.plan_checks(stage)
         found: dict[str, tuple[str, ...]] = {}
 
         def run(check: pipeline.PipelineStage) -> None:
-            found[check.id] = self._checks.run_plan_check(check, plan)
+            found[check.id] = self._checks.run_plan_check(
+                check, plan, note=note
+            )
 
         self._parallel(
             f'{stage.id}-checks',
@@ -237,8 +402,7 @@ class PlanApproval:
             approved = decision.plan
             click.echo(
                 f'[plan] approval received from the session '
-                f'({len(approved or "")} chars of approved plan); '
-                f'consolidating.'
+                f'({len(approved or "")} chars approved).'
             )
         except KeyboardInterrupt:
             # The expensive one. A human sits in this conversation for
@@ -260,42 +424,6 @@ class PlanApproval:
             )
             raise
         return approved, decision.phrase
-
-    def _consolidate(
-        self, session: str, approved: str, first_reply: str
-    ) -> str:
-        """
-        Drive the consolidation turn and choose the plan of record.
-
-        :param session: The planner session.
-        :param approved: The plan text the human approved.
-        :param first_reply: The planner's first reply, used last.
-        :returns: The consolidated plan.
-        """
-        sessions = self.ctx.sessions
-        # Let the planner's reply to APPROVED settle so the
-        # consolidation turn doesn't race it, drive the turn, then let
-        # THAT settle and read the final message (agy's reply lags).
-        sessions.wait_for_session_idle(session)
-        self._driver.drive(
-            session, consolidation_instruction(self._progress.active_subtask)
-        )
-        sessions.wait_for_session_idle(session)
-        consolidated = sessions.read_latest_reply(session)
-        # Never trust the consolidation reply blind: a planner that has
-        # already written the plan may just acknowledge the approval.
-        plan = select_plan_of_record(
-            consolidated,
-            sessions.read_assistant_replies(session, tail=_PLAN_REPLY_TAIL),
-            approved,
-        )
-        if plan is not None and plan is not consolidated:
-            click.echo(
-                f'[plan] the consolidation turn returned only a short '
-                f'reply ({len(consolidated or "")} chars); recovered the '
-                f'full plan ({len(plan)} chars) from the session.'
-            )
-        return plan or approved or first_reply
 
     def _report_disputes(
         self,
@@ -330,15 +458,17 @@ class PlanApproval:
         self._driver.drive(
             session,
             f'From the pipeline, not the human: a read-only check of the '
-            f'plan you just consolidated found {len(disputes)} problem(s): '
+            f'plan the human approved found {len(disputes)} problem(s): '
             f'a claim about the existing code that the repository '
             f'contradicts, or two sections that contradict each other. It '
             f'ran commands against the repository; its reports are '
             f'below.\n\n{reports}\n\nWalk the human through each problem '
             f'and propose what you would change, and wait for them. Do not '
             f'output a final plan yet. When they reply APPROVED, the plan '
-            f'is consolidated and checked again; if they reply '
-            f'{_APPROVED_AS_IS}, it is accepted as it stands.',
+            f'is written out again with what they agreed, they approve '
+            f'that, and it is checked again; if they reply '
+            f'{_APPROVED_AS_IS}, the plan is accepted as it stands, with '
+            f'no further check.',
         )
         sessions.post_notice(
             session,
@@ -346,15 +476,61 @@ class PlanApproval:
             'accept',
             'Settle the problems above with the planner, in normal '
             'messages. Then send a message that is exactly one of:\n\n'
-            'APPROVED: the planner writes the final plan again, and it is '
-            'checked again.\n\nAPPROVED AS IS: the plan is accepted as it '
-            'stands, with no further check.',
+            'APPROVED: the plan is written out again with what you agreed, '
+            'you approve that, and it is checked again.\n\nAPPROVED AS IS: '
+            'the plan is accepted with no further check: the revised plan '
+            'if that is the last message from the planner, else the '
+            'version just checked.',
         )
         listed = '\n'.join(f'  [{cid}] {claim}' for cid, claim in disputes)
         click.echo(
             f'[plan] {stage.id}: the plan check found {len(disputes)} '
             f'problem(s):\n{listed}\nThey are in the planning session '
             f'with the full reports. Settle them there, then reply '
-            f'APPROVED (consolidated and checked again) or '
+            f'APPROVED (written out, approved and checked again) or '
             f'{_APPROVED_AS_IS} (accepted without another check).'
         )
+
+
+@dataclass(frozen=True)
+class _Rewrite:
+    """
+    A plan the planner wrote out, waiting for the human's approval.
+
+    :param text: The plan.
+    :param reply: The planner's reply to the rewrite turn. An approval
+        of that reply approves *text*, which differs from it only when
+        the plan had to be recovered from an earlier message.
+    """
+
+    text: str
+    reply: str
+
+
+def _accept(
+    versions: PlanVersions,
+    pending: _Rewrite | None,
+    approved: str,
+    *,
+    as_is: bool,
+) -> PlanVersion | None:
+    """
+    The version an approval accepts; ``None`` when it needs a rewrite.
+
+    :param versions: The plan's versions.
+    :param pending: A rewrite waiting for approval, if any.
+    :param approved: The planner's last message before the approval.
+    :param as_is: Whether the human accepted the plan over the last
+        check's disputes.
+    :returns: The version accepted, or ``None`` when *approved* is not
+        a plan and there is no rewrite or checked version it accepts.
+    """
+    if pending is not None and same_text(approved, pending.reply):
+        return versions.add(pending.text, 'rewritten')
+    if not plan_shape_failures(approved):
+        return versions.add(approved, 'approved')
+    if as_is and versions.latest is not None:
+        # "As it stands": the version just checked, never a rewrite
+        # of it that nobody has seen.
+        return versions.latest
+    return None
