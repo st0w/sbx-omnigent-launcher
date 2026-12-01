@@ -652,12 +652,13 @@ class TestLinear(_Base):
 
     def test_later_turns_are_not_redelivered(self) -> None:
         # Only the FIRST turn on a session is a plausible dropped
-        # submit; a later one failing is a real failure. The planner is
-        # driven twice (initial + consolidation), so it proves this.
-        _, sc, _ = self._run(
-            _LINEAR,
-            {'plan': 'P', 'build': 'b', 'review-sec': 'VERDICT: APPROVED'},
-        )
+        # submit; a later one failing is a real failure. An approval of
+        # a message that is not the plan drives the planner twice.
+        sc = FakeSC({'plan': 'P', 'build': 'b', 'review-sec': 'VERDICT: '
+                     'APPROVED'})
+        sc.raw_plan_replies = True
+        _, sc, _ = self._run(_LINEAR, {}, sc=sc, conversation={
+            'plan': [plan_text(2200)]})
         plan_calls = [c for c in sc.sent_calls if c['label'] == 'plan']
         self.assertGreaterEqual(len(plan_calls), 2)
         self.assertEqual(plan_calls[1]['max_resubmits'], 0)
@@ -1817,7 +1818,7 @@ class TestThePlanCheckInsideApproval(_Base):
         _r, sc, _wt, _p = self._go([self._CLEAN])
         notices = '\n'.join(self._notices(sc))
         for step in (
-            'consolidating the final plan',   # after APPROVED
+            'Plan version 1',                 # after APPROVED
             'Checking the plan',              # before the check
             'the plan is final',              # after a clean check
         ):
@@ -7476,34 +7477,17 @@ class TestInteractivePlanning(_Base):
         # for the implementer.
         self.assertNotIn('BINDING CONTRACT', sc.message_for_label('tests'))
 
-    def test_short_ack_recovers_the_real_plan_for_builders(self) -> None:
-        # End to end: the planner answers the consolidation turn with an
-        # acknowledgement instead of re-emitting its design. The
-        # builders must still receive the real DOCUMENT — shipping them
-        # the blurb is what made a live TDD writer refuse to build.
-        plan = '# Design\n' + ('concrete detail. ' * 200)
-        ack = 'The plan is approved and frozen; nothing further needed.'
-        _, sc, _ = self._run(
-            _TDD_FULL,
-            {'plan': 'streamed', 'tests': 't', 'build': 'b'},
-            settled={'plan': ack},
-            conversation={'plan': ['early draft', plan, ack]},
-        )
-        build_msg = sc.message_for_label('build')
-        self.assertIn('concrete detail.', build_msg)
-        self.assertNotIn('approved and frozen', build_msg)
-
-    def test_compliant_consolidation_is_used_verbatim(self) -> None:
-        # The normal path is untouched: a planner that DOES re-emit its
-        # plan has that reply used as-is, not second-guessed.
-        doc = '# Consolidated\n' + ('final detail. ' * 200)
-        _, sc, _ = self._run(
-            _TDD_FULL,
-            {'plan': 'streamed', 'tests': 't', 'build': 'b'},
-            settled={'plan': doc},
-            conversation={'plan': ['early draft', 'notes', doc]},
-        )
-        self.assertIn('final detail.', sc.message_for_label('build'))
+    def test_an_approved_proposal_builds_the_rewrite_approved(self) -> None:
+        # End to end: the human approved a conversational message, so
+        # the planner writes the plan out and the human approves THAT.
+        # The rewrite only acknowledged; the plan is its earlier reply.
+        sc = FakeSC({'plan': 'Shall I go ahead?', 'tests': 't', 'build': 'b'})
+        sc.raw_plan_replies = True
+        _, sc, _ = self._run(_TDD_FULL, {}, sc=sc, conversation={
+            'plan': [plan_text(2200, 'THE DESIGN'), 'Shall I go ahead?'],
+        })
+        self.assertIn('THE DESIGN', sc.message_for_label('build'))
+        self.assertEqual(len(sc.approvals), 2)
 
     def test_interactive_plan_off_skips_approval(self) -> None:
         _, sc, _ = self._run(
@@ -8554,17 +8538,15 @@ class TestTheSecuritySummary(_Base):
 
 
 class TestPlanArtifact(_Base):
-    def test_consolidation_turn_driven_after_approval(self) -> None:
-        # After approval the planner is driven ONE more turn to emit a
-        # clean, consolidated final plan (so the plan of record is a
-        # standalone doc, not the last chat-style reply).
+    def test_an_approved_plan_is_not_rewritten(self) -> None:
+        # The human approved a whole plan: it is the plan as written,
+        # and the planner is driven no second turn to write it again.
         _, sc, _ = self._run(
             _TDD_FULL, {'plan': 'FINAL', 'tests': 't', 'build': 'b'}
         )
         plan_sid = next(s for s, lb in sc._label.items() if lb == 'plan')
-        plan_sends = [m for s, m in sc.sent if s == plan_sid]
-        self.assertEqual(len(plan_sends), 2)  # initial + consolidation
-        self.assertIn('consolidated final', plan_sends[1].lower())
+        self.assertEqual(len([m for s, m in sc.sent if s == plan_sid]), 1)
+        self.assertIn(plan_text(2200, 'FINAL'), sc.message_for_label('build'))
 
     def test_plan_of_record_committed_to_published_branch(self) -> None:
         # The plan of record is written to the SELECTED/published
@@ -8577,40 +8559,6 @@ class TestPlanArtifact(_Base):
         self.assertIn(
             'docs: add plan of record', [m for _, m, _ in wt.commits]
         )
-
-    def test_plan_of_record_is_settled_message_not_streamed(self) -> None:
-        # agy's consolidation reply lags its turn, so the streamed reply
-        # can be a STALE prior message. The plan of record must come
-        # from the SETTLED final message, not the streamed one.
-        _, _sc, wt = self._run(
-            _LINEAR,
-            {'plan': 'STALE', 'build': 'b', 'review-sec': 'VERDICT: APPROVED'},
-            settled={'plan': 'FULL CONSOLIDATED PLAN'},
-        )
-        _assert_plan_committed(
-            self, wt, '/wt/r1/nodes/build', 'docs/plans/demo.md',
-            'FULL CONSOLIDATED PLAN',
-        )
-
-    def test_settled_plan_shared_downstream(self) -> None:
-        # The settled plan (not the stale streamed reply) reaches the
-        # builders as design context.
-        _, sc, _ = self._run(
-            _TDD_FULL,
-            {'plan': 'STALE', 'tests': 't', 'build': 'b'},
-            settled={'plan': 'REAL PLAN'},
-        )
-        build_msg = sc.message_for_label('build')
-        self.assertIn('REAL PLAN', build_msg)
-        self.assertNotIn('STALE', build_msg)
-
-    def test_consolidation_turn_bracketed_by_idle_waits(self) -> None:
-        # The plan session is settled (idle-waited) around the
-        # consolidation turn — before it (so it doesn't race agy's reply
-        # to APPROVED) and after it (so the final message is settled).
-        _, sc, _ = self._run(_LINEAR, dict(_LINEAR_REPLIES))
-        plan_sid = next(s for s, lb in sc._label.items() if lb == 'plan')
-        self.assertGreaterEqual(sc.idle_waits.count(plan_sid), 2)
 
     def test_plan_artifact_path_is_configurable(self) -> None:
         _, _sc, wt = self._run(
@@ -9247,16 +9195,12 @@ class TestPerModule(_Base):
             [sc.label_of(s) for s in sc.approvals], ['m0-plan', 'm1-plan']
         )
 
-    def test_interactive_consolidation_is_per_module(self) -> None:
+    def test_each_module_keeps_its_approved_plan(self) -> None:
         _, sc, _ = self._run(
             _PER_MODULE, {'m0-plan': 'D0', 'm1-plan': 'D1'}
         )
         plan_sid = next(s for s, lb in sc._label.items() if lb == 'm0-plan')
-        sends = [m for s, m in sc.sent if s == plan_sid]
-        self.assertEqual(len(sends), 2)  # initial + consolidation
-        # consolidation asks for THIS module's design, not a chunk list.
-        self.assertIn('[m0]', sends[1])
-        self.assertNotIn('SUBTASKS', sends[1])
+        self.assertEqual(len([m for s, m in sc.sent if s == plan_sid]), 1)
 
 
 class FakeHarvester:
@@ -10139,6 +10083,7 @@ class TestHarnessVersionsAreRecorded(_Base):
             return {**_KNOWN_GOOD, 'agy': agy}
 
         sc = SecondPlanTurnFails(dict(_LINEAR_REPLIES))
+        sc.raw_plan_replies = True  # an approval that needs a rewrite
         _r, _wt, said = self._run_on_vm(versions, sc=sc)
         joined = '\n'.join(said)
         self.assertIn('plan: agy 1.1.17', joined)
@@ -13019,12 +12964,6 @@ class TestCrossModuleContext(_Base):
         )
 
     # ── the consolidation ask ─────────────────────────────────────
-
-    def test_module_consolidation_asks_for_the_block(self) -> None:
-        _, sc, _ = self._run(_PER_MODULE, {'m0-plan': 'D0', 'm1-plan': 'D1'})
-        plan_sid = next(s for s, lb in sc._label.items() if lb == 'm0-plan')
-        sends = [m for s, m in sc.sent if s == plan_sid]
-        self.assertIn('DECISIONS FOR LATER MODULES:', sends[1])
 
     # ── resume ────────────────────────────────────────────────────
 

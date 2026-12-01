@@ -293,17 +293,18 @@ If a pipeline includes a **`planner`**, the plan stage is **interactive by
 default**: the planner posts its design and questions in the Omnigent UI session
 `<name>/plan`, and **nothing downstream runs until a human replies `APPROVED`**
 there, however long that takes (see [the planner VM's own idle
-timeout](docs/PIPELINES.md#interactive-planning)). On approval the planner
-emits a clean consolidated plan
-that's shared with every builder. So **drive a planner pipeline live** — or pass
+timeout](docs/PIPELINES.md#interactive-planning)). The plan you approve is
+shared with every builder exactly as written; when what you approved was not
+the whole plan, the planner writes it out and you approve that first. So
+**drive a planner pipeline live** — or pass
 **`--no-interactive-plan`** to run unattended (single-turn plan, no gate). While
 you plan, the writer VMs pre-warm in the background so the swarm is ready the
 instant you approve (`prewarm: false` turns that off, for a planner that
 usually splits the work into chunks).
 
 The planner's whole session is committed too, as **`docs/plans/<name>-session.md`**
-— every draft, your answers, and the diagrams a consolidated plan would summarize
-away (messages only, never tool output). See
+— every draft, your answers, and the diagrams a final plan might leave out
+(messages only, never tool output). See
 [The planning session record](./docs/PIPELINES.md#the-planning-session-record).
 
 The approved plan is also committed to **`docs/plans/<name>.md`** on the published

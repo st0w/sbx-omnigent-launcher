@@ -143,7 +143,7 @@ class CheckStage:
         )
 
     def run_plan_check(
-        self, check: pipeline.PipelineStage, plan: str
+        self, check: pipeline.PipelineStage, plan: str, *, note: str = ''
     ) -> tuple[str, ...]:
         """
         Drive one plan check on a fresh read-only clone, and record it.
@@ -161,6 +161,9 @@ class CheckStage:
 
         :param check: The check stage.
         :param plan: The plan to check.
+        :param note: Which version of the plan it is, and what changed
+            since the version checked last. It is part of the turn, so
+            the reviews record keeps it with the report.
         :returns: Its disputes; empty when it found none.
         """
         assert check.checks is not None
@@ -175,7 +178,7 @@ class CheckStage:
             check.id, session,
             self._driver.drive(
                 session,
-                self.plan_instruction(check, plan),
+                self.plan_instruction(check, plan, note=note),
                 done=_check_done,
             ),
         )
@@ -319,7 +322,7 @@ class CheckStage:
         )
 
     def plan_instruction(
-        self, stage: pipeline.PipelineStage, plan: str
+        self, stage: pipeline.PipelineStage, plan: str, *, note: str = ''
     ) -> str:
         """
         Frame a plan check's turn: check its facts, build nothing.
@@ -328,7 +331,9 @@ class CheckStage:
         check runs before the plan of record is committed.
 
         :param stage: The stage declaring ``checks: <planner stage>``.
-        :param plan: The consolidated plan the human approved.
+        :param plan: The version of the plan the human approved.
+        :param note: Which version it is, and what changed since the
+            version checked last.
         :returns: The turn text.
         """
         acceptance = (
@@ -344,7 +349,7 @@ class CheckStage:
             f'of the plan is built. A human has approved the plan below, '
             f'pending this check; every later stage will build on it.'
             f'\n\nBrief:\n{self.ctx.config.task}{acceptance}'
-            f'\n\nThe plan ({stage.checks!r}):\n{plan}'
+            f'\n\nThe plan ({stage.checks!r}):\n{plan}{note}'
             f'{_PLAN_CHECK_RULES}{_REVIEW_MOUNT}'
             f'\n\n{_UNATTENDED}\n\n{_DISPOSABLE_VM}'
             + setup_block(self.ctx.config)

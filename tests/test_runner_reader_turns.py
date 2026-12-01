@@ -93,5 +93,29 @@ class TestAPlanner(_TurnsTest):
         self.assertIn('- use UTC', self.told())
 
 
+
+class TestWhatTheApprovedPlanEndsWith(_TurnsTest):
+    """
+    The plan the human approves is kept as written, so its first turn
+    says how it ends. Only a rewrite after the approval used to ask.
+    """
+
+    def test_it_is_told_its_last_message_is_what_is_approved(self) -> None:
+        self.assertIn('make that message the complete plan', self.told())
+
+    def test_a_flat_plan_lists_its_increments(self) -> None:
+        self.assertIn('"SUBTASKS:"', self.told())
+
+    def test_a_module_plan_hands_on_its_decisions(self) -> None:
+        self.progress.start_module(Subtask('m1', 'ingest'), first=True)
+        told = self.told()
+        self.assertIn('DECISIONS FOR LATER MODULES:', told)
+        self.assertNotIn('SUBTASKS:', told)
+
+    def test_an_unattended_planner_is_not_asked(self) -> None:
+        # Unchanged: nothing rewrote an unattended plan either.
+        self.assertNotIn('SUBTASKS:', self.told(interactive=False))
+
+
 if __name__ == '__main__':
     unittest.main()

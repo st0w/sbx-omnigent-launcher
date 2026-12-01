@@ -275,7 +275,7 @@ def select_plan_of_record(
     consolidated: str | None,
     replies: list[str],
     approved: str | None = None,
-) -> str | None:
+) -> str:
     """
     Pick the planner's real design document, not an acknowledgement.
 
@@ -317,7 +317,7 @@ def select_plan_of_record(
         indistinguishable from one that does, and the run continued
         into eight agents' worth of work either way.
     """
-    if not plan_shape_failures(consolidated):
+    if consolidated is not None and not plan_shape_failures(consolidated):
         return consolidated  # the turn complied
     # Latest, not longest: a post-Q&A revision supersedes the first
     # draft and is often SHORTER, so picking the longest resurrects a

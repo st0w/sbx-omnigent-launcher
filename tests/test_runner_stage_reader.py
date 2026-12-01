@@ -113,9 +113,7 @@ class TestAnApprovedPlan(_ReaderTest):
 
     def test_the_approved_plan_is_the_plan_of_record(self) -> None:
         self.run_stage()
-        self.plan.await_approval.assert_called_once_with(
-            's-plan', 'first reply', _PLAN
-        )
+        self.plan.await_approval.assert_called_once_with('s-plan', _PLAN)
         self.assertEqual(self.progress.plan_of_record, _PLAN_TEXT)
         self.assertEqual(self.ctx.nodes['plan'].output, _PLAN_TEXT)
 

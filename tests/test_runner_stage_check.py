@@ -235,6 +235,12 @@ class TestTheTurns(_CheckTest):
         self.assertIn('CHECK THE PLAN', turn)
         self.assertIn("The plan ('plan'):\n# The plan", turn)
 
+    def test_its_version_and_changes_follow_the_plan(self) -> None:
+        turn = self.checks().plan_instruction(
+            _PLAN_CHECK, '# The plan', note='\n\nVERSION 2 CHANGES'
+        )
+        self.assertIn('# The plan\n\nVERSION 2 CHANGES', turn)
+
 
 
 class TestThePlanCheckTurn(_CheckTest):

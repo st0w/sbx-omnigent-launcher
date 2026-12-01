@@ -1,4 +1,11 @@
-"""What an approved planner is told to write as the plan of record."""
+"""What a planner's plan must contain, and how to have it written out.
+
+What the plan ends with (a module's decisions for later modules, or the
+increments of a flat plan) is asked for in the planner's first turn, so
+the plan the human approves already holds it. It used to be asked for
+only in a rewrite after the approval, which nobody saw; an approval of
+a whole plan now keeps that plan as written, with no rewrite.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +14,12 @@ from sbx_omnigent.pipeline import Subtask
 
 def consolidation_instruction(module: Subtask | None) -> str:
     """
-    Ask the approved planner for a standalone plan of record.
+    Ask the planner to write the whole plan out after an approval.
 
-    The back-and-forth of planning leaves the last message reading like
-    a chat reply, so the planner is driven one more turn to write the
-    whole plan as one document. The up-front planner also lists the
-    increments to build; a campaign's per-module planner designs its
-    own module only, because the human supplied the module list.
+    Driven only when the human approved a message that is not the whole
+    plan, such as a list of changes. The rewrite is shown to the human,
+    who approves it before anything checks it. It ends as the plan
+    always must: see :func:`plan_ending`.
 
     :param module: The module being planned in a campaign, or ``None``
         for the up-front planner.
@@ -37,15 +43,32 @@ def consolidation_instruction(module: Subtask | None) -> str:
         'that dropped a diagram is a worse one.'
     )
     if module is not None:
-        # Per-module planner: consolidate THIS module's design only.
-        # The module list is human-supplied, so no SUBTASKS block —
-        # the design plus its work breakdown becomes the module's
-        # tests (the TDD writer turns it into the failing suite).
         return base + (
             f'\n\nScope: this is module [{module.id}] — {module.title}. '
             'Design ONLY this module, treating the artifacts from '
             'prior modules already in your worktree as frozen, fixed '
-            'contracts. Include a concrete work breakdown with '
+            'contracts.'
+        ) + plan_ending(module)
+    return base + plan_ending(None)
+
+
+def plan_ending(module: Subtask | None) -> str:
+    """
+    What a plan must end with, for the builders and later modules.
+
+    A campaign's per-module planner designs its own module only, because
+    the human supplied the module list: its plan ends with a work
+    breakdown the test writer turns into the failing suite, and the
+    decisions that bind later modules. The up-front planner ends with
+    the increments to build.
+
+    :param module: The module being planned in a campaign, or ``None``
+        for the up-front planner.
+    :returns: The requirement, starting with a blank line.
+    """
+    if module is not None:
+        return (
+            '\n\nInclude a concrete work breakdown with '
             'mechanically verifiable done-criteria the test writer '
             'can turn directly into a failing test suite.'
             '\n\nFinally, if this module settled anything that '
@@ -58,7 +81,7 @@ def consolidation_instruction(module: Subtask | None) -> str:
             'can act on it. Omit the block entirely if this module '
             'settled nothing that binds later work.'
         )
-    return base + (
+    return (
         '\n\nThen, as the FINAL section, output an ordered '
         'implementation plan under a line reading exactly '
         '"SUBTASKS:" — one line per independently-buildable increment, '

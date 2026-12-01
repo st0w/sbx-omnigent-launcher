@@ -12,6 +12,7 @@ from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.progress import RunProgress
+from sbx_omnigent.runner.prompts.plans import plan_ending
 from sbx_omnigent.runner.stage_kinds import is_planner
 
 
@@ -66,10 +67,14 @@ class ReaderTurns:
         Describes the feature to PLAN rather than telling the agent to
         build it, so the concrete instruction agrees with the plan-only
         role prompt: design in prose, implement nothing, write nothing.
-        Kept deliberately terse — the ``planner`` template carries the
-        full role rules, and the per-turn text must stay under agy's
-        paste cap (:data:`_AGY_PASTE_SAFE_MAX`) so the planner turn
-        renders inline instead of collapsing into a placeholder.
+        Kept terse: the ``planner`` template carries the full role
+        rules.
+
+        With a human in the session, the turn also says what the plan
+        must end with (:func:`plan_ending`). What the human approves is
+        the planner's last message, kept as written, so it has to hold
+        that ending already; it used to be asked for only in a rewrite
+        after the approval.
 
         :param stage: The planner stage.
         :returns: The turn text.
@@ -144,7 +149,11 @@ class ReaderTurns:
             instr += (
                 '\n\nA human reviewer is in this session and answers your '
                 'questions — ask what you need, then invite them to reply '
-                '"APPROVED" to release the plan.'
+                '"APPROVED" to release the plan. What they approve is your '
+                'last message, kept exactly as written: when you invite '
+                'the approval, make that message the complete plan, '
+                'ending as follows.'
+                + plan_ending(self._progress.active_subtask)
             )
         ctx = self._briefing.reader_context(stage)
         if ctx:
