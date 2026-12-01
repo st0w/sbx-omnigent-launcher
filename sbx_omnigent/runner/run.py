@@ -33,6 +33,7 @@ Node kinds (derived from a stage):
 from __future__ import annotations
 
 import contextlib
+import functools
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -65,6 +66,7 @@ from sbx_omnigent.runner.harness_record import HarnessRecord
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.limits import (
     _DEFAULT_MAX_ROUNDS,
+    _DEFAULT_TURN_TIMEOUT_S,
     _MAX_PARALLEL_NODES,
 )
 from sbx_omnigent.runner.parallel import ParallelNodes
@@ -157,7 +159,7 @@ class PipelineRunner:
         agent_ids: dict[str, str],
         publish_repo: str | None = None,
         max_review_rounds: int = _DEFAULT_MAX_ROUNDS,
-        turn_timeout: float = 1800.0,
+        turn_timeout: float = _DEFAULT_TURN_TIMEOUT_S,
         keep: bool = False,
         interactive_plan: bool = True,
         resume: bool = False,
@@ -748,13 +750,13 @@ class PipelineRunner:
 
     def _exec_stage(self, stage: pipeline.PipelineStage) -> None:
         if stage.parallel:
-            # `sub=sub` binds each node NOW; a bare closure over the
-            # loop variable would hand every thread the last node.
+            # partial binds each node NOW; a bare closure over the loop
+            # variable would hand every thread the last node.
             try:
                 self._parallel(
                     stage.id,
                     [
-                        (sub.id, lambda sub=sub: self._exec_stage(sub))
+                        (sub.id, functools.partial(self._exec_stage, sub))
                         for sub in stage.parallel
                     ],
                 )

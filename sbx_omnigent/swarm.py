@@ -48,6 +48,7 @@ from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
     SwarmSessionError,
     SwarmTurnResult,
+    _item_message_text,
 )
 from sbx_omnigent.worktrees import WorktreeManager
 
@@ -208,14 +209,8 @@ def last_assistant_text(client: SwarmSessionClient, session_id: str) -> str:
     for item in client.read_items(session_id, tail=12):
         if item.get('type') != 'message' or item.get('role') != 'assistant':
             continue
-        parts: list[str] = []
-        for block in item.get('content') or []:
-            if isinstance(block, dict):
-                text = block.get('text') or block.get('output_text')
-                if isinstance(text, str) and text:
-                    parts.append(text)
-        if parts:
-            texts.append('\n'.join(parts))
+        if text := _item_message_text(item):
+            texts.append(text)
     return texts[-1] if texts else ''
 
 

@@ -5,6 +5,10 @@ from __future__ import annotations
 #: Default max review rounds before a gate gives up (blocked).
 _DEFAULT_MAX_ROUNDS = 3
 
+#: Seconds one agent turn may take when neither ``--turn-timeout`` nor
+#: the pipeline's ``turn_timeout`` says.
+_DEFAULT_TURN_TIMEOUT_S = 1800.0
+
 #: How many times a review that produced NO verdict is re-run before
 #: its silence is finally treated as blocking. Cheap compared to the
 #: alternative: a spurious loop-back costs a coder turn AND a full

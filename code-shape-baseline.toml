@@ -8,8 +8,8 @@
 "sbx_omnigent/entrypoint.py" = 1206
 "sbx_omnigent/launcher.py" = 1562
 "sbx_omnigent/pipeline.py" = 1968
-"sbx_omnigent/swarm.py" = 1715
-"sbx_omnigent/swarm_session.py" = 2557
+"sbx_omnigent/swarm.py" = 1710
+"sbx_omnigent/swarm_session.py" = 2553
 "sbx_omnigent/worktrees.py" = 2456
 "tests/test_agy.py" = 1302
 "tests/test_pipeline.py" = 1781

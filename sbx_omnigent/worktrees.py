@@ -1316,7 +1316,7 @@ class WorktreeManager:
                 run_id, node_id, ancestor=from_node
             )
         )
-        if stale:
+        if stale and from_node is not None:
             # The node's own branch PREDATES its seed, so inheriting it
             # would drop everything the seed carries — for a competing
             # writer, the frozen test suite it is supposed to be held

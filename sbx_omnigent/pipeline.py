@@ -611,7 +611,7 @@ def _parse_stage(raw: object, *, index: int) -> PipelineStage:
     needs = _str_tuple(entry.get('needs', []))
     if needs is None:
         raise PipelineError(f'stage {sid!r}: needs must be a name or list')
-
+    scans, scan_effort = _parse_scan_keys(entry, sid)
     return PipelineStage(
         id=sid,
         run=run,
@@ -626,20 +626,20 @@ def _parse_stage(raw: object, *, index: int) -> PipelineStage:
             entry.get('verifies'), f'stage {sid!r} verifies'
         ),
         checks=_opt_str(entry.get('checks'), f'stage {sid!r} checks'),
-        **_parse_scan_keys(entry, sid),
+        scans=scans,
+        scan_effort=scan_effort,
     )
 
 
 def _parse_scan_keys(
     entry: dict[str, object], sid: str
-) -> dict[str, str | None]:
+) -> tuple[str | None, str | None]:
     """
     Parse a stage's ``scans`` and ``scan_effort``.
 
     :param entry: The stage mapping.
     :param sid: The stage id, for errors.
-    :returns: ``{'scans': ..., 'scan_effort': ...}``; the effort is
-        ``medium`` for a scan when unset, ``None`` for any other stage.
+    :returns: ``(scans, scan_effort)``; effort defaults to medium.
     :raises PipelineError: On an unknown tier, or a tier without a scan.
     """
     scans = _opt_str(entry.get('scans'), f'stage {sid!r} scans')
@@ -655,7 +655,7 @@ def _parse_scan_keys(
         )
     if scans is not None and effort is None:
         effort = 'medium'
-    return {'scans': scans, 'scan_effort': effort}
+    return scans, effort
 
 
 def _parse_publish(raw: object) -> PublishSpec:
