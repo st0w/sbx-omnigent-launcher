@@ -47,7 +47,7 @@ from omnigent.server.managed_hosts import (
     _parse_host_config,
 )
 
-from sbx_omnigent import agy, claude, egress, image, pipeline
+from sbx_omnigent import agy, claude, egress, image
 from sbx_omnigent._compat import load_agy_bridge
 from sbx_omnigent.defaults import (
     DEFAULT_EGRESS_ALLOW,
@@ -55,6 +55,12 @@ from sbx_omnigent.defaults import (
     SBX_BUNDLE_GAP_HOSTS,
 )
 from sbx_omnigent.launcher import DEFAULT_PROVISION_STAGGER_S, SbxLauncher
+from sbx_omnigent.server_pipeline import (
+    ensure_pipeline_image,
+    extract_pipeline_flag,
+    pipeline_agent_image,
+    register_pipeline_agents,
+)
 
 #: sbx sandboxes persist (create/stop with no platform lifetime cap),
 #: so keep the launch token comfortably long-lived; it must outlive
@@ -69,20 +75,6 @@ _BUILTIN_AGENT_DIRS_ENV = 'OMNIGENT_BUILTIN_AGENT_DIRS'
 #: Opt-out: any non-empty value skips auto-registering the bundled swarm
 #: agents (for users who want only the microVM provider).
 _NO_SWARM_AGENTS_ENV = 'OMNI_SBX_NO_SWARM_AGENTS'
-
-#: Where a ``--pipeline`` config materializes its per-agent bundle dirs.
-#: Under the user's home so the server can read them for its process
-#: lifetime; replaced in place on each run of a given pipeline.
-_PIPELINE_AGENTS_ROOT = Path.home() / '.sbx-swarm' / 'pipeline-agents'
-
-#: The ``--pipeline`` file's image (``image:``, #38), set before the
-#: server parses its sandbox config so that parse can boot agents from
-#: it: the template name, and the base it is built from.
-_PIPELINE_IMAGE_ENV = 'OMNI_SBX_PIPELINE_IMAGE'
-#: The ``--pipeline`` file itself, so the sandbox config parse can build
-#: its image when it is missing.
-_PIPELINE_PATH_ENV = 'OMNI_SBX_PIPELINE_PATH'
-_PIPELINE_IMAGE_BASE_ENV = 'OMNI_SBX_PIPELINE_IMAGE_BASE'
 
 
 def _as_int(value: object, field: str) -> int | None:
@@ -555,128 +547,6 @@ def _publish_egress_policy(
         ) from exc
 
 
-def _pipeline_agent_image(configured: str) -> str:
-    """
-    The image agents boot: the ``--pipeline`` file's, else the config's.
-
-    A pipeline's ``image:`` is its toolchain, built from a host image;
-    Omnigent's host inside it must match this server, so a base other
-    than ``sandbox.sbx.image`` is pointed out. Advises only.
-
-    :param configured: ``sandbox.sbx.image``, or its default.
-    :returns: The template name every agent sandbox boots.
-    """
-    tag = os.environ.get(_PIPELINE_IMAGE_ENV)
-    if not tag:
-        return configured
-    base = os.environ.get(_PIPELINE_IMAGE_BASE_ENV, '')
-    if base != configured:
-        print(
-            f"[sbx-omnigent] NOTE: the pipeline's image.from ({base}) is "
-            f"not 'sandbox.sbx.image' ({configured}). Agents boot the "
-            f'pipeline image, so their Omnigent host is the one in '
-            f'{base}; it must match this server.',
-            file=sys.stderr,
-        )
-    return tag
-
-
-#: The background thread that builds a missing pipeline image.
-_IMAGE_BUILD_THREAD = 'sbx-omnigent-image-build'
-
-
-def _ensure_pipeline_image(
-    egress_allow: tuple[str, ...], worktree_root: str | None
-) -> None:
-    """
-    Start building the ``--pipeline`` file's image if it is missing.
-
-    Every agent sandbox boots it with ``--pull never``, so until it
-    exists no session can launch. Live, on a fresh recipe every session
-    failed ("image ... is not cached locally") until a runner happened
-    to build it, and a session whose launch failed kept failing after.
-
-    The build runs in a background thread so the server starts at once:
-    a session booting the image waits for it (the launcher waits on the
-    build lock), and a runner that finds it missing waits for this build
-    instead of starting another. When another process already holds the
-    lock, it is the builder, and nothing is started here. A failed build
-    is printed, recorded for the sessions waiting on it, and does not
-    stop the server.
-
-    :param egress_allow: Hosts the build may reach: the per-VM list.
-    :param worktree_root: ``sbx.worktree_root``, where the build lock
-        lives; ``None`` builds nothing.
-    :raises ValueError: If the pipeline file cannot be read.
-    """
-    path = os.environ.get(_PIPELINE_PATH_ENV)
-    if not path or not os.environ.get(_PIPELINE_IMAGE_ENV):
-        return
-    try:
-        config = pipeline.load_pipeline(path)
-    except pipeline.PipelineError as exc:
-        raise ValueError(f'pipeline error: {exc}') from exc
-    tag = pipeline.image_tag(config)
-    spec = config.image
-    if tag is None or spec is None or worktree_root is None:
-        return
-    held = image.try_build_lock(worktree_root)
-    if held is None:
-        print(
-            f'[sbx-omnigent] the pipeline image {tag} is being built by '
-            f'another process; sessions wait for it.',
-            file=sys.stderr,
-        )
-        return
-    try:
-        built = image.image_built(tag)
-    except image.ImageError as exc:
-        image.release_build_lock(held)
-        print(
-            f'[sbx-omnigent] could not check for the pipeline image {tag}: '
-            f'{exc}',
-            file=sys.stderr,
-        )
-        return
-    if built:
-        image.release_build_lock(held)
-        return
-    print(
-        f'[sbx-omnigent] building the pipeline image {tag} from {spec.base} '
-        f'in the background (often 10-20 minutes, once per recipe). The '
-        f'server is up; sessions that boot the image wait for it.',
-        file=sys.stderr,
-    )
-
-    def build() -> None:
-        try:
-            image.ensure_image(
-                tag=tag,
-                spec=spec,
-                name=image.build_box_name(config.name),
-                egress=egress_allow,
-                worktree_root=worktree_root,
-                held=held,
-            )
-        except image.ImageError as exc:
-            print(
-                f'[sbx-omnigent] could not build the pipeline image {tag}: '
-                f'{exc}',
-                file=sys.stderr,
-            )
-            return
-        print(
-            f'[sbx-omnigent] built the pipeline image {tag}', file=sys.stderr
-        )
-
-    # A daemon, so stopping the server never waits on a build. A build
-    # cut short leaves its build sandbox behind, and the next start
-    # builds again.
-    threading.Thread(
-        target=build, name=_IMAGE_BUILD_THREAD, daemon=True
-    ).start()
-
-
 #: How long the server waits for a harvester's first refresh before it
 #: warns that agy sessions will not sign in.
 _FIRST_REFRESH_S = 180.0
@@ -839,7 +709,7 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
         raise ValueError(
             "server config 'sandbox.sbx.image' must be a non-empty string"
         )
-    agent_image = _pipeline_agent_image(configured_image)
+    agent_image = pipeline_agent_image(configured_image)
 
     profile = sbx.get('profile')
     if profile is not None and not isinstance(profile, str):
@@ -885,7 +755,7 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
 
     host_config = _parse_host_config(raw)
     warn_on_inert_providers(host_config)
-    _ensure_pipeline_image(egress_allow, worktree_root)
+    ensure_pipeline_image(egress_allow, worktree_root)
     _AGY_HARVESTER.ensure(agy_enabled)
     if worktree_root is not None:
         _publish_egress_policy(worktree_root, egress_allow)
@@ -1101,77 +971,6 @@ def _append_builtin_agent_dirs(dirs: list[str]) -> None:
     os.environ[_BUILTIN_AGENT_DIRS_ENV] = os.pathsep.join(merged)
 
 
-def _extract_pipeline_flag(
-    argv: list[str],
-) -> tuple[list[str], str | None]:
-    """
-    Pull ``--pipeline PATH`` (``-P PATH`` / ``--pipeline=PATH``) out.
-
-    The flag is ours, not Omnigent's, so it must be stripped before the
-    stock CLI parses the rest.
-
-    :param argv: Process args without ``argv[0]``.
-    :returns: ``(cleaned_argv, pipeline_path_or_None)``; last wins.
-    :raises SystemExit: When the flag is given with no path argument.
-    """
-    cleaned: list[str] = []
-    pipeline: str | None = None
-    i = 0
-    while i < len(argv):
-        tok = argv[i]
-        if tok in ('--pipeline', '-P'):
-            if i + 1 >= len(argv):
-                raise SystemExit(f'{tok} requires a path argument')
-            pipeline = argv[i + 1]
-            i += 2
-            continue
-        if tok.startswith('--pipeline='):
-            pipeline = tok.split('=', 1)[1]
-            i += 1
-            continue
-        cleaned.append(tok)
-        i += 1
-    return cleaned, pipeline
-
-
-def register_pipeline_agents(pipeline_path: str) -> dict[str, str]:
-    """
-    Materialize + register a pipeline's agents for server startup.
-
-    Loads the ``pipeline.yaml``, writes each declared agent to a
-    namespaced bundle dir under :data:`_PIPELINE_AGENTS_ROOT`, and
-    appends those dirs to the builtin-agent env so the server registers
-    them (deterministic ids) at app creation — the only way a managed,
-    model-pinnable pipeline agent reaches the server. A pipeline with an
-    ``image:`` also names its image for the sandbox config parse, so
-    every agent boots it (#38).
-
-    :param pipeline_path: Path to the pipeline file.
-    :returns: ``{agent_name: namespaced_spec_name}``.
-    :raises SystemExit: On a load/materialize error (fail loud at
-        startup, pointing at the config).
-    """
-    try:
-        config = pipeline.load_pipeline(pipeline_path)
-        dest = _PIPELINE_AGENTS_ROOT / config.name
-        mapping = pipeline.materialize_agents(config, dest)
-    except pipeline.PipelineError as exc:
-        raise SystemExit(f'pipeline error: {exc}') from exc
-    tag = pipeline.image_tag(config)
-    if tag is not None and config.image is not None:
-        os.environ[_PIPELINE_IMAGE_ENV] = tag
-        os.environ[_PIPELINE_IMAGE_BASE_ENV] = config.image.base
-        os.environ[_PIPELINE_PATH_ENV] = os.path.abspath(pipeline_path)
-    else:
-        os.environ.pop(_PIPELINE_IMAGE_ENV, None)
-        os.environ.pop(_PIPELINE_IMAGE_BASE_ENV, None)
-        os.environ.pop(_PIPELINE_PATH_ENV, None)
-    _append_builtin_agent_dirs(
-        sorted(str(dest / spec) for spec in mapping.values())
-    )
-    return mapping
-
-
 def main() -> None:
     """
     Register the ``sbx`` provider + agents, then run the CLI.
@@ -1191,11 +990,13 @@ def main() -> None:
     """
     install_sbx_provider()
     register_bundled_agents()
-    argv, pipeline_path = _extract_pipeline_flag(sys.argv[1:])
+    argv, pipeline_path = extract_pipeline_flag(sys.argv[1:])
     if pipeline_path is not None:
         if 'server' not in argv:
             raise SystemExit('--pipeline is only valid with `server`')
-        register_pipeline_agents(pipeline_path)
+        register_pipeline_agents(
+            pipeline_path, register_dirs=_append_builtin_agent_dirs
+        )
     sys.argv = [sys.argv[0], *argv]
     if 'server' in sys.argv[1:]:
         warn_on_global_allow_rules()

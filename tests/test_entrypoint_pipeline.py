@@ -19,6 +19,7 @@ from omnigent.spec import parse
 
 from sbx_omnigent import entrypoint as E
 from sbx_omnigent import image, pipeline
+from sbx_omnigent import server_pipeline as SP
 
 _PIPE = (
     'name: p\n'
@@ -29,37 +30,41 @@ _PIPE = (
 )
 
 
+#: How the server registers agent directories, as main() passes it.
+REGISTER = E._append_builtin_agent_dirs
+
+
 class TestExtractPipelineFlag(unittest.TestCase):
     def test_long_flag(self) -> None:
-        argv, p = E._extract_pipeline_flag(['server', '--pipeline', 'x.yaml'])
+        argv, p = SP.extract_pipeline_flag(['server', '--pipeline', 'x.yaml'])
         self.assertEqual(argv, ['server'])
         self.assertEqual(p, 'x.yaml')
 
     def test_short_flag(self) -> None:
-        argv, p = E._extract_pipeline_flag(['server', '-P', 'y.yaml'])
+        argv, p = SP.extract_pipeline_flag(['server', '-P', 'y.yaml'])
         self.assertEqual((argv, p), (['server'], 'y.yaml'))
 
     def test_equals_form(self) -> None:
-        argv, p = E._extract_pipeline_flag(['server', '--pipeline=z.yaml'])
+        argv, p = SP.extract_pipeline_flag(['server', '--pipeline=z.yaml'])
         self.assertEqual((argv, p), (['server'], 'z.yaml'))
 
     def test_absent(self) -> None:
-        argv, p = E._extract_pipeline_flag(['server', '-c', 'cfg.yaml'])
+        argv, p = SP.extract_pipeline_flag(['server', '-c', 'cfg.yaml'])
         self.assertEqual(argv, ['server', '-c', 'cfg.yaml'])
         self.assertIsNone(p)
 
     def test_missing_value_raises(self) -> None:
         with self.assertRaises(SystemExit):
-            E._extract_pipeline_flag(['server', '--pipeline'])
+            SP.extract_pipeline_flag(['server', '--pipeline'])
 
     def test_last_occurrence_wins(self) -> None:
-        _, p = E._extract_pipeline_flag(
+        _, p = SP.extract_pipeline_flag(
             ['--pipeline', 'a.yaml', '--pipeline', 'b.yaml']
         )
         self.assertEqual(p, 'b.yaml')
 
     def test_strips_only_the_flag(self) -> None:
-        argv, _ = E._extract_pipeline_flag(
+        argv, _ = SP.extract_pipeline_flag(
             ['server', '-c', 'cfg.yaml', '--pipeline', 'p.yaml', '--port', '9']
         )
         self.assertEqual(argv, ['server', '-c', 'cfg.yaml', '--port', '9'])
@@ -76,10 +81,12 @@ class TestRegisterPipelineAgents(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def test_materializes_and_appends_env(self) -> None:
-        with mock.patch.object(E, '_PIPELINE_AGENTS_ROOT', self.dest), \
+        with mock.patch.object(SP, '_PIPELINE_AGENTS_ROOT', self.dest), \
                 mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(E._BUILTIN_AGENT_DIRS_ENV, None)
-            mapping = E.register_pipeline_agents(str(self.pipe))
+            mapping = SP.register_pipeline_agents(
+                str(self.pipe), register_dirs=REGISTER
+            )
             env = os.environ[E._BUILTIN_AGENT_DIRS_ENV].split(os.pathsep)
         self.assertEqual(set(mapping), {'build', 'sec'})
         for spec in mapping.values():
@@ -90,9 +97,9 @@ class TestRegisterPipelineAgents(unittest.TestCase):
     def test_bad_pipeline_exits(self) -> None:
         bad = self.root / 'bad.yaml'
         bad.write_text('agents: {}\n', encoding='utf-8')  # no repo
-        with mock.patch.object(E, '_PIPELINE_AGENTS_ROOT', self.dest):
+        with mock.patch.object(SP, '_PIPELINE_AGENTS_ROOT', self.dest):
             with self.assertRaises(SystemExit):
-                E.register_pipeline_agents(str(bad))
+                SP.register_pipeline_agents(str(bad), register_dirs=REGISTER)
 
 
 _IMAGE_BLOCK = (
@@ -114,13 +121,13 @@ class _PipelineImageBase(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         for name in (
-            E._PIPELINE_IMAGE_ENV,
-            E._PIPELINE_IMAGE_BASE_ENV,
-            E._PIPELINE_PATH_ENV,
+            SP._PIPELINE_IMAGE_ENV,
+            SP._PIPELINE_IMAGE_BASE_ENV,
+            SP._PIPELINE_PATH_ENV,
         ):
             os.environ.pop(name, None)
         agents = mock.patch.object(
-            E, '_PIPELINE_AGENTS_ROOT', self.root / 'agents'
+            SP, '_PIPELINE_AGENTS_ROOT', self.root / 'agents'
         )
         agents.start()
         self.addCleanup(agents.stop)
@@ -133,7 +140,7 @@ class _PipelineImageBase(unittest.TestCase):
     def _register(self, text: str) -> pipeline.PipelineConfig:
         path = self.root / 'pipeline.yaml'
         path.write_text(text, encoding='utf-8')
-        E.register_pipeline_agents(str(path))
+        SP.register_pipeline_agents(str(path), register_dirs=REGISTER)
         return pipeline.load_pipeline(str(path))
 
 
@@ -246,7 +253,7 @@ class TestTheServerBuildsThePipelineImage(_PipelineImageBase):
 
     def _join_builder(self) -> None:
         for thread in threading.enumerate():
-            if thread.name == E._IMAGE_BUILD_THREAD:
+            if thread.name == SP._IMAGE_BUILD_THREAD:
                 thread.join(10)
 
     def test_the_server_starts_before_the_build_ends(self) -> None:

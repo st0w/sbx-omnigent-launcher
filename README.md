@@ -72,7 +72,8 @@ Three pieces:
    auto-registers the bundled swarm agents by appending the packaged `agents/`
    dirs to `OMNIGENT_BUILTIN_AGENT_DIRS` (opt-out with `OMNI_SBX_NO_SWARM_AGENTS=1`);
    and (c) when passed **`--pipeline pipeline.yaml`**, materializes and registers
-   that pipeline's per-agent bundles before the server starts. Then it calls
+   that pipeline's per-agent bundles before the server starts
+   (`server_pipeline.py`). Then it calls
    Omnigent's normal CLI. You run `omni-sbx server ...` in place of `omni server
    ...`.
 
@@ -1187,6 +1188,7 @@ sbx-omnigent-launcher/
     ├── __init__.py
     ├── launcher.py           # SbxLauncher: sbx transport + worktree mounting
     ├── entrypoint.py         # provider wrap + agent auto-register + `omni-sbx`
+    ├── server_pipeline.py    # what `omni-sbx server --pipeline` does at startup
     ├── pipeline.py           # pipeline.yaml parser, templates, agent materialization
     ├── runner/               # the pipeline runner and `omni-sbx-pipeline`:
     │                         #   run.py (PipelineRunner, the DAG executor),
