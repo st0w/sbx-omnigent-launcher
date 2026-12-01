@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sbx_omnigent.runner.prompts.plan_of_record import FOR_TRIAGE, plan_block
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 
 
@@ -120,6 +121,7 @@ def blocking_block(
 def verify_instruction(
     pending: list[tuple[ReviewRecord, int, str]],
     reports: list[tuple[ReviewRecord, str]] | None = None,
+    plan: str | None = None,
 ) -> str:
     """
     Ask for a conclusion on each raised finding, against the tree.
@@ -136,9 +138,13 @@ def verify_instruction(
 
     :param pending: ``(record, index, text)`` in presentation order.
     :param reports: ``(record, report)`` for each BLOCKING vote.
+    :param plan: The approved plan of record, or ``None``. A finding
+        against what it settled is ``decided``.
     :returns: The turn's instruction.
     """
     parts: list[str] = []
+    if block := plan_block(plan, FOR_TRIAGE):
+        parts.append(block.lstrip())
     if pending:
         parts.append(findings_block(pending))
     if reports:

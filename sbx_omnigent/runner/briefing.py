@@ -13,6 +13,7 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.environment import setup_block
 from sbx_omnigent.runner.prompts.writer import _DISPOSABLE_VM, _UNATTENDED
+from sbx_omnigent.runner.stage_kinds import planner_node_id
 
 
 class Briefing:
@@ -148,6 +149,25 @@ class Briefing:
             f'{block}\n\n{_UNATTENDED}\n\n{_DISPOSABLE_VM}'
             + setup_block(self.ctx.config)
         )
+
+    def approved_plan(self) -> str | None:
+        """
+        The plan of record the active work was built from.
+
+        A writer receives it as the design of the planner it needs.
+        Reviewers, the judge and the verifier need no planner, so they
+        are handed it from here.
+
+        :returns: The active module's own approved plan in a per-module
+            campaign, the run's plan of record otherwise, or ``None``
+            when there is none.
+        """
+        module = self._progress.active_subtask
+        if module is not None and self.ctx.config.subtasks:
+            node_id = planner_node_id(self.ctx.config, module)
+            node = self.ctx.nodes.get(node_id) if node_id else None
+            return node.output if node is not None else None
+        return self._progress.plan_of_record
 
     def reader_context(self, stage: pipeline.PipelineStage) -> str:
         """

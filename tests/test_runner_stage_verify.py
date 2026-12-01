@@ -17,6 +17,10 @@ from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
     DISPOSITION_FILED,
 )
+from sbx_omnigent.runner.prompts.plan_of_record import (
+    FOR_TRIAGE,
+    plan_block,
+)
 from sbx_omnigent.runner.prompts.triage import verify_instruction
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
@@ -90,6 +94,23 @@ class TestTheInstruction(unittest.TestCase):
         self.assertIn('`DISPOSITIONS:`', instruction)
         self.assertIn('skips pagination', instruction)
 
+    def test_the_plan_comes_first_and_settles_a_finding(self) -> None:
+        # A finding against what the plan settled is `decided`, and the
+        # plan is not committed in the verifier's mount yet.
+        instruction = verify_instruction(
+            self.triage.pending_findings(), plan='Ports are u16.',
+        )
+        self.assertTrue(instruction.startswith('--- The approved plan'))
+        self.assertIn('Ports are u16.', instruction)
+        self.assertIn(FOR_TRIAGE, instruction)
+
+    def test_without_a_plan_nothing_is_said_of_one(self) -> None:
+        instruction = verify_instruction(self.triage.pending_findings())
+        self.assertNotIn(FOR_TRIAGE, instruction)
+
+    def test_a_blank_plan_is_no_plan(self) -> None:
+        self.assertEqual(plan_block('  \n', FOR_TRIAGE), '')
+
     def test_reports_alone_ask_only_about_the_reports(self) -> None:
         instruction = verify_instruction(
             [], self.triage.pending_blocking_reports(),
@@ -115,11 +136,14 @@ class _StageTest(unittest.TestCase):
         self.driver = mock.Mock()
         self.driver.create.return_value = 's-triage'
         self.driver.drive.return_value = ''
+        self.briefing = mock.Mock()
+        self.briefing.approved_plan.return_value = None
 
     def run_stage(self) -> None:
-        VerifyStage(self.ctx, triage=self.triage, driver=self.driver).run(
-            _STAGE
-        )
+        VerifyStage(
+            self.ctx, triage=self.triage, driver=self.driver,
+            briefing=self.briefing,
+        ).run(_STAGE)
 
 
 class TestNothingToCheck(_StageTest):
@@ -147,6 +171,11 @@ class TestTheVerifiersTurn(_StageTest):
         self.driver.create.assert_called_once_with(
             'sec', '/w/triage', 'ro', 'triage',
         )
+
+    def test_it_is_given_the_approved_plan(self) -> None:
+        self.briefing.approved_plan.return_value = 'Ports are u16.'
+        self.run_stage()
+        self.assertIn('Ports are u16.', self.driver.drive.call_args.args[1])
 
     def test_it_is_recorded_as_a_verify_node(self) -> None:
         self.driver.drive.return_value = 'reply'

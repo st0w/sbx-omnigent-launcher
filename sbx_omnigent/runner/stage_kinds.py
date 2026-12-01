@@ -97,6 +97,26 @@ def is_planner(
     return _uses_template(stage, config, 'planner')
 
 
+def planner_node_id(
+    config: pipeline.PipelineConfig, module: pipeline.Subtask | None
+) -> str | None:
+    """
+    The node a module's planner ran as, else the run's planner.
+
+    :param config: The parsed pipeline.
+    :param module: The module, or ``None`` outside a campaign.
+    :returns: ``<module>-<stage>`` in a per-module campaign, the
+        planner stage's id otherwise, or ``None`` with no planner.
+    """
+    for stage in config.stages:
+        if not is_planner(stage, config):
+            continue
+        if module is not None and config.subtasks:
+            return f'{module.id}-{stage.id}'
+        return stage.id
+    return None
+
+
 def is_test_writer(
     stage: pipeline.PipelineStage, config: pipeline.PipelineConfig
 ) -> bool:

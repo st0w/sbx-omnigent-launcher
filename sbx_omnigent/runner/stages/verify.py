@@ -10,6 +10,7 @@ from __future__ import annotations
 import click
 
 from sbx_omnigent import pipeline
+from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.lineage import seed_from
 from sbx_omnigent.runner.parsing.dispositions import (
@@ -30,6 +31,8 @@ class VerifyStage:
     :param triage: What there is to check, and where the conclusions
         are kept.
     :param driver: Creates the verifier's session and drives its turn.
+    :param briefing: The approved plan of record, which the verifier
+        weighs findings against.
     """
 
     def __init__(
@@ -38,10 +41,12 @@ class VerifyStage:
         *,
         triage: FindingTriage,
         driver: SessionDriver,
+        briefing: Briefing,
     ) -> None:
         self.ctx = ctx
         self._triage = triage
         self._driver = driver
+        self._briefing = briefing
 
     def run(self, stage: pipeline.PipelineStage) -> None:
         """
@@ -73,7 +78,10 @@ class VerifyStage:
         )
         session = self._driver.create(stage.run[0], wt, 'ro', stage.id)
         out = self._driver.drive(
-            session, verify_instruction(pending, reports)
+            session,
+            verify_instruction(
+                pending, reports, self._briefing.approved_plan()
+            ),
         )
         self.ctx.nodes[stage.id] = NodeResult(
             stage.id, 'verify', worktree=wt, session=session, output=out

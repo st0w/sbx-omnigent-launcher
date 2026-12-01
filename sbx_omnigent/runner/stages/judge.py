@@ -20,6 +20,7 @@ from sbx_omnigent.runner.forfeits import Forfeits
 from sbx_omnigent.runner.lineage import seed_from
 from sbx_omnigent.runner.parsing.verdicts import parse_select
 from sbx_omnigent.runner.progress import RunProgress
+from sbx_omnigent.runner.prompts.plan_of_record import FOR_JUDGE, plan_block
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.review_book import ReviewBook
 from sbx_omnigent.runner.session_driver import SessionDriver
@@ -338,6 +339,7 @@ class JudgeStage:
         listed = ', '.join(f'./{c}' for c in candidates)
         instr = (
             self._briefing.task_block()
+            + plan_block(self._briefing.approved_plan(), FOR_JUDGE)
             + f'\n\nCompare the candidate implementations in {listed} '
             'against this contract, then end your reply with a line '
             'reading exactly:\n\n    SELECT: <id>\n\nwhere <id> is '

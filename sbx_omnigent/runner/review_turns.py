@@ -17,6 +17,7 @@ from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.lineage import review_target, seed_ref
 from sbx_omnigent.runner.progress import RunProgress
+from sbx_omnigent.runner.prompts.plan_of_record import FOR_REVIEW, plan_block
 from sbx_omnigent.runner.prompts.review import (
     _ENVIRONMENT_ASK,
     _FINDINGS_ASK,
@@ -82,6 +83,7 @@ class ReviewTurns:
         )
         return (
             self._briefing.task_block()
+            + plan_block(self._briefing.approved_plan(), FOR_REVIEW)
             + _REVIEW_MOUNT
             + '\n\nReview the working tree in your mount against this '
             'contract.'
@@ -194,6 +196,7 @@ class ReviewTurns:
             'the NON-BLOCKING list, where the triage stage downstream '
             'will check it against the shipping code. That list is '
             'read; nothing you put there is lost.'
+            + plan_block(self._briefing.approved_plan(), FOR_REVIEW)
             + _REVIEW_VERIFY
             + _REVIEW_NOT_THE_GATE
             + _REVIEW_NOT_WEIGHTED.format(later='')

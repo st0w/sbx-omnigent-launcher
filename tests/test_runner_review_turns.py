@@ -15,6 +15,7 @@ from sbx_omnigent.pipeline import PipelineStage, Subtask
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.progress import RunProgress
+from sbx_omnigent.runner.prompts.plan_of_record import FOR_REVIEW
 from sbx_omnigent.runner.prompts.review import (
     _REVIEW_MOUNT,
     _REVIEW_VERDICT_LINE,
@@ -40,6 +41,8 @@ class _TurnsTest(unittest.TestCase):
         config.task = 'Parse port ranges.'
         config.acceptance = None
         config.setup = None
+        config.subtasks = []
+        config.stages = []
         config.agents = {
             'coder': mock.Mock(template='coder'),
             'ref': mock.Mock(template='refactoring'),
@@ -132,6 +135,48 @@ class TestARefactorReview(_TurnsTest):
         turn = self.turns.refactor(_REVIEW_REFACTOR)
         self.assertIn('PRE-EXISTING', turn)
         self.assertNotIn('LATER INCREMENT', turn)
+
+
+class TestThePlanOfRecord(_TurnsTest):
+    """
+    Reviewers judge against the plan the human approved.
+
+    On 2026-11-20 both bug reviewers disputed four deviations from the
+    brief that the owner had approved in planning, and the run halted.
+    """
+
+    def test_an_implementation_review_carries_it(self) -> None:
+        self.progress.plan_of_record = 'Leap seconds roll to the next one.'
+        turn = self.turns.instruction(_REVIEW)
+        self.assertIn('Leap seconds roll to the next one.', turn)
+        self.assertIn(FOR_REVIEW, turn)
+
+    def test_it_comes_after_the_brief(self) -> None:
+        self.progress.plan_of_record = 'THE PLAN'
+        turn = self.turns.instruction(_REVIEW)
+        self.assertLess(turn.index('Task:'), turn.index('THE PLAN'))
+
+    def test_a_refactor_review_carries_it(self) -> None:
+        self.progress.plan_of_record = 'Leap seconds roll to the next one.'
+        turn = self.turns.instruction(_REVIEW_REFACTOR)
+        self.assertIn('Leap seconds roll to the next one.', turn)
+        self.assertIn(FOR_REVIEW, turn)
+
+    def test_a_module_review_carries_its_module_s_plan(self) -> None:
+        self.in_a_campaign()
+        config = self.turns.ctx.config
+        config.subtasks = list(self.progress.subtasks)
+        config.stages = [PipelineStage(id='plan', run=('planner',))]
+        config.agents['planner'] = mock.Mock(template='planner')
+        self.nodes['m1-plan'] = NodeResult(
+            'm1-plan', 'reader', output='The parser plan.'
+        )
+        self.assertIn('The parser plan.', self.turns.instruction(_REVIEW))
+
+    def test_without_a_plan_nothing_is_said_of_one(self) -> None:
+        turn = self.turns.instruction(_REVIEW)
+        self.assertNotIn('plan of record', turn)
+        self.assertNotIn(FOR_REVIEW, turn)
 
 
 if __name__ == '__main__':

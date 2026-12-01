@@ -26,7 +26,7 @@ from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.render.judging import render_judge_decision
 from sbx_omnigent.runner.render.reviews import render_review_records
 from sbx_omnigent.runner.render.sessions import render_planning_session
-from sbx_omnigent.runner.stage_kinds import is_planner
+from sbx_omnigent.runner.stage_kinds import planner_node_id
 from sbx_omnigent.swarm_session import SwarmSessionError
 
 #: The author of the plan and planning-session commits: a role, never
@@ -170,7 +170,7 @@ class RepoRecords:
         :param plan_path: Repo path of this plan of record.
         :param module: The module, or ``None`` outside a campaign.
         """
-        node_id = self._planner_node_id(module)
+        node_id = planner_node_id(self.ctx.config, module)
         if node_id is None:
             return  # no planner in this pipeline: nothing to record
         turns = self._planning_turns(node_id)
@@ -196,17 +196,6 @@ class RepoRecords:
                 f'[plan] committed the planning session '
                 f'({len(turns)} turns) to {path}.'
             )
-
-    def _planner_node_id(self, module: pipeline.Subtask | None) -> str | None:
-        """The planner node for *module*, else the run's."""
-        config = self.ctx.config
-        for stage in config.stages:
-            if not is_planner(stage, config):
-                continue
-            if module is not None and config.subtasks:
-                return f'{module.id}-{stage.id}'
-            return stage.id
-        return None
 
     def _planning_turns(
         self, node_id: str

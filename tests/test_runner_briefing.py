@@ -119,6 +119,49 @@ class TestTheTaskBlock(_BriefingTest):
         self.assertLess(block.index('▶ [topology]'), block.index('Task:'))
 
 
+class TestTheApprovedPlan(_BriefingTest):
+    """The plan reviewers, the judge and the verifier are given."""
+
+    def per_module(self) -> None:
+        # A per-module campaign whose planner stage is `plan`.
+        self.config.subtasks = list(_MODULES)
+        self.config.stages = [PipelineStage(id='plan', run=('planner',))]
+        self.config.agents = {'planner': mock.Mock(template='planner')}
+
+    def test_a_flat_run_s_is_the_plan_of_record(self) -> None:
+        self.config.subtasks = []
+        self.progress.plan_of_record = 'THE PLAN'
+        self.assertEqual(self.briefing.approved_plan(), 'THE PLAN')
+
+    def test_a_flat_campaign_s_is_the_one_plan_of_record(self) -> None:
+        # One planner split the work; every increment shares its plan.
+        self.config.subtasks = []
+        self.progress.plan_of_record = 'THE PLAN'
+        self.at('topology', ('transport',))
+        self.assertEqual(self.briefing.approved_plan(), 'THE PLAN')
+
+    def test_a_module_s_is_its_own_planner_s(self) -> None:
+        self.per_module()
+        self.progress.plan_of_record = 'NOT THIS ONE'
+        self.nodes['transport-plan'] = NodeResult(
+            'transport-plan', 'reader', output='TRANSPORT PLAN'
+        )
+        self.nodes['topology-plan'] = NodeResult(
+            'topology-plan', 'reader', output='TOPOLOGY PLAN'
+        )
+        self.at('topology', ('transport',))
+        self.assertEqual(self.briefing.approved_plan(), 'TOPOLOGY PLAN')
+
+    def test_a_module_not_yet_planned_has_none(self) -> None:
+        self.per_module()
+        self.at('topology', ('transport',))
+        self.assertIsNone(self.briefing.approved_plan())
+
+    def test_a_run_without_a_plan_has_none(self) -> None:
+        self.config.subtasks = []
+        self.assertIsNone(self.briefing.approved_plan())
+
+
 class TestTheReaderContext(_BriefingTest):
     def stage(self, *needs: str) -> PipelineStage:
         return PipelineStage(id='build', run=('b',), write=True, needs=needs)

@@ -336,7 +336,8 @@ class PipelineRunner:
         )
         self._triage = FindingTriage(chunk_reviews=self._book.module_reviews)
         self._verify = VerifyStage(
-            self._ctx, triage=self._triage, driver=self._driver
+            self._ctx, triage=self._triage, driver=self._driver,
+            briefing=self._briefing,
         )
         self._filing = FindingFiler(
             self._ctx,
