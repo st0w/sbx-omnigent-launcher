@@ -2,16 +2,17 @@
 One pipeline document from a project file and the base it extends.
 
 A project file may name a base with ``extends:``, so the agents, stages
-and image that several projects share live in one file. The base is
-read first and the project file merged onto it: a mapping merges key by
-key, anything else (a list, a string, a number) replaces what the base
-said, and a key set to null leaves the base's value standing. A base
-may extend another base.
+and image that several projects share live in one file. Each file holds
+only its tier's settings (:mod:`sbx_omnigent.pipeline.tiers`), checked
+before the merge. The base is read first and the project file merged
+onto it: a mapping merges key by key, anything else (a list, a string,
+a number) replaces what the base said, and a key set to null leaves the
+base's value standing. A base may extend another base.
 
 A relative path in a file resolves against that file's own folder. The
 loader resolves paths against the project file's folder, so a base's
-paths are made absolute before the merge. Every check runs on the
-merged document, never on one file alone.
+paths are made absolute before the merge. Every check of the pipeline
+itself runs on the merged document, never on one file alone.
 """
 
 from __future__ import annotations
@@ -20,14 +21,9 @@ from pathlib import Path
 
 import yaml
 
+from sbx_omnigent.pipeline import tiers
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.yaml_io import _DuplicateKey, _StrictLoader
-
-#: Top-level keys that name a file relative to the pipeline file.
-_FILE_KEYS = (
-    'task_file', 'acceptance_file', 'context_file', 'setup_file',
-    'subtask_file',
-)
 
 #: Keys of an ``agents:`` entry that name a path relative to the file.
 _AGENT_FILE_KEYS = ('prompt_file', 'skills')
@@ -39,18 +35,27 @@ def compose(
     """
     Read a pipeline file and every base it extends, merged into one.
 
+    A file that extends nothing is returned as read. Otherwise the
+    project file and each base are held to their tiers first.
+
     :param fpath: The project file, resolved.
     :param shown: Its path as the caller gave it, for messages.
     :returns: The merged document, not yet validated, and the files it
         came from, the project file first.
     :raises PipelineError: When a file cannot be read or is not YAML,
-        ``extends:`` is not a path, a base is not a mapping, or the
-        files extend each other in a circle.
+        ``extends:`` is not a path, a base is not a mapping, a file
+        sets what its tier may not, or the files extend each other in
+        a circle.
     """
     raw = read(fpath, shown)
+    if not isinstance(raw, dict) or raw.get('extends') is None:
+        return raw, (fpath,)
+    project = _written_out(raw)
+    tiers.check(project, tiers.PROJECT, shown)
+    merged = dict(project)
     sources = [fpath]
-    while isinstance(raw, dict) and raw.get('extends') is not None:
-        base_path = _base_path(raw.pop('extends'), sources[-1])
+    while merged.get('extends') is not None:
+        base_path = _base_path(merged.pop('extends'), sources[-1])
         if base_path in sources:
             raise PipelineError(
                 f'{sources[-1].name} extends {base_path}, which is already '
@@ -62,13 +67,53 @@ def compose(
                 f'{base_path} is the base of {sources[-1].name}, and must '
                 f'be a mapping'
             )
+        base = _written_out(base)
+        tiers.check(base, tiers.BASE, base_path)
         # The base's own `extends:` is followed next, its path read
         # against the base's folder.
-        raw = _merge(_anchored(base, base_path.parent), raw)
+        merged = _merge(_anchored(base, base_path.parent), merged)
         sources.append(base_path)
-    if isinstance(raw, dict):
-        raw.pop('extends', None)
-    return raw, tuple(sources)
+    merged.pop('extends', None)
+    return _publish_off_unless_asked(merged, project), tuple(sources)
+
+
+def _written_out(doc: dict) -> dict:
+    """
+    *doc* with its ``publish:`` shorthand written out as a mapping.
+
+    ``publish: pr`` becomes ``publish: {mode: pr}``. ``publish:`` is
+    split between the tiers: the base names the branch, the project
+    the mode. Written out, a project's mode merges with the base's
+    branch instead of replacing it, and a base that sets a mode this
+    way is refused like one that writes ``mode:``.
+
+    :param doc: One file's document.
+    :returns: A new document.
+    """
+    publish = doc.get('publish')
+    if isinstance(publish, str):
+        return {**doc, 'publish': {'mode': publish}}
+    return dict(doc)
+
+
+def _publish_off_unless_asked(merged: dict, project: dict) -> dict:
+    """
+    Publish nothing unless the project file asks to.
+
+    A ``publish:`` mapping with no mode publishes a pull request. A
+    base may only name the branch, so a project that says nothing about
+    publishing would otherwise open pull requests because its base
+    named one. Publishing is the project's to turn on.
+
+    :param merged: The merged document.
+    :param project: The project file's document.
+    :returns: *merged*, its publish mode ``none`` when only a base
+        wrote ``publish:``.
+    """
+    publish = merged.get('publish')
+    if isinstance(publish, dict) and project.get('publish') is None:
+        return {**merged, 'publish': {**publish, 'mode': 'none'}}
+    return merged
 
 
 def _base_path(value: object, declared_in: Path) -> Path:
@@ -112,24 +157,26 @@ def _merge(base: dict[str, object], over: dict[str, object]) -> dict:
 
 def _anchored(doc: dict[str, object], folder: Path) -> dict[str, object]:
     """
-    *doc* with its relative file paths made absolute against *folder*.
+    *doc* with its agents' relative paths made absolute.
 
-    A value that is not a string is left for validation to refuse.
+    An agent's ``prompt_file`` and ``skills`` are the only paths a base
+    may hold: the other paths are the project's settings. A value that
+    is not a string is left for validation to refuse.
 
     :param doc: A base file's document.
     :param folder: The base file's folder.
     :returns: A new document.
     """
-    out = dict(doc)
-    for key in _FILE_KEYS:
-        out[key] = _absolute(out.get(key), folder)
-    agents = out.get('agents')
-    if isinstance(agents, dict):
-        out['agents'] = {
+    agents = doc.get('agents')
+    if not isinstance(agents, dict):
+        return dict(doc)
+    return {
+        **doc,
+        'agents': {
             name: _anchored_agent(entry, folder)
             for name, entry in agents.items()
-        }
-    return {key: value for key, value in out.items() if key in doc}
+        },
+    }
 
 
 def _anchored_agent(entry: object, folder: Path) -> object:
