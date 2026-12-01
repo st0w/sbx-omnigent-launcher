@@ -49,7 +49,8 @@ class Tier:
     :param keys: Top-level keys it may set whole.
     :param blocks: For each split block, the keys of it it may set.
     :param refusal: The message for keys it may not set, with
-        ``{file}`` and ``{keys}`` to fill in.
+        ``{file}``, ``{keys}`` and ``{them}`` (``it`` or ``them``) to
+        fill in.
     """
 
     keys: frozenset[str]
@@ -70,8 +71,8 @@ BASE = Tier(
         'publish': frozenset({'branch'}),
     },
     refusal=(
-        '{file}: a base cannot set {keys}. They belong to each project: '
-        'set them in the project file that extends this base.'
+        '{file}: a base cannot set {keys}. Each project sets {them} in '
+        'its own file, which extends this base.'
     ),
 )
 
@@ -90,7 +91,7 @@ PROJECT = Tier(
     },
     refusal=(
         '{file}: a project file that extends a base cannot set {keys}. '
-        'They are shared by every project: set them in the base.'
+        'Every project shares {them}: set {them} in the base.'
     ),
 )
 
@@ -112,7 +113,11 @@ def check(
     found = misplaced(doc, tier)
     if found:
         raise PipelineError(
-            tier.refusal.format(file=shown, keys=', '.join(found))
+            tier.refusal.format(
+                file=shown,
+                keys=', '.join(found),
+                them='it' if len(found) == 1 else 'them',
+            )
         )
 
 

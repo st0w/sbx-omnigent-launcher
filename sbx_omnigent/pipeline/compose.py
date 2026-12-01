@@ -50,9 +50,58 @@ def compose(
     raw = read(fpath, shown)
     if not isinstance(raw, dict) or raw.get('extends') is None:
         return raw, (fpath,)
+    project = project_file(raw, shown)
+    merged, sources = onto_bases(project, fpath)
+    return publish_off_unless_asked(merged, project), sources
+
+
+def project_file(raw: dict, shown: str | Path) -> dict:
+    """
+    A project file's document, held to the project tier.
+
+    :param raw: The file's document, as read.
+    :param shown: The file, as a message names it.
+    :returns: The document, its ``publish:`` shorthand written out.
+    :raises PipelineError: If it sets what a project file may not.
+    """
     project = _written_out(raw)
     tiers.check(project, tiers.PROJECT, shown)
-    merged = dict(project)
+    return project
+
+
+def base_file(raw: object, shown: str | Path) -> dict:
+    """
+    A base's document, held to the base tier.
+
+    :param raw: The file's document, as read.
+    :param shown: The file, as a message names it.
+    :returns: The document, its ``publish:`` shorthand written out.
+    :raises PipelineError: If it is not a mapping, or sets what a base
+        may not.
+    """
+    if not isinstance(raw, dict):
+        raise PipelineError(f'{shown} is a base, and must be a mapping')
+    base = _written_out(raw)
+    tiers.check(base, tiers.BASE, shown)
+    return base
+
+
+def onto_bases(doc: dict, fpath: Path) -> tuple[dict, tuple[Path, ...]]:
+    """
+    *doc* merged onto every base it extends, nearest last.
+
+    Each base is held to the base tier before its merge.
+
+    :param doc: The document of the file at *fpath*, already held to
+        its own tier.
+    :param fpath: The file it came from, resolved.
+    :returns: The merged document, without ``extends:``, and the files
+        it came from, *fpath* first.
+    :raises PipelineError: When a base cannot be read, is not a
+        mapping, sets what a base may not, or the files extend each
+        other in a circle.
+    """
+    merged = dict(doc)
     sources = [fpath]
     while merged.get('extends') is not None:
         base_path = _base_path(merged.pop('extends'), sources[-1])
@@ -61,20 +110,13 @@ def compose(
                 f'{sources[-1].name} extends {base_path}, which is already '
                 f'one of its bases: the files extend each other in a circle'
             )
-        base = read(base_path, base_path)
-        if not isinstance(base, dict):
-            raise PipelineError(
-                f'{base_path} is the base of {sources[-1].name}, and must '
-                f'be a mapping'
-            )
-        base = _written_out(base)
-        tiers.check(base, tiers.BASE, base_path)
+        base = base_file(read(base_path, base_path), base_path)
         # The base's own `extends:` is followed next, its path read
         # against the base's folder.
-        merged = _merge(_anchored(base, base_path.parent), merged)
+        merged = merge(_anchored(base, base_path.parent), merged)
         sources.append(base_path)
     merged.pop('extends', None)
-    return _publish_off_unless_asked(merged, project), tuple(sources)
+    return merged, tuple(sources)
 
 
 def _written_out(doc: dict) -> dict:
@@ -96,7 +138,7 @@ def _written_out(doc: dict) -> dict:
     return dict(doc)
 
 
-def _publish_off_unless_asked(merged: dict, project: dict) -> dict:
+def publish_off_unless_asked(merged: dict, project: dict) -> dict:
     """
     Publish nothing unless the project file asks to.
 
@@ -133,7 +175,7 @@ def _base_path(value: object, declared_in: Path) -> Path:
     return (declared_in.parent / value.strip()).resolve()
 
 
-def _merge(base: dict[str, object], over: dict[str, object]) -> dict:
+def merge(base: dict[str, object], over: dict[str, object]) -> dict:
     """
     *over* merged onto *base*.
 
@@ -149,7 +191,7 @@ def _merge(base: dict[str, object], over: dict[str, object]) -> dict:
             continue
         below = merged.get(key)
         if isinstance(value, dict) and isinstance(below, dict):
-            merged[key] = _merge(below, value)
+            merged[key] = merge(below, value)
         else:
             merged[key] = value
     return merged

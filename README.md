@@ -118,8 +118,8 @@ uv pip install -e /path/to/sbx-omnigent-launcher
 #   (or, with the venv active:  pip install -e . --no-deps)
 ```
 
-This installs the console scripts `omni-sbx`, `omni-sbx-pipeline`, `omni-sbx-agy`,
-`omni-sbx-swarm`, `omni-sbx-worktrees`. (If a pre-existing editable install
+This installs the console scripts `omni-sbx`, `omni-sbx-pipeline`,
+`omni-sbx-validate`, `omni-sbx-agy`, `omni-sbx-swarm`, `omni-sbx-worktrees`. (If a pre-existing editable install
 predates the `omni-sbx-pipeline` entry point and it's missing from your PATH, use
 `python -m sbx_omnigent.runner` — identical flags — or reinstall.)
 
@@ -1154,8 +1154,9 @@ uvx mypy@1.19.0 --cache-dir=/dev/null \
 ```
 sbx-omnigent-launcher/
 ├── pyproject.toml            # package + console scripts (omni-sbx,
-│                             #   omni-sbx-pipeline, omni-sbx-agy,
-│                             #   omni-sbx-swarm, omni-sbx-worktrees)
+│                             #   omni-sbx-pipeline, omni-sbx-validate,
+│                             #   omni-sbx-agy, omni-sbx-swarm,
+│                             #   omni-sbx-worktrees)
 ├── config.sample.yaml        # the `sandbox:` block to merge into your config
 ├── README.md                 # this file — provider + pipelines + setup
 ├── docs/
