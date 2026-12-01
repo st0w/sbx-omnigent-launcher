@@ -983,7 +983,9 @@ a run of the same id: a run's files live in
 `<pipeline>/<run>/<node>`. A run started before this layout keeps its folder
 directly under the worktree root, and `--resume` continues it there. A runs
 folder that already belongs to something else, such as an old run or a swarm
-named `runs`, is refused, since removing it would take every run with it.
+named `runs`, is refused, since removing it would take every run with it. A new
+run whose folder already exists is refused at once, before any preflight:
+`--resume` continues that run, or pick another `--run-id`.
 
 **Bookkeeping is checkpointed as the run advances**, to `<run>/state.json` —
 which stages finished, the approved plan of record, judge selections, campaign
@@ -1949,6 +1951,48 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--skip-codex-check` | Skip the check that the server accepts the host Codex login, for a network that blocks WebSockets but reaches Codex over HTTPS (see [Codex notes](#codex-notes)). An expired access token is still refused. |
 | `--resume` | Continue the run with this `--run-id` instead of starting clean (see [Resuming a run](#resuming-a-run)). |
 | `--turn-timeout` | Seconds one agent turn may take, overriding the pipeline's `turn_timeout`. |
+
+## How a run ends
+
+**The exit status says how the run ended:**
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The run completed, or a pipeline with no `task:` was provisioned. |
+| 1 | An error: a preflight refused to start, or the run failed. |
+| 2 | A usage error: a bad flag, or a bad setting in `run-runner.sh`. |
+| 3 | A review gate blocked the run. |
+| 130 | Ctrl-C. |
+
+A blocked run used to exit 0, like a completed one. A run that fails prints
+`Error: the run failed: ...` with the reason, not a traceback. An error that
+is a fault in the runner itself still prints its traceback.
+
+**A status record says what the run is doing, and how it ended.** It is a JSON
+file beside the run's folder, `<worktree_root>/runs/<pipeline>/<run>.status.json`,
+so it outlives the folder, which a completed run removes. The runner rewrites
+it as the run moves on, so an agent or a person can check on a run without its
+console:
+
+| Field | Meaning |
+| --- | --- |
+| `pipeline`, `run_id`, `pid` | Which run, and the process driving it. |
+| `resumed` | Whether this attempt continues an earlier one. |
+| `started_at`, `updated_at`, `finished_at` | When, in UTC. |
+| `phase` | `starting`, `planning`, `awaiting-approval`, `building` or `finished`. |
+| `stage`, `module` | The top-level stage running, and the module of a campaign. |
+| `awaiting_approval`, `awaiting_since` | Whether the run waits for you to approve a plan, and since when. |
+| `planner_session` | The session the last planner ran in: where to approve. |
+| `plan_digest` | `sha256:` of the plan in force, once its planner stage is done. |
+| `outcome` | `null` while running; then `completed`, `blocked`, `failed`, `interrupted` or `provisioned`. |
+| `blocked_stage`, `published`, `error` | The gate that blocked, what was published, and why the run failed. |
+
+The record belongs to the run once it starts. A resume that is refused, such
+as one with no state to continue, leaves the last attempt's record as it was.
+A process that is killed, rather than stopped with Ctrl-C, can't write its
+outcome: the record then still says it is running, and `pid` names a process
+that no longer exists. A run id may not contain `.status.json`, so no run's
+folder can be another run's record.
 
 ## Servers with accounts
 

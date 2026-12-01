@@ -12,6 +12,11 @@ that run's removal at a clean finish take them with it. For the same
 reason the ``runs`` folder is refused when something else already holds
 that name: an old run called ``runs``, or a swarm's worktree.
 
+A run's status record sits beside its folder, as
+``<run>.status.json`` (see :mod:`sbx_omnigent.runner.status`), so a run
+id that holds that suffix is refused: its folder would be another run's
+record, or the reverse.
+
 Only the runner's :class:`~sbx_omnigent.worktrees.WorktreeManager` is
 pointed at the pipeline's folder, so every run path it builds follows.
 The worktree root itself still holds what the server publishes there
@@ -26,6 +31,7 @@ from collections.abc import Callable
 
 import click
 
+from sbx_omnigent.runner.status import STATUS_SUFFIX
 from sbx_omnigent.worktrees import _validate_name
 
 #: The folder under the worktree root that holds every pipeline's runs.
@@ -64,12 +70,18 @@ def runs_root(
     :returns: ``<worktree_root>/runs/<pipeline>``, or the worktree root
         itself for a resumed run in the old layout.
     :raises click.ClickException: For a pipeline name or run id with
-        characters a folder name can't safely have, or when
-        ``<worktree_root>/runs`` already belongs to an old run or a
-        swarm.
+        characters a folder name can't safely have, a run id holding
+        the status record's suffix, a fresh run whose folder exists, or
+        when ``<worktree_root>/runs`` already belongs to an old run or
+        a swarm.
     """
     name = _validate_name(pipeline_name, 'pipeline name')
     run = _validate_name(run_id, 'run id')
+    if STATUS_SUFFIX in run:
+        raise click.ClickException(
+            f'invalid run id: {run!r} (a run id may not contain '
+            f'{STATUS_SUFFIX!r}, which names status records)'
+        )
     runs = os.path.join(worktree_root, RUNS_DIR)
     _refuse_foreign(runs)
     root = os.path.join(runs, name)
@@ -80,6 +92,15 @@ def runs_root(
             f'{os.path.join(worktree_root, run)}.'
         )
         return worktree_root
+    if not resume and os.path.lexists(os.path.join(root, run)):
+        # Refused in seconds, before any preflight. It used to be
+        # refused only once the run began, after the image build and
+        # the egress check, and the run's status record would have
+        # said a run that was never started had failed.
+        raise click.ClickException(
+            f'run {run!r} already exists in {root}: --resume continues '
+            f'it, or pick another --run-id.'
+        )
     return root
 
 

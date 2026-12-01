@@ -344,6 +344,12 @@ has — that is, **yours**. To have the pipeline ship under its own account inst
 give the runner a token without putting it on the command line; see
 [Publishing identity](./docs/PIPELINES.md#publishing-identity).
 
+The exit status says how the run ended: 0 completed, 1 an error, 3 blocked at a
+review gate, 130 Ctrl-C. While it runs and after, `<run>.status.json` beside
+the run's folder says what it is doing: its phase and stage, whether it waits
+for you to approve a plan and in which session, and its outcome. See
+[How a run ends](./docs/PIPELINES.md#how-a-run-ends).
+
 ### Resuming a failed run
 
 A run is long and mostly unattended, so one late failure should not cost you the

@@ -102,6 +102,29 @@ class TestRunsRoot(unittest.TestCase):
         self.folder()
         self.assertEqual(os.listdir(self.root), [])
 
+    def test_a_fresh_run_whose_folder_exists_is_refused(self) -> None:
+        # In seconds, before any preflight, and before its status
+        # record could say a run that never started had failed.
+        (self.root / RUNS_DIR / 'app' / 'm6').mkdir(parents=True)
+        with self.assertRaises(click.ClickException) as caught:
+            self.folder()
+        self.assertIn('--resume continues it', caught.exception.message)
+
+    def test_a_run_id_naming_a_status_record_is_refused(self) -> None:
+        # Its folder would be another run's status record.
+        for run_id in ('m6.status.json', 'm6.status.json.tmp'):
+            with (
+                self.subTest(run=run_id),
+                self.assertRaises(click.ClickException) as caught,
+            ):
+                self.folder(run_id)
+            self.assertIn('.status.json', caught.exception.message)
+
+    def test_a_run_id_with_a_dot_is_still_allowed(self) -> None:
+        self.assertEqual(
+            self.folder('m6.1'), str(self.root / RUNS_DIR / 'app')
+        )
+
 
 
 class TestCommand(unittest.TestCase):
