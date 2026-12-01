@@ -15,28 +15,30 @@ not theoretical — it has cost this project four separate days:
 
 ## Known-good set
 
-Recorded on **2026-10-28**: Omnigent v0.20.0 with image
-`ghcr.io/omnigent-ai/omnigent-host:v0.20.0`, no `sbx.claude_version` pin, and
-`sbx.agy_update: true`, read by a pipeline run from each agent's VM after its first
-turn. Each CLI got there differently:
+Recorded on **2026-11-30**: Omnigent v0.23.0 with image
+`ghcr.io/omnigent-ai/omnigent-host:v0.23.0`, `sbx.claude_version: "2.1.325"` and
+`sbx.agy_update: true`. The runner read these from each agent's VM after its first
+turn, in three pipeline runs across two campaigns on 2026-11-29 and 2026-11-30.
+Every run used all three CLIs, and every one read the same versions:
 
-- **claude:** the image carries Claude Code 2.1.311. Without a pin, Claude Code's
-  own updater runs in every VM, and the writer's VM had moved to **2.1.312**
-  before its first turn. Expect this one to drift from run to run.
-- **codex:** the image's version, unchanged in the VM.
-- **agy:** the image still pins **1.1.16**. `sbx.agy_update` moved it to **1.4.9**,
-  the newest release that day; see [Updating agy](#updating-agy-sbxagy_update).
-  Without `agy_update`, agy stays on 1.1.16: it updates itself only when the VM can
-  reach its updater host, and the current global sbx rules don't allow it. Run that
-  way and every agy session warns against this set.
+- **claude:** **2.1.325**, the version `sbx.claude_version` pins. A pin also turns
+  Claude Code's own updater off in the VM, so this one doesn't drift.
+- **codex:** **0.170.0**. Nothing pins Codex: it is whatever the image was built
+  with.
+- **agy:** **1.5.20**. `sbx.agy_update` installs the newest release when each agy
+  VM starts; see [Updating agy](#updating-agy-sbxagy_update).
 
 | CLI | Version |
 | --- | --- |
-| `@anthropic-ai/claude-code` | 2.1.312 |
-| `@openai/codex` | 0.164.0 |
-| `agy` (Antigravity CLI) | 1.4.9 |
+| `@anthropic-ai/claude-code` | 2.1.325 |
+| `@openai/codex` | 0.170.0 |
+| `agy` (Antigravity CLI) | 1.5.20 |
 
-Models confirmed on that image, each through a real pipeline turn:
+The models those runs used are not recorded here. The rows below are from
+earlier images.
+
+Models confirmed on the v0.20.0 image (the 2026-10-28 set: Claude 2.1.312, Codex
+0.164.0, agy 1.4.9), each through a real pipeline turn:
 
 | Harness | Model | Effort | How | Recorded |
 | --- | --- | --- | --- | --- |
@@ -103,6 +105,7 @@ rows is what a run that wedges right after an upgrade gets compared against.
 
 | Recorded | Image | claude | codex | agy |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 | `omnigent-host:v0.23.0` + `claude_version: 2.1.325`, `agy_update` on; the same in three runs across two campaigns | 2.1.325 | 0.170.0 | 1.5.20 |
 | 2026-10-28 | `omnigent-host:v0.20.0`, no Claude pin, `agy_update` on; Claude updated itself from the image's 2.1.311, agy updated from 1.1.16 | 2.1.312 | 0.164.0 | 1.4.9 |
 | 2026-10-25 | `omnigent-host:v0.19.1`, no Claude pin; Claude updated itself in the VM from the image's 2.1.307 | 2.1.310 | 0.163.0 | 1.1.16 |
 | 2026-09-23 | `omnigent-host:v0.13.0` + `claude_version: 2.1.280`; agy updated itself in the VM | 2.1.280 | 0.153.4 | 1.2.9 |
