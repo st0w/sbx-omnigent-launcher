@@ -12,6 +12,7 @@ import click
 from sbx_omnigent import agy, pipeline
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW
 from sbx_omnigent.runner.agents import resolve_agent_ids
+from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
     preflight_egress,
@@ -40,8 +41,19 @@ from sbx_omnigent.runner.server_client import (
     session_client,
     share_target,
 )
+from sbx_omnigent.runner.status import RunStatus, status_path
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.worktrees import WorktreeManager
+
+#: The exit status of a run a review gate blocked. A completed or
+#: provisioned run exits 0, and any error 1: a refused preflight, a
+#: failed run, or click's own. Click exits 2 for a usage error, as
+#: ``run-runner.sh`` does for a bad setting, so a blocked run, which
+#: used to exit 0 like a completed one, has a status of its own.
+EXIT_BLOCKED = 3
+
+#: The exit status after Ctrl-C, by shell convention.
+EXIT_INTERRUPTED = 130
 
 
 @click.command('pipeline')
@@ -293,6 +305,10 @@ def main(
         )
     except KeyboardInterrupt:
         interrupted = True
+    except PipelineRunError as exc:
+        # The run's own report of what went wrong, not a fault in the
+        # runner: its message and exit status 1, not a traceback.
+        raise click.ClickException(f'the run failed: {exc}') from exc
     else:
         interrupted = False
     finally:
@@ -307,7 +323,7 @@ def main(
             'completed stage.',
             err=True,
         )
-        _exit_now(130)
+        _exit_now(EXIT_INTERRUPTED)
 
 
 def _exit_now(code: int) -> None:
@@ -361,7 +377,17 @@ def _drive(
     no_interactive_plan: bool,
     gate_egress: tuple[str, ...] | None = None,
 ) -> None:
-    """Build the runner, drive the run, and report its outcome."""
+    """
+    Build the runner, drive the run, and report its outcome.
+
+    The run's status record is written beside its folder, in
+    *worktree_root*, which is the pipeline's folder of runs.
+
+    :raises PipelineRunError: When the run fails.
+    :raises SystemExit: With :data:`EXIT_BLOCKED` when a review gate
+        blocks the run.
+    """
+    run = run_id or config.name
     ids = resolve_agent_ids(config, client.list_builtin_agents())
     runner = PipelineRunner(
         config,
@@ -372,13 +398,18 @@ def _drive(
             worktree_root=worktree_root,
             publish_token=publish_token,
         ),
-        run_id=run_id or config.name,
+        run_id=run,
         agent_ids=ids,
         publish_repo=publish_repo,
         keep=keep,
         interactive_plan=not no_interactive_plan,
         resume=resume,
         gate_egress=gate_egress,
+        status=RunStatus(
+            status_path(worktree_root, run),
+            run_id=run,
+            pipeline=config.name,
+        ),
         **(
             {'turn_timeout': turn_timeout}
             if turn_timeout is not None
@@ -404,3 +435,5 @@ def _drive(
         click.echo(f'blocked at: {result.blocked_stage}')
     if result.published:
         click.echo(f'published: {result.published}')
+    if result.status == 'blocked':
+        sys.exit(EXIT_BLOCKED)

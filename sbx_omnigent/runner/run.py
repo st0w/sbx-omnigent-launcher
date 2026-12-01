@@ -72,7 +72,10 @@ from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
-from sbx_omnigent.runner.plan_approval.source import SessionApproval
+from sbx_omnigent.runner.plan_approval.source import (
+    RecordedApproval,
+    SessionApproval,
+)
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import _CHECK_COMPLETE
 from sbx_omnigent.runner.provision import Provisioner
@@ -102,6 +105,7 @@ from sbx_omnigent.runner.stages.review import ReviewStage
 from sbx_omnigent.runner.stages.scan import ScanStage
 from sbx_omnigent.runner.stages.verify import VerifyStage
 from sbx_omnigent.runner.stages.writer import WriterStage
+from sbx_omnigent.runner.status import RunStatus
 from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
@@ -139,6 +143,8 @@ class PipelineRunner:
     :param swap_age_s: Returns the agy swap secret's age in seconds (or
         ``None`` when unknown), checked before every agy turn. Defaults
         to :func:`agy.harvest_age_s`; injected in tests.
+    :param status: The run's status record. Defaults to one kept in
+        memory only, which a runner built outside the command uses.
     """
 
     def __init__(
@@ -157,8 +163,12 @@ class PipelineRunner:
         resume: bool = False,
         swap_age_s: Callable[[], float | None] | None = None,
         gate_egress: tuple[str, ...] | None = None,
+        status: RunStatus | None = None,
     ) -> None:
         self._config = config
+        self._status = status or RunStatus(
+            None, run_id=run_id, pipeline=config.name
+        )
         self._progress = RunProgress()
         self._registry = SessionRegistry()
         self._sc = session_client
@@ -302,7 +312,9 @@ class PipelineRunner:
             driver=self._driver,
             capture=self._capture,
             checks=self._checks,
-            source=SessionApproval(session_client),
+            source=RecordedApproval(
+                SessionApproval(session_client), status=self._status
+            ),
             parallel=self._parallel,
             # Read at call time: a resume replaces the set.
             complete=lambda ids: self._completed.update(ids),
@@ -432,18 +444,43 @@ class PipelineRunner:
         microVM session) and returns the role→session bindings, leaving
         the VMs up for a human/coordinator to drive.
 
+        The run's status record is kept as it goes, and ends with the
+        outcome, an interruption or the error.
+
         :returns: The :class:`RunResult` (``status`` is ``'completed'``,
             ``'blocked'``, or ``'provisioned'``).
         :raises PipelineRunError: On a setup/turn/git failure.
         """
-        self._wt.create_run(
-            self._run_id, self._config.repo, reuse=self._resume
-        )
         if self._resume:
+            # A resume refused here leaves the last attempt's record.
+            self._wt.create_run(self._run_id, self._config.repo, reuse=True)
             self._load_state()
-        if self._config.task:
-            return self._drive_to_completion()
-        return self._provisioner.run()
+        # A new run is claimed before its clone, so a clone that fails
+        # does not leave an earlier run's outcome standing. The command
+        # has already refused a new run whose folder exists.
+        self._status.start(resumed=self._resume)
+        try:
+            if not self._resume:
+                self._wt.create_run(
+                    self._run_id, self._config.repo, reuse=False
+                )
+            result = (
+                self._drive_to_completion()
+                if self._config.task
+                else self._provisioner.run()
+            )
+        except KeyboardInterrupt:
+            self._status.finish('interrupted')
+            raise
+        except Exception as exc:
+            self._status.failed(exc)
+            raise
+        self._status.finish(
+            result.status,
+            blocked_stage=result.blocked_stage,
+            published=self._publisher.published,
+        )
+        return result
 
     # ── run-to-completion ─────────────────────────────────────────
 
@@ -695,6 +732,10 @@ class PipelineRunner:
         :raises _Blocked: When the blocked review has no rival candidate
             left to carry the run.
         """
+        planning = is_planner(stage, self._config)
+        self._status.stage(
+            stage.id, module=self._progress.module_id, planning=planning
+        )
         try:
             self._exec_stage(stage)
         except _Blocked as exc:
@@ -702,6 +743,8 @@ class PipelineRunner:
                 raise
             if not self._forfeits.forfeit_to_a_judge(stage, exc):
                 raise
+        if planning:
+            self._status.plan(self._briefing.approved_plan())
 
     def _exec_stage(self, stage: pipeline.PipelineStage) -> None:
         if stage.parallel:

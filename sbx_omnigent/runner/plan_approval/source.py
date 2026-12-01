@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from sbx_omnigent.runner.status import RunStatus
 from sbx_omnigent.swarm_session import PlanDecision, SwarmSessionClient
 
 
@@ -56,3 +57,36 @@ class SessionApproval:
         return self._sessions.wait_for_plan_decision(
             session, approval_phrases=phrases
         )
+
+
+class RecordedApproval:
+    """
+    Another source's wait, kept in the run's status record.
+
+    The record says the run waits for an approval, in which session,
+    and since when, so an agent or a person checking on the run knows
+    it is the human's move and where to make it.
+
+    :param source: Where the approval comes from.
+    :param status: The run's status record.
+    """
+
+    def __init__(self, source: ApprovalSource, *, status: RunStatus) -> None:
+        self._source = source
+        self._status = status
+
+    def wait(self, session: str, phrases: tuple[str, ...]) -> PlanDecision:
+        """
+        Wait on the source, recorded as awaiting approval meanwhile.
+
+        :param session: The planner session.
+        :param phrases: The approval phrases that count, uppercase.
+        :returns: The source's decision.
+        :raises KeyboardInterrupt: On Ctrl-C while waiting.
+        :raises SwarmSessionError: When the wait is lost.
+        """
+        self._status.awaiting_approval(session)
+        try:
+            return self._source.wait(session, phrases)
+        finally:
+            self._status.approval_ended()
