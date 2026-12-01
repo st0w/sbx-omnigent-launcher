@@ -20,9 +20,9 @@ from omnigent.spec import parse
 from sbx_omnigent import entrypoint as E
 from sbx_omnigent import image
 from sbx_omnigent import server_pipeline as SP
-from sbx_omnigent.pipeline.image_spec import image_tag
+from sbx_omnigent.pipeline.image_spec import ImageSpec, image_tag
 from sbx_omnigent.pipeline.load import load_pipeline
-from sbx_omnigent.pipeline.model import ImageSpec, PipelineConfig
+from sbx_omnigent.pipeline.model import PipelineConfig
 
 _PIPE = (
     'name: p\n'

@@ -120,7 +120,7 @@ class TestAWriter(_ReleaseTest):
         )
 
     def test_a_campaign_chunk_is_judged_by_its_pipeline_stage(self) -> None:
-        self.progress.active_subtask = Subtask('m1', 'ingest')
+        self.progress.active_subtask = Subtask(id='m1', title='ingest')
         stage = PipelineStage(id='m1-build', run=('coder',), write=True)
         self.node('m1-build', 'writer', 's-build')
         self.release().after_stage(stage, 'writer')

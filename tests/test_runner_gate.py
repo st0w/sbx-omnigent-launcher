@@ -256,15 +256,15 @@ class TestWhatIsRechecked(_GateTest):
     def stages(self) -> tuple[PipelineStage, ...]:
         stage = PipelineStage
         return (
-            stage('plan', run=('plan',)),
-            stage('build', run=('build',), write=True, needs=('plan',)),
-            stage('review', run=('sec',), needs=('build',), gate='consensus',
+            stage(id='plan', run=('plan',)),
+            stage(id='build', run=('build',), write=True, needs=('plan',)),
+            stage(id='review', run=('sec',), needs=('build',),
+                  gate='consensus', on_block='build'),
+            stage(id='docs', run=('plan',), needs=('build',)),
+            stage(id='scan', run=('sec',), needs=('review',), scans='build',
                   on_block='build'),
-            stage('docs', run=('plan',), needs=('build',)),
-            stage('scan', run=('sec',), needs=('review',), scans='build',
-                  on_block='build'),
-            stage('triage', run=('sec',), needs=('scan',), verifies='scan'),
-            stage('other', run=('sec',), needs=('plan',), gate='consensus',
+            stage(id='triage', run=('sec',), needs=('scan',), verifies='scan'),
+            stage(id='other', run=('sec',), needs=('plan',), gate='consensus',
                   on_block='plan'),
         )
 
@@ -277,10 +277,10 @@ class TestWhatIsRechecked(_GateTest):
     def test_a_branch_inherited_by_from_counts_as_downstream(self) -> None:
         stage = PipelineStage
         stages = (
-            stage('build', run=('build',), write=True),
-            stage('refactor', run=('build',), write=True,
+            stage(id='build', run=('build',), write=True),
+            stage(id='refactor', run=('build',), write=True,
                   from_branch='build'),
-            stage('review', run=('sec',), needs=('refactor',),
+            stage(id='review', run=('sec',), needs=('refactor',),
                   gate='consensus', on_block='refactor'),
         )
         rechecked = self.gate().rechecks_after('build', stages)

@@ -10,11 +10,6 @@ from sbx_omnigent.pipeline.model import (
     _iter_stages,
 )
 
-#: The claude-security plugin's tiers a scan stage may use. ``high`` is
-#: the most thorough and the most expensive.
-SCAN_EFFORTS = ('low', 'medium', 'high')
-
-
 #: The Claude Code plugin a scan stage runs; the pipeline's image must
 #: install it (``image.claude_plugins``).
 SCAN_PLUGIN = 'claude-security'

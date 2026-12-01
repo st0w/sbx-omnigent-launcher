@@ -17,6 +17,10 @@ from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.stages.reader import ReaderStage
 
 _PLAN = PipelineStage(id='plan', run=('planner',))
+
+#: The module a module plan is for.
+_INGEST = Subtask(id='m1', title='ingest')
+
 _PLAN_TEXT = 'The design.\n\nSUBTASKS:\n- [core] the core\n- [cli] the cli\n'
 
 
@@ -141,7 +145,7 @@ class TestAModulesPlan(_ReaderTest):
     def setUp(self) -> None:
         super().setUp()
         self.config.prewarm = True
-        self.progress.start_module(Subtask('m1', 'ingest'), first=True)
+        self.progress.start_module(_INGEST, first=True)
 
     def test_it_records_what_binds_later_modules(self) -> None:
         self.run_stage()

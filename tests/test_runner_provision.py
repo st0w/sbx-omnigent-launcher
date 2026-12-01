@@ -18,7 +18,7 @@ _READ = PipelineStage(id='survey', run=('reader',))
 _REVIEW = PipelineStage(
     id='review', run=('sec', 'bugs'), needs=('build',), gate='consensus',
 )
-_JUDGE = PipelineStage(id='pick', run=('judge',), selects=('build',))
+_JUDGE = PipelineStage(id='pick', run=('judge',), selects='branch')
 
 
 class _ProvisionTest(unittest.TestCase):

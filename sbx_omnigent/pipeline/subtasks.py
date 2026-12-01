@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from sbx_omnigent.pipeline.document import PipelineFile
 from sbx_omnigent.pipeline.errors import PipelineError
-from sbx_omnigent.pipeline.fields import _opt_str, _require_mapping
 from sbx_omnigent.pipeline.model import _NAME_SANITIZE_RE, Subtask, _sanitize
 
 #: One ``- [<id>] <title>`` subtask/module line (a ``1. [<id>] …``
@@ -50,30 +50,25 @@ def parse_subtask_items(text: str) -> list[Subtask]:
     return out
 
 
-def _parse_subtasks_config(
-    root: dict[str, object], base_dir: Path
-) -> tuple[Subtask, ...]:
+def _subtasks_of(doc: PipelineFile, base_dir: Path) -> tuple[Subtask, ...]:
     """
-    Parse the optional human-supplied module list (per-module campaign).
+    The human-supplied module list (per-module campaign), if any.
 
     ``subtasks:`` is an inline list of ``{id, title}`` mappings;
     ``subtask_file:`` points at a file of ``- [<id>] <title>`` lines
-    (relative to the pipeline file). At most one may be set. Present
-    and non-empty switches the runner into per-module mode: it loops
-    the FULL pipeline (plan + build) once per module, in order.
+    (relative to the pipeline file). Present and non-empty switches the
+    runner into per-module mode: it loops the FULL pipeline (plan +
+    build) once per module, in order. Ids are cleaned and made unique,
+    so they are safe to name branches with.
 
-    :param root: The parsed pipeline mapping.
+    :param doc: The validated file.
     :param base_dir: Directory the pipeline file lives in (resolves
         ``subtask_file``).
     :returns: The ordered modules, or ``()`` when neither is set.
-    :raises PipelineError: If both are set, the file cannot be read, an
-        inline entry is malformed, or the result is empty.
+    :raises PipelineError: If the file cannot be read or has no items.
     """
-    inline = root.get('subtasks')
-    path = _opt_str(root.get('subtask_file'), 'subtask_file')
+    path = doc.subtask_file
     if path is not None:
-        if inline is not None:
-            raise PipelineError('set only one of subtasks / subtask_file')
         fpath = (base_dir / path).resolve()
         try:
             text = fpath.read_text(encoding='utf-8')
@@ -87,22 +82,13 @@ def _parse_subtasks_config(
                 f'subtask_file {path!r} has no "- [<id>] <title>" items'
             )
         return tuple(items)
-    if inline is None:
-        return ()
-    if not isinstance(inline, list) or not inline:
-        raise PipelineError('subtasks must be a non-empty list')
     out: list[Subtask] = []
     seen: set[str] = set()
-    for i, entry in enumerate(inline):
-        item = _require_mapping(entry, f'subtasks[{i}]')
-        sid = _opt_str(item.get('id'), f'subtasks[{i}].id')
-        title = _opt_str(item.get('title'), f'subtasks[{i}].title')
-        if sid is None or title is None:
-            raise PipelineError(f'subtasks[{i}] needs id and title')
-        clean = _sanitize(sid)
+    for item in doc.subtasks or ():
+        clean = _sanitize(item.id)
         base, n = clean, 2
         while clean in seen:
             clean, n = f'{base}-{n}', n + 1
         seen.add(clean)
-        out.append(Subtask(id=clean, title=title))
+        out.append(Subtask(id=clean, title=item.title))
     return tuple(out)
