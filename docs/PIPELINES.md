@@ -136,6 +136,34 @@ YAML anchors and merge keys (`<<: *defaults`) still work, but the anchor has to
 sit on a real key, such as the first agent that uses it: a top-level key kept
 only to hold an anchor is an unknown key.
 
+### A shared base: `extends:`
+
+Several projects can share one base file: the agents, their models and efforts,
+the stages and the image. Each project keeps a small file that names the base
+and adds what is its own:
+
+```yaml
+# /path/to/project/pipeline.yaml
+extends: ../pipeline-config/base.yaml   # relative to this file
+repo: /path/to/project
+task_file: brief.md
+agents:
+  build: { model: claude-opus-5 }        # overrides one key of the base's agent
+```
+
+- **The base is read first, and the project file is merged onto it.** A
+  mapping (`agents:`, one agent, `verify:`, `disk:`) merges key by key. Any
+  other value (a list such as `stages:`, a string, a number) replaces the
+  base's. A key set to null leaves the base's value as it is.
+- **A relative path resolves against the file that wrote it.** A base's
+  `prompt_file` or `context_file` is read from the base's folder; the project's
+  `task_file` from the project's.
+- **A base may extend another base,** and files that extend each other in a
+  circle are refused.
+- **Every check runs on the merged document,** never on one file alone, and a
+  refusal names the files it merged. The pipeline's name defaults to the
+  project file's name.
+
 ### `agents:`
 
 Each entry names one participant. The **prompt** comes from a shipped
