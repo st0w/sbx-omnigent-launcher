@@ -364,7 +364,14 @@ If a pipeline has a **`planner`**-templated agent, the plan stage is
    run ends.
 3. On approval the planner is driven one more turn to emit a **clean,
    consolidated final plan**, which becomes the *plan of record* shared with
-   every builder and committed to the repo (below).
+   every builder and committed to the repo (below). Every reviewer, the judge
+   and the triage verifier get it too, after the task. They are told that
+   where the plan and the task differ, the plan governs, because you approved
+   it after the task was written. So a departure you settled in planning is
+   never blocked on or raised as a dispute. A dispute is for what the plan
+   didn't settle: a frozen test against the plan, or two parts of the plan
+   against each other. In a per-module campaign each module's reviewers get
+   that module's own plan.
 
 The session itself tells you where things stand. The runner posts a notice card
 (a neutral info card, which the planner never sees or answers) when the plan is

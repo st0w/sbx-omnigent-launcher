@@ -17,6 +17,7 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.forfeits import Forfeits
 from sbx_omnigent.runner.progress import RunProgress
+from sbx_omnigent.runner.prompts.plan_of_record import FOR_JUDGE
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.stages.judge import JudgeStage, retry_instruction
 
@@ -39,6 +40,8 @@ class _JudgeTest(unittest.TestCase):
         self.config.acceptance = None
         self.config.setup = None
         self.config.base_branch = 'main'
+        self.config.subtasks = []
+        self.config.stages = []
         self.wt = mock.Mock()
         self.wt.create_judge_worktree.return_value = '/w/pick'
         self.wt.branch_contains.return_value = True
@@ -233,6 +236,14 @@ class TestTheTurn(_JudgeTest):
     def test_outside_a_module_it_does_not(self) -> None:
         self.book.reviewed_ok = {'impl-a', 'impl-b'}
         self.assertNotIn('STAYED INSIDE', self.turn())
+
+    def test_it_judges_against_the_approved_plan(self) -> None:
+        # A candidate following a departure the human approved in
+        # planning has made the decided choice, not a mistake.
+        self.progress.plan_of_record = 'Year 10000 is rejected.'
+        turn = self.turn()
+        self.assertIn('Year 10000 is rejected.', turn)
+        self.assertIn(FOR_JUDGE, turn)
 
     def test_the_retry_shows_the_exact_line(self) -> None:
         retry = retry_instruction(['impl-a', 'impl-b'])
