@@ -5,118 +5,23 @@ Run: python -m unittest tests.test_runner_plan_approval
 
 from __future__ import annotations
 
-import threading
 import unittest
-from collections.abc import Callable
 from unittest import mock
 
-from sbx_omnigent.pipeline import PipelineStage, Subtask
-from sbx_omnigent.runner.context import RunContext
+from sbx_omnigent.pipeline import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
-from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.plan_approval.source import SessionApproval
-from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.checks import (
     _APPROVED_AS_IS,
     _PLAN_DECISION_PHRASES,
 )
 from sbx_omnigent.runner.prompts.plans import consolidation_instruction
-from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.swarm_session import PlanDecision, SwarmSessionError
+from tests.support.plan_gate import CHECK, CHECK_B, PLAN, PROPOSAL, GateTest
 from tests.support.plans import plan_text
 
-_PLAN = PipelineStage(id='plan', run=('planner',))
-_CHECK = PipelineStage(id='plan-check', run=('checker',), checks='plan')
-_CHECK_B = PipelineStage(id='plan-check-b', run=('checker',), checks='plan')
 
-#: A planner's change proposal: what a human approves after a dispute.
-_PROPOSAL = 'I will change the table name in section 2. Approve?'
-
-
-def _in_turn(label: str, nodes: list[tuple[str, Callable[[], None]]]) -> None:
-    for _node, run in nodes:
-        run()
-
-
-class _GateTest(unittest.TestCase):
-    def setUp(self) -> None:
-        patcher = mock.patch('click.echo')
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.plan = plan_text(4000, 'TABLE ports')
-        self.rewrite = plan_text(4000, 'TABLE port_ranges')
-        self.events: list[str] = []
-        self.notices: list[tuple[str, str]] = []
-        self.sessions = mock.Mock()
-        self.sessions.read_latest_reply.return_value = self.rewrite
-        self.sessions.read_assistant_replies.return_value = []
-        self.sessions.post_notice.side_effect = self._notice
-        self.driver = mock.Mock()
-        self.driver.drive.side_effect = (
-            lambda session, text: self.events.append('drive')
-        )
-        self.nodes: dict[str, NodeResult] = {}
-        self.wt = mock.Mock()
-        self.ctx = RunContext(
-            config=mock.Mock(), worktrees=self.wt,
-            sessions=self.sessions, run_id='r1', nodes=self.nodes,
-            stage_by_id={'plan': _PLAN}, lock=threading.RLock(),
-            max_rounds=2,
-        )
-        self.progress = RunProgress()
-        self.capture = mock.Mock()
-        self.checks = mock.Mock()
-        self.checks.plan_checks.return_value = []
-        #: Each check's disputes, round by round.
-        self.check_rounds: list[dict[str, tuple[str, ...]]] = []
-        #: ``(plan, note)`` each check was given.
-        self.checked: list[tuple[str, str]] = []
-        self.checks.run_plan_check.side_effect = self._run_check
-        self.source = mock.Mock()
-        self.decisions((self.plan, 'APPROVED'))
-        self.completed: set[str] = set()
-
-    def _notice(self, session: str, headline: str, details: str = '') -> bool:
-        self.events.append(f'notice {headline}')
-        self.notices.append((headline, details))
-        return True
-
-    def _run_check(
-        self, check: PipelineStage, plan: str, *, note: str = ''
-    ) -> tuple[str, ...]:
-        self.events.append('check')
-        self.checked.append((plan, note))
-        claims = self.check_rounds[0].pop(check.id)
-        if not self.check_rounds[0]:
-            self.check_rounds.pop(0)
-        self.nodes[check.id] = NodeResult(
-            check.id, 'check', output=f'{check.id} report'
-        )
-        return claims
-
-    def gate(self) -> PlanApproval:
-        return PlanApproval(
-            self.ctx, progress=self.progress, driver=self.driver,
-            capture=self.capture, checks=self.checks, source=self.source,
-            parallel=_in_turn, complete=self.completed.update,
-        )
-
-    def approve(self) -> str:
-        return self.gate().await_approval('s-plan', _PLAN)
-
-    def decisions(self, *pairs: tuple[str, str]) -> None:
-        self.source.wait.side_effect = [
-            PlanDecision(text, phrase) for text, phrase in pairs
-        ]
-
-    def with_checks(self, *checks: PipelineStage) -> None:
-        self.checks.plan_checks.return_value = list(checks)
-
-    def headlines(self) -> list[str]:
-        return [headline for headline, _details in self.notices]
-
-
-class TestAnApprovedPlan(_GateTest):
+class TestAnApprovedPlan(GateTest):
     """The text the human approved is the plan, as it stands."""
 
     def test_is_version_1_byte_for_byte(self) -> None:
@@ -144,14 +49,14 @@ class TestAnApprovedPlan(_GateTest):
         )
 
 
-class TestAConversationalApproval(_GateTest):
+class TestAConversationalApproval(GateTest):
     """An approval of a message that is not the plan needs a rewrite,
     and the rewrite needs an approval of its own."""
 
     def setUp(self) -> None:
         super().setUp()
         self.decisions(
-            (_PROPOSAL, 'APPROVED'), (self.rewrite, 'APPROVED'),
+            (PROPOSAL, 'APPROVED'), (self.rewrite, 'APPROVED'),
         )
 
     def test_drives_one_rewrite_turn(self) -> None:
@@ -193,7 +98,7 @@ class TestAConversationalApproval(_GateTest):
         self.sessions.read_latest_reply.return_value = 'Approved, frozen.'
         self.sessions.read_assistant_replies.return_value = [self.rewrite]
         self.decisions(
-            (_PROPOSAL, 'APPROVED'), ('Approved, frozen.', 'APPROVED'),
+            (PROPOSAL, 'APPROVED'), ('Approved, frozen.', 'APPROVED'),
         )
         self.assertEqual(self.approve(), self.rewrite)
 
@@ -204,17 +109,17 @@ class TestAConversationalApproval(_GateTest):
 
     def test_talk_after_the_rewrite_rewrites_again(self) -> None:
         self.decisions(
-            (_PROPOSAL, 'APPROVED'), ('One more change?', 'APPROVED'),
+            (PROPOSAL, 'APPROVED'), ('One more change?', 'APPROVED'),
             (self.rewrite, 'APPROVED'),
         )
         self.approve()
         self.assertEqual(self.driver.drive.call_count, 2)
 
 
-class TestApprovalWithChecks(_GateTest):
+class TestApprovalWithChecks(GateTest):
     def setUp(self) -> None:
         super().setUp()
-        self.with_checks(_CHECK)
+        self.with_checks(CHECK)
 
     def test_the_override_phrase_is_accepted_too(self) -> None:
         self.check_rounds = [{'plan-check': ()}]
@@ -254,7 +159,7 @@ class TestApprovalWithChecks(_GateTest):
     ) -> None:
         # The planner's last message is conversational; "as it stands"
         # is the version just checked, never a rewrite of it.
-        self.decisions((self.plan, 'APPROVED'), (_PROPOSAL, _APPROVED_AS_IS))
+        self.decisions((self.plan, 'APPROVED'), (PROPOSAL, _APPROVED_AS_IS))
         self.check_rounds = [{'plan-check': ('wrong table',)}]
         self.assertEqual(self.approve(), self.plan)
         self.assertEqual(self.checks.run_plan_check.call_count, 1)
@@ -264,10 +169,10 @@ class TestApprovalWithChecks(_GateTest):
         )
 
 
-class TestWhatTheCheckerIsGiven(_GateTest):
+class TestWhatTheCheckerIsGiven(GateTest):
     def setUp(self) -> None:
         super().setUp()
-        self.with_checks(_CHECK)
+        self.with_checks(CHECK)
         self.decisions((self.plan, 'APPROVED'), (self.rewrite, 'APPROVED'))
         self.check_rounds = [{'plan-check': ('wrong table',)},
                              {'plan-check': ()}]
@@ -289,14 +194,14 @@ class TestWhatTheCheckerIsGiven(_GateTest):
         self.assertIn('+TABLE port_ranges', note)
 
 
-class TestARoundChangesOnlyWhatWasApproved(_GateTest):
+class TestARoundChangesOnlyWhatWasApproved(GateTest):
     """A change to one section leaves every other one as it was."""
 
     def test_the_other_sections_are_byte_identical(self) -> None:
         sections = ['## One\nfirst', '## Two\nsecond', '## Three\nthird']
         v1 = plan_text(4000) + '\n\n' + '\n\n'.join(sections)
         v2 = v1.replace('## Two\nsecond', '## Two\nsecond, revised')
-        self.with_checks(_CHECK)
+        self.with_checks(CHECK)
         self.decisions((v1, 'APPROVED'), (v2, 'APPROVED'))
         self.check_rounds = [{'plan-check': ('two is wrong',)},
                              {'plan-check': ()}]
@@ -310,15 +215,15 @@ class TestARoundChangesOnlyWhatWasApproved(_GateTest):
         self.assertEqual(changed, ['-second', '+second, revised'])
 
 
-class TestARewriteAfterADispute(_GateTest):
+class TestARewriteAfterADispute(GateTest):
     """The fallback: a rewrite is shown, with every change, before any
     check reads it."""
 
     def setUp(self) -> None:
         super().setUp()
-        self.with_checks(_CHECK)
+        self.with_checks(CHECK)
         self.decisions(
-            (self.plan, 'APPROVED'), (_PROPOSAL, 'APPROVED'),
+            (self.plan, 'APPROVED'), (PROPOSAL, 'APPROVED'),
             (self.rewrite, 'APPROVED'),
         )
         self.check_rounds = [{'plan-check': ('wrong table',)},
@@ -346,7 +251,7 @@ class TestARewriteAfterADispute(_GateTest):
     def test_a_rewrite_unchanged_says_so_and_waits(self) -> None:
         self.sessions.read_latest_reply.return_value = self.plan
         self.decisions(
-            (self.plan, 'APPROVED'), (_PROPOSAL, 'APPROVED'),
+            (self.plan, 'APPROVED'), (PROPOSAL, 'APPROVED'),
             (self.rewrite, 'APPROVED'),
         )
         self.approve()
@@ -363,7 +268,7 @@ class TestARewriteAfterADispute(_GateTest):
         })
 
 
-class TestTheWaitIsLost(_GateTest):
+class TestTheWaitIsLost(GateTest):
     def test_ctrl_c_keeps_the_conversation(self) -> None:
         self.source.wait.side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
@@ -381,33 +286,33 @@ class TestTheWaitIsLost(_GateTest):
         )
 
 
-class TestCheckingAPlan(_GateTest):
+class TestCheckingAPlan(GateTest):
     def test_every_check_naming_the_plan_runs(self) -> None:
-        self.with_checks(_CHECK, _CHECK_B)
+        self.with_checks(CHECK, CHECK_B)
         self.check_rounds = [{'plan-check': (), 'plan-check-b': ()}]
-        self.gate().check(_PLAN, 'the plan', note='NOTE')
+        self.gate().check(PLAN, 'the plan', note='NOTE')
         self.assertEqual(
             self.checked, [('the plan', 'NOTE'), ('the plan', 'NOTE')]
         )
 
     def test_disputes_come_back_check_by_check(self) -> None:
-        self.with_checks(_CHECK, _CHECK_B)
+        self.with_checks(CHECK, CHECK_B)
         self.check_rounds = [{'plan-check': ('a', 'b'),
                               'plan-check-b': ('c',)}]
         self.assertEqual(
-            self.gate().check(_PLAN, 'the plan'),
+            self.gate().check(PLAN, 'the plan'),
             [('plan-check', 'a'), ('plan-check', 'b'),
              ('plan-check-b', 'c')],
         )
 
     def test_the_checks_are_marked_complete(self) -> None:
-        self.with_checks(_CHECK, _CHECK_B)
+        self.with_checks(CHECK, CHECK_B)
         self.check_rounds = [{'plan-check': (), 'plan-check-b': ()}]
-        self.gate().check(_PLAN, 'the plan')
+        self.gate().check(PLAN, 'the plan')
         self.assertEqual(self.completed, {'plan-check', 'plan-check-b'})
 
     def test_a_plan_no_check_names_passes(self) -> None:
-        self.assertEqual(self.gate().check(_PLAN, 'the plan'), [])
+        self.assertEqual(self.gate().check(PLAN, 'the plan'), [])
 
 
 class TestTheRewriteScope(unittest.TestCase):

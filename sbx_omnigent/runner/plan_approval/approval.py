@@ -30,6 +30,11 @@ from sbx_omnigent.runner.parsing.plans import (
     select_plan_of_record,
 )
 from sbx_omnigent.runner.plan_approval import notices
+from sbx_omnigent.runner.plan_approval.edits import (
+    EditsRefused,
+    apply_edits,
+    parse_edits,
+)
 from sbx_omnigent.runner.plan_approval.source import ApprovalSource
 from sbx_omnigent.runner.plan_approval.versions import (
     PlanVersion,
@@ -42,7 +47,11 @@ from sbx_omnigent.runner.prompts.checks import (
     _APPROVED_AS_IS,
     _PLAN_DECISION_PHRASES,
 )
-from sbx_omnigent.runner.prompts.plans import consolidation_instruction
+from sbx_omnigent.runner.prompts.plans import (
+    consolidation_instruction,
+    dispute_instruction,
+    edits_refused_instruction,
+)
 from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.swarm_session import SwarmSessionError
@@ -126,7 +135,12 @@ class PlanApproval:
             approved, phrase = self._wait(session, checks)
             as_is = bool(disputes) and phrase == _APPROVED_AS_IS
             before = versions.latest
-            version = _accept(versions, pending, approved, as_is=as_is)
+            try:
+                version = _accept(versions, pending, approved, as_is=as_is)
+            except EditsRefused as exc:
+                pending = None
+                self._refuse_edits(session, stage, before, exc.reasons)
+                continue
             if version is None:
                 pending = self._rewrite(session, stage, versions)
                 continue
@@ -176,7 +190,7 @@ class PlanApproval:
                     f'in version {version.number}. The pipeline moves on.',
                 )
                 return version.text
-            self._report_disputes(session, stage, disputes)
+            self._report_disputes(session, stage, disputes, version)
 
     def _open(
         self, session: str, checks: list[pipeline.PipelineStage]
@@ -430,65 +444,75 @@ class PlanApproval:
         session: str,
         stage: pipeline.PipelineStage,
         disputes: list[tuple[str, str]],
+        version: PlanVersion,
     ) -> None:
         """
         Put a plan check's disputes before the human, in their session.
 
         Sent as one turn to the planner, so the planner can walk the
-        human through each and propose a correction. The checker does
+        human through each and propose each fix as an exact edit to
+        the version checked, which the turn carries. The checker does
         not negotiate with the planner, and nothing is changed without
         the human: approval reopens, and their next reply decides.
 
         :param session: The planner session.
         :param stage: The plan stage.
         :param disputes: ``(check id, claim)`` per dispute.
+        :param version: The version that was checked.
         """
         sessions = self.ctx.sessions
         reports = '\n\n'.join(
             f'--- {check_id} ---\n{self.ctx.nodes[check_id].output}'
             for check_id in dict.fromkeys(cid for cid, _c in disputes)
         )
-        sessions.post_notice(
-            session,
-            f'Plan check found {len(disputes)} problem(s): the planner '
-            f'will propose fixes',
-            'The report from the check follows, sent to the planner, '
-            'which will walk you through each problem.',
-        )
+        sessions.post_notice(session, *notices.disputes_found(len(disputes)))
         self._driver.drive(
             session,
-            f'From the pipeline, not the human: a read-only check of the '
-            f'plan the human approved found {len(disputes)} problem(s): '
-            f'a claim about the existing code that the repository '
-            f'contradicts, or two sections that contradict each other. It '
-            f'ran commands against the repository; its reports are '
-            f'below.\n\n{reports}\n\nWalk the human through each problem '
-            f'and propose what you would change, and wait for them. Do not '
-            f'output a final plan yet. When they reply APPROVED, the plan '
-            f'is written out again with what they agreed, they approve '
-            f'that, and it is checked again; if they reply '
-            f'{_APPROVED_AS_IS}, the plan is accepted as it stands, with '
-            f'no further check.',
+            dispute_instruction(
+                len(disputes), reports, version.number, version.text
+            ),
         )
-        sessions.post_notice(
-            session,
-            'Your move: reply APPROVED to re-check, or APPROVED AS IS to '
-            'accept',
-            'Settle the problems above with the planner, in normal '
-            'messages. Then send a message that is exactly one of:\n\n'
-            'APPROVED: the plan is written out again with what you agreed, '
-            'you approve that, and it is checked again.\n\nAPPROVED AS IS: '
-            'the plan is accepted with no further check: the revised plan '
-            'if that is the last message from the planner, else the '
-            'version just checked.',
-        )
+        sessions.post_notice(session, *notices.your_move_after_disputes())
         listed = '\n'.join(f'  [{cid}] {claim}' for cid, claim in disputes)
         click.echo(
             f'[plan] {stage.id}: the plan check found {len(disputes)} '
-            f'problem(s):\n{listed}\nThey are in the planning session '
-            f'with the full reports. Settle them there, then reply '
-            f'APPROVED (written out, approved and checked again) or '
-            f'{_APPROVED_AS_IS} (accepted without another check).'
+            f'problem(s) in version {version.number}:\n{listed}\nThey are '
+            f'in the planning session with the full reports. Settle them '
+            f'there, then reply APPROVED (the agreed edits applied and '
+            f'checked again) or {_APPROVED_AS_IS} (accepted without '
+            f'another check).'
+        )
+
+    def _refuse_edits(
+        self,
+        session: str,
+        stage: pipeline.PipelineStage,
+        version: PlanVersion | None,
+        reasons: list[str],
+    ) -> None:
+        """
+        Send approved edits that did not apply back to the planner.
+
+        Nothing changes: the version stands, and approval reopens once
+        the planner has posted the edits again.
+
+        :param session: The planner session.
+        :param stage: The plan stage.
+        :param version: The version the edits were for.
+        :param reasons: Why each refused edit did not apply.
+        """
+        assert version is not None  # edits are read only against one
+        listed = '\n'.join(f'  {reason}' for reason in reasons)
+        click.echo(
+            f'[plan] {stage.id}: {len(reasons)} approved edit(s) did not '
+            f'apply to version {version.number}; sent back to the '
+            f'planner:\n{listed}'
+        )
+        self.ctx.sessions.post_notice(
+            session, *notices.edits_refused(version, reasons)
+        )
+        self._driver.drive(
+            session, edits_refused_instruction(version.number, reasons)
         )
 
 
@@ -524,13 +548,23 @@ def _accept(
         check's disputes.
     :returns: The version accepted, or ``None`` when *approved* is not
         a plan and there is no rewrite or checked version it accepts.
+    :raises EditsRefused: When *approved* holds edits to the newest
+        version that do not apply exactly.
     """
     if pending is not None and same_text(approved, pending.reply):
         return versions.add(pending.text, 'rewritten')
+    latest = versions.latest
+    if latest is not None:
+        # Edits are read only against a version: before the first
+        # one there is nothing to edit, and the message is treated as
+        # any other that is not the whole plan.
+        edits = parse_edits(approved)
+        if edits:
+            return versions.add(apply_edits(latest.text, edits), 'edited')
     if not plan_shape_failures(approved):
         return versions.add(approved, 'approved')
-    if as_is and versions.latest is not None:
+    if as_is and latest is not None:
         # "As it stands": the version just checked, never a rewrite
         # of it that nobody has seen.
-        return versions.latest
+        return latest
     return None
