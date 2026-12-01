@@ -17,9 +17,9 @@ requires-python = ">=3.12"
 # `pip install -e . --no-deps`) into that shared environment.
 #
 # Everything else this package imports is listed. The ranges are the ones
-# omnigent itself requires (0.20.0), so an environment that satisfies omnigent
-# satisfies these and installing never changes them. tests/test_packaging.py
-# fails on an import that isn't listed here.
+# omnigent itself requires (0.20.0 through 0.23.0), so an environment that
+# satisfies omnigent satisfies these and installing never changes them.
+# tests/test_packaging.py fails on an import that isn't listed here.
 dependencies = [
     "click>=8.0,<10",
     "pyyaml>=6.0,<7",

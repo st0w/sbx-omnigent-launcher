@@ -32,13 +32,13 @@ CLIS: tuple[str, ...] = ('claude', 'codex', 'agy')
 #: the two disagree, so update both together when a new image is
 #: checked.
 KNOWN_GOOD: Mapping[str, str] = {
-    'claude': '2.1.312',
-    'codex': '0.164.0',
-    'agy': '1.4.9',
+    'claude': '2.1.325',
+    'codex': '0.170.0',
+    'agy': '1.5.20',
 }
 
 #: The date :data:`KNOWN_GOOD` was recorded.
-KNOWN_GOOD_RECORDED = '2026-10-28'
+KNOWN_GOOD_RECORDED = '2026-11-30'
 
 #: Wall clock for the whole round-trip. ``sbx exec`` may start a stopped
 #: box, and three CLIs each start a runtime to print one line.

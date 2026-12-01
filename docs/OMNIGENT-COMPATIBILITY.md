@@ -20,7 +20,7 @@ than v0.13.0 keeps the agy bridge elsewhere; the in-VM patch then prints
 Omnigent's **multi-repo `start_host`** arrived after v0.13.0, so the launcher
 still spans both sides of it:
 
-| Omnigent surface | v0.13.0 | Later releases (v0.19.1, v0.20.0) | Handled by |
+| Omnigent surface | v0.13.0 | Later releases (v0.19.1, v0.20.0, v0.23.0) | Handled by |
 | --- | --- | --- | --- |
 | `RepoWorkspace` | `omnigent.server.managed_hosts` | `omnigent.onboarding.sandboxes.types` | `_compat.repo_workspace` (resolved lazily) |
 | `start_host` repositories | `repo_url` / `repo_branch` / `repo_name` | `repos: Sequence[RepoWorkspace]` | `SbxLauncher.start_host` accepts both; delegates in the shape the installed base declares |
@@ -43,11 +43,13 @@ It shares each session with `PUT /v1/sessions/{id}/permissions` (body `user_id`,
 
 ## Checking a new release
 
-Last checked against **v0.13.0**, **v0.19.1** and **v0.20.0**: the full unit suite
-passes on all three, and mypy reports the same errors against each, none of them
-in code that touches Omnigent. Pipeline runs also completed on v0.19.1 and
-v0.20.0, each with a Claude writer, a Codex and an agy reviewer, and the verify
-gate. v0.19.1 needed the one-line server fix described under [v0.19.0 and v0.19.1
+Last checked against **v0.23.0** on 2026-11-30: the full unit suite passes,
+mypy reports no errors against it, and two pipeline campaigns completed on it,
+using Claude, Codex and agy. Before that, against **v0.13.0**, **v0.19.1** and
+**v0.20.0**: the full unit suite passed on all three, and mypy reported the same
+errors against each, none of them in code that touches Omnigent. Pipeline runs
+also completed on v0.19.1 and v0.20.0, each with a Claude writer, a Codex and an
+agy reviewer, and the verify gate. v0.19.1 needed the one-line server fix described under [v0.19.0 and v0.19.1
 need an upstream fix](#v0190-and-v0191-need-an-upstream-fix); v0.20.0 includes
 it. The CLI versions those runs read are in `docs/HARNESS-VERSIONS.md`.
 
