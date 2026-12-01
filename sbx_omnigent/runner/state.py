@@ -12,6 +12,9 @@ it back for ``--resume``. The file itself is written and read by
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Annotated
+
+from pydantic import AfterValidator, Field, StrictBool, model_validator
 
 from sbx_omnigent import harness_versions
 from sbx_omnigent.pipeline.model import Subtask
@@ -21,6 +24,13 @@ from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import _COMMIT_RE, NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
+from sbx_omnigent.runner.records.saved import (
+    FROM_STATE,
+    KEPT,
+    Pairs,
+    SavedModel,
+    Strings,
+)
 
 #: Schema version of the run-state file. Bumped when the payload's
 #: shape changes, so a reader can refuse state it does not understand
@@ -142,7 +152,7 @@ def encode(state: RunState) -> dict:
         # could never finish inside one turn, stated no SELECT, and
         # the first candidate won by default.
         'reviewed_ok': sorted(state.reviewed_ok),
-        'reviews': [r.as_dict() for r in state.reviews],
+        'reviews': [r.model_dump(mode='json') for r in state.reviews],
         # The planner's conversation is buffered in memory the moment
         # its VM is freed, and that VM is then DELETED — so this buffer
         # is the only copy. Without it in the state, a --resume past
@@ -160,7 +170,7 @@ def encode(state: RunState) -> dict:
             ]
             for node, versions in state.plan_history.items()
         },
-        'judge_picks': [p.as_dict() for p in state.picks],
+        'judge_picks': [p.model_dump(mode='json') for p in state.picks],
         'last_branch_node': state.last_branch_node,
         'published': list(state.published),
         'nodes': {
@@ -181,6 +191,132 @@ def _copied(entry: dict[str, object]) -> dict[object, object]:
     """:returns: A copy of a harness entry's ``versions`` mapping."""
     versions = entry['versions']
     return dict(versions) if isinstance(versions, dict) else {}
+
+
+def _non_empty(text: str) -> str:
+    """:returns: *text*, when it is not empty."""
+    if not text:
+        raise ValueError('must not be empty')
+    return text
+
+
+#: A saved string that must say something.
+_Named = Annotated[str, AfterValidator(_non_empty)]
+
+
+def _commit(seed: str) -> str:
+    """:returns: *seed*, when it is empty or a git object id."""
+    if seed and not _COMMIT_RE.fullmatch(seed):
+        raise ValueError('not a commit')
+    return seed
+
+
+def _cli(name: str) -> str:
+    """:returns: *name*, when it is a harness CLI the launcher knows."""
+    if name not in harness_versions.CLIS:
+        raise ValueError('not a known CLI')
+    return name
+
+
+#: A harness CLI's name, e.g. ``claude``.
+_Cli = Annotated[str, AfterValidator(_cli)]
+
+
+class _ModuleNote(SavedModel):
+    """A decision or referral, as saved: ``{module, text}``."""
+
+    module: _Named
+    text: _Named
+
+
+class _ChunkPublish(SavedModel):
+    """
+    A published chunk, as saved: ``{seed, pr}``.
+
+    A malformed field becomes ``''``, so the next chunk's PR simply goes
+    without its link.
+    """
+
+    seed: Annotated[str, AfterValidator(_commit)] = ''
+    pr: str = ''
+
+
+class _HarnessRecord(SavedModel):
+    """
+    The versions one harness ran, as saved.
+
+    Anything malformed is dropped rather than trusted: a bad entry would
+    otherwise be compared against, and reported as a version change
+    that never happened.
+    """
+
+    runs: _Cli
+    versions: Annotated[dict[_Cli, str], KEPT]
+
+    @model_validator(mode='after')
+    def _some_version(self) -> _HarnessRecord:
+        """:returns: The record, when it kept a version."""
+        if not self.versions:
+            raise ValueError('no version kept')
+        return self
+
+
+class _SavedNode(SavedModel):
+    """A completed node, as saved."""
+
+    kind: _Named = 'reader'
+    branch: str | None = None
+    worktree: str | None = None
+    output: str = ''
+    verdict: str | None = None
+    selected: str | None = None
+
+
+class _SavedState(SavedModel):
+    """
+    The state file, as :func:`encode` writes it.
+
+    Read with :data:`FROM_STATE`, so a malformed value restores as its
+    default and a malformed entry is dropped (see
+    :mod:`sbx_omnigent.runner.records.saved`). Keys added after
+    :data:`RUN_STATE_VERSION` was set are absent from older state; each
+    restores the old, empty behaviour.
+    """
+
+    pipeline: str = ''
+    plan_of_record: str | None = None
+    subtasks: Annotated[tuple[Subtask, ...], KEPT] = ()
+    active_subtask: str | None = None
+    active_is_first: StrictBool = False
+    completed: Strings = ()
+    sessions: Strings = ()
+    decisions: Annotated[tuple[_ModuleNote, ...], KEPT] = ()
+    referrals: Annotated[tuple[_ModuleNote, ...], KEPT] = ()
+    dispositions: Annotated[dict[str, Disposition], KEPT] = Field(
+        default_factory=dict
+    )
+    blocking_claims: Annotated[dict[str, str], KEPT] = Field(
+        default_factory=dict
+    )
+    harness_versions: Annotated[dict[str, _HarnessRecord], KEPT] = Field(
+        default_factory=dict
+    )
+    completed_chunks: Strings = ()
+    chunk_publishes: Annotated[dict[str, _ChunkPublish], KEPT] = Field(
+        default_factory=dict
+    )
+    reviewed_ok: Strings = ()
+    reviews: Annotated[tuple[ReviewRecord, ...], KEPT] = ()
+    reader_turns: Annotated[dict[str, Pairs], KEPT] = Field(
+        default_factory=dict
+    )
+    plan_history: Annotated[
+        dict[str, Annotated[tuple[PlanVersion, ...], KEPT]], KEPT
+    ] = Field(default_factory=dict)
+    judge_picks: Annotated[tuple[JudgePick, ...], KEPT] = ()
+    last_branch_node: str | None = None
+    published: Strings = ()
+    nodes: Annotated[dict[str, _SavedNode], KEPT] = Field(default_factory=dict)
 
 
 def decode(raw: dict | None, run_id: str) -> RunState:
@@ -215,236 +351,48 @@ def decode(raw: dict | None, run_id: str) -> RunState:
             f'version {version!r}, this build writes '
             f'{RUN_STATE_VERSION}.'
         )
-    completed = set(_strings(raw.get('completed')))
-    name = raw.get('pipeline')
-    active = raw.get('active_subtask')
+    saved = _SavedState.model_validate(raw, context=FROM_STATE)
+    completed = set(saved.completed)
     return RunState(
         run_id=run_id,
-        pipeline=name if isinstance(name, str) else '',
-        plan_of_record=raw.get('plan_of_record'),
-        subtasks=_restore_subtasks(raw.get('subtasks')),
-        active_subtask=active if isinstance(active, str) else None,
-        active_is_first=raw.get('active_is_first') is True,
+        pipeline=saved.pipeline,
+        plan_of_record=saved.plan_of_record,
+        subtasks=list(saved.subtasks),
+        active_subtask=saved.active_subtask,
+        active_is_first=saved.active_is_first,
         completed=completed,
-        sessions=_strings(raw.get('sessions')),
-        # Absent from state written before referrals existed, which
-        # restores the old (empty) behaviour rather than failing.
-        decisions=_restore_module_notes(raw.get('decisions')),
-        referrals=_restore_module_notes(raw.get('referrals')),
-        # Absent before the gate existed. Empty restores the pre-gate
-        # behaviour (everything files).
-        dispositions=_restore_dispositions(raw.get('dispositions')),
-        # Absent before blocking claims were verified. Empty restores
-        # the old behaviour — no blocking claim files.
-        blocking_claims={
-            ident: text
-            for ident, text in _mapping(raw.get('blocking_claims')).items()
-            if isinstance(ident, str) and isinstance(text, str)
+        sessions=list(saved.sessions),
+        decisions=[(n.module, n.text) for n in saved.decisions],
+        referrals=[(n.module, n.text) for n in saved.referrals],
+        dispositions=dict(saved.dispositions),
+        blocking_claims=dict(saved.blocking_claims),
+        harness_versions={
+            label: {'runs': record.runs, 'versions': dict(record.versions)}
+            for label, record in saved.harness_versions.items()
         },
-        # Absent before versions were recorded (#17). Empty restores
-        # "nothing recorded".
-        harness_versions=_restore_harness_versions(
-            raw.get('harness_versions')
-        ),
-        completed_chunks=set(_strings(raw.get('completed_chunks'))),
-        # Absent before chunk PRs linked their own changes. Empty means
-        # the next PR goes without the link.
-        chunk_publishes=_restore_chunk_publishes(raw.get('chunk_publishes')),
-        reviewed_ok=set(_strings(raw.get('reviewed_ok'))),
-        reviews=_restore_reviews(raw.get('reviews')),
-        reader_turns=_restore_reader_turns(raw.get('reader_turns')),
-        plan_history=_restore_plan_history(raw.get('plan_history')),
-        picks=_restore_picks(raw.get('judge_picks')),
-        last_branch_node=raw.get('last_branch_node'),
-        published=_strings(raw.get('published')),
-        nodes=_restore_nodes(raw.get('nodes'), completed),
+        completed_chunks=set(saved.completed_chunks),
+        chunk_publishes={
+            chunk: {'seed': entry.seed, 'pr': entry.pr}
+            for chunk, entry in saved.chunk_publishes.items()
+        },
+        reviewed_ok=set(saved.reviewed_ok),
+        reviews=list(saved.reviews),
+        reader_turns=dict(saved.reader_turns),
+        plan_history=dict(saved.plan_history),
+        picks=list(saved.judge_picks),
+        last_branch_node=saved.last_branch_node,
+        published=list(saved.published),
+        nodes={
+            node_id: NodeResult(
+                node_id,
+                node.kind,
+                branch=node.branch,
+                worktree=node.worktree,
+                output=node.output,
+                verdict=node.verdict,
+                selected=node.selected,
+            )
+            for node_id, node in saved.nodes.items()
+            if node_id in completed
+        },
     )
-
-
-def _entries(raw: object) -> list[object]:
-    """:returns: *raw* if it is a list, else none: the wrong type is
-    dropped like a malformed entry, not iterated."""
-    return raw if isinstance(raw, list) else []
-
-
-def _strings(raw: object) -> list[str]:
-    """
-    The string entries of a list of ids or URLs.
-
-    Every such list in the state goes through this: a string in place
-    of the list would otherwise be read letter by letter, and a
-    non-string entry in ``completed`` failed the resume outright.
-
-    :param raw: The value from the state file.
-    :returns: Its string entries if it is a list, else none.
-    """
-    return [entry for entry in _entries(raw) if isinstance(entry, str)]
-
-
-def _mapping(raw: object) -> dict[object, object]:
-    """:returns: *raw* if it is a mapping, else an empty one."""
-    return raw if isinstance(raw, dict) else {}
-
-
-def _restore_subtasks(raw: object) -> list[Subtask]:
-    """:returns: The modules with both an id and a title."""
-    return [
-        Subtask(id=s['id'], title=s['title'])
-        for s in _entries(raw)
-        if isinstance(s, dict) and s.get('id') and s.get('title')
-    ]
-
-
-def _restore_module_notes(raw: object) -> list[tuple[str, str]]:
-    """:returns: ``(module, text)`` for each entry carrying both."""
-    return [
-        (d['module'], d['text'])
-        for d in _entries(raw)
-        if isinstance(d, dict) and d.get('module') and d.get('text')
-    ]
-
-
-def _restore_dispositions(raw: object) -> dict[str, Disposition]:
-    """:returns: Each verdict that is a mapping, by finding id."""
-    return {
-        ident: Disposition(
-            verdict=str(entry.get('verdict') or ''),
-            reason=str(entry.get('reason') or ''),
-        )
-        for ident, entry in _mapping(raw).items()
-        if isinstance(ident, str) and isinstance(entry, dict)
-    }
-
-
-def _restore_reviews(raw: object) -> list[ReviewRecord]:
-    """:returns: The reviews :meth:`ReviewRecord.from_dict` accepts."""
-    restored = (
-        ReviewRecord.from_dict(entry)
-        for entry in _entries(raw)
-        if isinstance(entry, dict)
-    )
-    return [rec for rec in restored if rec is not None]
-
-
-def _restore_picks(raw: object) -> list[JudgePick]:
-    """:returns: The picks :meth:`JudgePick.from_dict` accepts."""
-    restored = (
-        JudgePick.from_dict(entry)
-        for entry in _entries(raw)
-        if isinstance(entry, dict)
-    )
-    return [pick for pick in restored if pick is not None]
-
-
-def _restore_reader_turns(
-    raw: object,
-) -> dict[str, tuple[tuple[str, str], ...]]:
-    """:returns: Each reader's ``(role, text)`` pairs, by node."""
-    return {
-        node: tuple(
-            (pair[0], pair[1])
-            for pair in turns
-            if isinstance(pair, (list, tuple)) and len(pair) == 2
-        )
-        for node, turns in _mapping(raw).items()
-        if isinstance(node, str) and isinstance(turns, list)
-    }
-
-
-def _restore_plan_history(
-    raw: object,
-) -> dict[str, tuple[PlanVersion, ...]]:
-    """
-    :returns: Each planner's plan versions, by node. A version that is
-        not a whole record is left out.
-    """
-    return {
-        node: tuple(
-            PlanVersion(v['number'], v['text'], v['source'])
-            for v in versions
-            if isinstance(v, dict)
-            and isinstance(v.get('number'), int)
-            and isinstance(v.get('text'), str)
-            and isinstance(v.get('source'), str)
-        )
-        for node, versions in _mapping(raw).items()
-        if isinstance(node, str) and isinstance(versions, list)
-    }
-
-
-def _restore_nodes(raw: object, completed: set[str]) -> dict[str, NodeResult]:
-    """:returns: The completed nodes whose record is a mapping."""
-    return {
-        node_id: NodeResult(
-            node_id,
-            entry.get('kind') or 'reader',
-            branch=entry.get('branch'),
-            worktree=entry.get('worktree'),
-            output=entry.get('output') or '',
-            verdict=entry.get('verdict'),
-            selected=entry.get('selected'),
-        )
-        for node_id, entry in _mapping(raw).items()
-        if isinstance(node_id, str)
-        and node_id in completed
-        and isinstance(entry, dict)
-    }
-
-
-def _restore_chunk_publishes(raw: object) -> dict[str, dict[str, str]]:
-    """
-    Rebuild each published chunk's record from run state.
-
-    :param raw: The ``chunk_publishes`` value from the state file.
-    :returns: ``{chunk: {'seed': commit, 'pr': url}}``. An entry that is
-        not a mapping is dropped; a malformed field becomes ``''`` so
-        the next chunk's PR simply goes without its link.
-    """
-    if not isinstance(raw, dict):
-        return {}
-    restored: dict[str, dict[str, str]] = {}
-    for chunk, entry in raw.items():
-        if not isinstance(chunk, str) or not isinstance(entry, dict):
-            continue
-        seed = entry.get('seed')
-        pr = entry.get('pr')
-        restored[chunk] = {
-            'seed': seed
-            if isinstance(seed, str) and _COMMIT_RE.fullmatch(seed)
-            else '',
-            'pr': pr if isinstance(pr, str) else '',
-        }
-    return restored
-
-
-def _restore_harness_versions(raw: object) -> dict[str, dict[str, object]]:
-    """
-    Rebuild the recorded harness versions from run state.
-
-    Anything malformed is dropped rather than trusted: a bad entry would
-    otherwise be compared against, and reported as a version change
-    that never happened.
-
-    :param raw: The ``harness_versions`` value from the state file.
-    :returns: ``{label: {'runs': cli, 'versions': {cli: version}}}``.
-    """
-    if not isinstance(raw, dict):
-        return {}
-    restored: dict[str, dict[str, object]] = {}
-    for label, entry in raw.items():
-        if not isinstance(label, str) or not isinstance(entry, dict):
-            continue
-        runs = entry.get('runs')
-        versions = entry.get('versions')
-        if runs not in harness_versions.CLIS or not isinstance(
-            versions, dict
-        ):
-            continue
-        kept = {
-            cli: version
-            for cli, version in versions.items()
-            if cli in harness_versions.CLIS and isinstance(version, str)
-        }
-        if kept:
-            restored[label] = {'runs': runs, 'versions': kept}
-    return restored

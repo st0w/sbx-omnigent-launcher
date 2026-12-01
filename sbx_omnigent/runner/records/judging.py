@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Annotated, ClassVar
+
+from pydantic import StrictBool, StrictInt
 
 from sbx_omnigent.record_paths import RETAINED_DIR
+from sbx_omnigent.runner.records.saved import KEPT, Pairs, SavedModel, Strings
 
 
-@dataclass(frozen=True)
-class JudgePick:
+class JudgePick(SavedModel):
     """
     One judge's choice between competing implementations.
 
@@ -49,17 +51,28 @@ class JudgePick:
         consensus. Without it a reduced field reads as a full one (#47).
     :param uncontested: Only one candidate was left, so no judge ran and
         *stated* is ``None``. Not a judgment, and not a failed one.
+
+    Read back from run state leniently, like :class:`ReviewRecord`: a
+    pick without a string ``stage`` and ``selected`` is dropped.
+    ``forfeited`` and ``uncontested`` are absent from state written
+    before #47, which restores an ordinary contested pick.
     """
+
+    RESTORED_AS: ClassVar[dict[str, object]] = {
+        'chunk': None, 'candidates': (), 'stated': None,
+    }
 
     chunk: str | None
     stage: str
-    candidates: tuple[str, ...]
+    candidates: Strings
     selected: str
     stated: str | None
     reasoning: str = ''
-    retained: tuple[tuple[str, str], ...] = ()
-    forfeited: tuple[tuple[str, str, int], ...] = ()
-    uncontested: bool = False
+    retained: Pairs = ()
+    forfeited: Annotated[
+        tuple[tuple[str, str, StrictInt], ...], KEPT
+    ] = ()
+    uncontested: StrictBool = False
 
     @property
     def honored(self) -> bool:
@@ -79,64 +92,6 @@ class JudgePick:
         beaten = set(self.candidates) - {self.selected}
         withdrawn = {cand for cand, _review, _rounds in self.forfeited}
         return frozenset(beaten | withdrawn)
-
-    def as_dict(self) -> dict:
-        """:returns: A JSON-serializable form for the run state."""
-        return {
-            'chunk': self.chunk,
-            'stage': self.stage,
-            'candidates': list(self.candidates),
-            'selected': self.selected,
-            'stated': self.stated,
-            'reasoning': self.reasoning,
-            'retained': [list(pair) for pair in self.retained],
-            'forfeited': [list(entry) for entry in self.forfeited],
-            'uncontested': self.uncontested,
-        }
-
-    @classmethod
-    def from_dict(cls, raw: dict) -> JudgePick | None:
-        """
-        Rebuild a pick from run state, or ``None`` if unusable.
-
-        Defensive like :meth:`ReviewRecord.from_dict`: a resumed run
-        must not die over a malformed bookkeeping entry.
-
-        :param raw: One entry from the persisted ``judge_picks`` list.
-        :returns: The pick, or ``None``.
-        """
-        stage, selected = raw.get('stage'), raw.get('selected')
-        if not isinstance(stage, str) or not isinstance(selected, str):
-            return None
-        cands = raw.get('candidates')
-        stated = raw.get('stated')
-        chunk = raw.get('chunk')
-        why = raw.get('reasoning')
-        return cls(
-            chunk=chunk if isinstance(chunk, str) else None,
-            stage=stage,
-            candidates=tuple(c for c in (cands or []) if isinstance(c, str)),
-            selected=selected,
-            stated=stated if isinstance(stated, str) else None,
-            reasoning=why if isinstance(why, str) else '',
-            retained=tuple(
-                (pair[0], pair[1])
-                for pair in raw.get('retained') or []
-                if isinstance(pair, (list, tuple)) and len(pair) == 2
-            ),
-            # Both absent from state written before #47, which restores
-            # an ordinary contested pick.
-            forfeited=tuple(
-                (entry[0], entry[1], entry[2])
-                for entry in raw.get('forfeited') or []
-                if isinstance(entry, (list, tuple))
-                and len(entry) == 3
-                and isinstance(entry[0], str)
-                and isinstance(entry[1], str)
-                and type(entry[2]) is int
-            ),
-            uncontested=raw.get('uncontested') is True,
-        )
 
 
 def _withdrawn(pick: JudgePick) -> str:

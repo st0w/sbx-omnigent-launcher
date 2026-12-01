@@ -9,12 +9,12 @@ import unittest
 
 from sbx_omnigent.runner.plan_approval import notices
 from sbx_omnigent.runner.plan_approval.versions import (
-    PlanVersion,
     PlanVersions,
     diff_size,
     plan_diff,
     same_text,
 )
+from tests.support.records import plan_version
 
 
 class TestTheVersions(unittest.TestCase):
@@ -78,20 +78,20 @@ class TestTheCheckNote(unittest.TestCase):
 class TestTheDiff(unittest.TestCase):
     def test_names_both_versions(self) -> None:
         diff = plan_diff(
-            PlanVersion(1, 'a', 'approved'), PlanVersion(2, 'b', 'approved')
+            plan_version(1, 'a', 'approved'), plan_version(2, 'b', 'approved')
         )
         self.assertTrue(diff.startswith(
             '--- plan version 1\n+++ plan version 2\n'
         ))
 
     def test_is_empty_for_the_same_text(self) -> None:
-        version = PlanVersion(1, 'a', 'approved')
+        version = plan_version(1, 'a', 'approved')
         self.assertEqual(plan_diff(version, version), '')
 
     def test_counts_lines_added_and_removed(self) -> None:
         diff = plan_diff(
-            PlanVersion(1, 'a\nb\nc', 'approved'),
-            PlanVersion(2, 'a\nx\ny', 'approved'),
+            plan_version(1, 'a\nb\nc', 'approved'),
+            plan_version(2, 'a\nx\ny', 'approved'),
         )
         self.assertEqual(diff_size(diff), (2, 2))
 
@@ -108,7 +108,7 @@ class TestSameText(unittest.TestCase):
 
 class TestTheNotices(unittest.TestCase):
     def test_a_later_version_shows_its_size_and_diff(self) -> None:
-        version = PlanVersion(2, 'a\nc', 'approved')
+        version = plan_version(2, 'a\nc', 'approved')
         headline, details = notices.accepted(
             version, '--- x\n+++ y\n-b\n+c', new=True
         )
@@ -119,7 +119,7 @@ class TestTheNotices(unittest.TestCase):
 
     def test_an_unchanged_approval_says_so(self) -> None:
         headline, _details = notices.accepted(
-            PlanVersion(2, 'a', 'approved'), '', new=False
+            plan_version(2, 'a', 'approved'), '', new=False
         )
         self.assertEqual(headline, 'Plan version 2, unchanged')
 

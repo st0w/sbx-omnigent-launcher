@@ -20,6 +20,7 @@ from sbx_omnigent.runner.records.findings import (
 )
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.triage import FindingTriage
+from tests.support.records import disposition
 
 _REPORT = (
     'The parser accepts a negative port in src/ports.rs:40 and the '
@@ -77,7 +78,7 @@ class TestRecordingConclusions(_TriageTest):
         rec = _vote(findings=('a', 'b'), defects=('a', 'b'))
         triage = self.triage(rec)
         pending = triage.pending_findings()
-        gone = Disposition(DISPOSITION_ABSENT, 'checked ports.rs')
+        gone = disposition(DISPOSITION_ABSENT, 'checked ports.rs')
         triage.record_dispositions(pending, {2: gone})
         self.assertEqual(triage.dispositions, {finding_id(rec, 2): gone})
 
@@ -85,15 +86,15 @@ class TestRecordingConclusions(_TriageTest):
         rec = _vote(findings=('a', 'b', 'c'), defects=('a', 'b', 'c'))
         triage = self.triage(rec)
         kept = triage.record_dispositions(triage.pending_findings(), {
-            1: Disposition(DISPOSITION_FILED, 'real'),
-            2: Disposition(DISPOSITION_ABSENT, 'gone'),
+            1: disposition(DISPOSITION_FILED, 'real'),
+            2: disposition(DISPOSITION_ABSENT, 'gone'),
         })
         self.assertEqual(kept, 2)
 
     def test_a_blocking_claim_is_kept_with_its_restatement(self) -> None:
         rec = _vote(verdict='BLOCKING', blocking_report=_REPORT)
         triage = self.triage(rec)
-        real = Disposition(DISPOSITION_FILED, 'negative ports pass')
+        real = disposition(DISPOSITION_FILED, 'negative ports pass')
         kept = triage.record_blocking_dispositions(
             triage.pending_blocking_reports(), {(1, 1): real},
         )
@@ -108,7 +109,7 @@ class TestRecordingConclusions(_TriageTest):
         triage = self.triage(rec)
         kept = triage.record_blocking_dispositions(
             triage.pending_blocking_reports(),
-            {(7, 1): Disposition(DISPOSITION_FILED, 'invented')},
+            {(7, 1): disposition(DISPOSITION_FILED, 'invented')},
         )
         self.assertEqual((kept, triage.dispositions), (0, {}))
 
@@ -118,9 +119,9 @@ class TestRecordingConclusions(_TriageTest):
         triage = self.triage(rec, other)
         triage.record_blocking_dispositions(
             triage.pending_blocking_reports(),
-            {(1, 10): Disposition(DISPOSITION_FILED, 'tenth'),
-             (1, 2): Disposition(DISPOSITION_FILED, 'second'),
-             (2, 1): Disposition(DISPOSITION_FILED, 'not this vote')},
+            {(1, 10): disposition(DISPOSITION_FILED, 'tenth'),
+             (1, 2): disposition(DISPOSITION_FILED, 'second'),
+             (2, 1): disposition(DISPOSITION_FILED, 'not this vote')},
         )
         self.assertEqual(triage.blocking_claims_for(rec), [
             (blocking_finding_id(rec, 2), 'second'),
@@ -128,12 +129,12 @@ class TestRecordingConclusions(_TriageTest):
         ])
 
 
-_REAL = Disposition(DISPOSITION_FILED, 'real')
-_GONE = Disposition(DISPOSITION_ABSENT, 'gone')
+_REAL = disposition(DISPOSITION_FILED, 'real')
+_GONE = disposition(DISPOSITION_ABSENT, 'gone')
 
 
 def _dup(reason: str) -> Disposition:
-    return Disposition(DISPOSITION_DUPLICATE, reason)
+    return disposition(DISPOSITION_DUPLICATE, reason)
 
 
 class TestABlockingClaimKeepsItsSeverity(_TriageTest):

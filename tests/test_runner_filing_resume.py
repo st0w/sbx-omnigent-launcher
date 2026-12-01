@@ -16,7 +16,6 @@ from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
     DISPOSITION_FILED,
-    Disposition,
 )
 from sbx_omnigent.runner.records.findings import (
     _ALREADY_TRACKED,
@@ -26,6 +25,7 @@ from sbx_omnigent.runner.records.findings import (
 )
 from sbx_omnigent.tracked_issues import TrackedIssue
 from tests.support.filing import REPORT, FilingTest, vote
+from tests.support.records import disposition
 
 _REPORTS = 'docs/plans/demo-reviews.md'
 
@@ -44,8 +44,8 @@ class _ResumeTest(FilingTest):
         """One publish attempt, by a new process, as a resume is."""
         filer = self.filer(run_id=run_id)
         self.triage.record_dispositions(self.triage.pending_findings(), {
-            1: Disposition(DISPOSITION_FILED, 'real'),
-            2: Disposition(DISPOSITION_ABSENT, 'gone'),
+            1: disposition(DISPOSITION_FILED, 'real'),
+            2: disposition(DISPOSITION_ABSENT, 'gone'),
         })
         filer.publish('build', _REPORTS)
         return filer

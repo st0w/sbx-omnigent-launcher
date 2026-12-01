@@ -10,9 +10,10 @@ import unittest
 
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.render.plan_history import render_plan_history
+from tests.support.records import plan_version
 
-_V1 = PlanVersion(1, '# Plan\nTABLE ports\n', 'approved')
-_V2 = PlanVersion(2, '# Plan\nTABLE port_ranges\n', 'edited')
+_V1 = plan_version(1, '# Plan\nTABLE ports\n', 'approved')
+_V2 = plan_version(2, '# Plan\nTABLE port_ranges\n', 'edited')
 
 
 def _render(*versions: PlanVersion) -> str:
@@ -46,8 +47,8 @@ class TestTheRecord(unittest.TestCase):
         self.assertNotIn('TABLE ports', _render(_V1))
 
     def test_a_diff_of_code_blocks_keeps_its_own_fence(self) -> None:
-        v1 = PlanVersion(1, '```sql\nSELECT 1\n```\n', 'approved')
-        v2 = PlanVersion(2, '````sh\nls\n````\n', 'edited')
+        v1 = plan_version(1, '```sql\nSELECT 1\n```\n', 'approved')
+        v2 = plan_version(2, '````sh\nls\n````\n', 'edited')
         doc = _render(v1, v2)
         self.assertIn('`````diff', doc)
         self.assertTrue(doc.rstrip().endswith('`````'))

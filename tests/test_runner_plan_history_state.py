@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 from sbx_omnigent.pipeline.load import load_pipeline
-from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.run import PipelineRunner
+from tests.support.records import plan_version
 
 _PIPELINE = """\
 name: app
@@ -32,7 +32,7 @@ stages:
 """
 
 _HISTORY = {'plan': (
-    PlanVersion(1, 'v1', 'approved'), PlanVersion(2, 'v2', 'edited'),
+    plan_version(1, 'v1', 'approved'), plan_version(2, 'v2', 'edited'),
 )}
 
 

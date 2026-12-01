@@ -21,7 +21,6 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_FILED,
-    Disposition,
 )
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
@@ -30,6 +29,7 @@ from sbx_omnigent.runner.records.findings import (
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.security_records import SecurityRecords
 from sbx_omnigent.runner.triage import FindingTriage
+from tests.support.records import disposition
 
 _PIPELINE = """\
 name: demo
@@ -247,7 +247,7 @@ class TestTheSummary(_RecordsTest):
             1, findings=('[security-low] a',), defects=('[security-low] a',),
             saved=_jsonl('LOW'),
         )
-        self.triage.dispositions[finding_id(rec, 1)] = Disposition(
+        self.triage.dispositions[finding_id(rec, 1)] = disposition(
             'absent', 'checked db.rs',
         )
         self.assertIn(
@@ -262,7 +262,7 @@ class TestTheSummary(_RecordsTest):
             saved=_jsonl('HIGH'),
         )
         ident = blocking_finding_id(rec, 1)
-        self.triage.dispositions[ident] = Disposition(DISPOSITION_FILED, 'x')
+        self.triage.dispositions[ident] = disposition(DISPOSITION_FILED, 'x')
         self.triage.blocking_claims[ident] = 'the name is unescaped'
         self.filing.outcomes[ident] = 'Filed: https://x/2'
         self.assertIn(

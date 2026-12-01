@@ -17,14 +17,16 @@ can read.
 from __future__ import annotations
 
 import difflib
-from dataclasses import dataclass
+
+from pydantic import StrictInt
+
+from sbx_omnigent.runner.records.saved import SavedModel
 
 #: Lines of context around each change in a diff.
 _CONTEXT = 2
 
 
-@dataclass(frozen=True)
-class PlanVersion:
+class PlanVersion(SavedModel):
     """
     One version of a plan.
 
@@ -33,9 +35,12 @@ class PlanVersion:
     :param source: ``'approved'`` for text the human approved as it
         stands, ``'rewritten'`` for a rewrite the human approved after
         reading it.
+
+    Read back from run state, a version that is not a whole record is
+    dropped.
     """
 
-    number: int
+    number: StrictInt
     text: str
     source: str
 
@@ -115,7 +120,9 @@ class PlanVersions:
         latest = self.latest
         if latest is not None and same_text(latest.text, text):
             return latest
-        version = PlanVersion(len(self._versions) + 1, text, source)
+        version = PlanVersion(
+            number=len(self._versions) + 1, text=text, source=source
+        )
         self._versions.append(version)
         return version
 

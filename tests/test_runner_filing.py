@@ -11,7 +11,6 @@ from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
     DISPOSITION_DUPLICATE,
     DISPOSITION_FILED,
-    Disposition,
 )
 from sbx_omnigent.runner.records.findings import (
     blocking_finding_id,
@@ -21,6 +20,7 @@ from sbx_omnigent.runner.records.findings import (
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.tracked_issues import TrackedIssue
 from tests.support.filing import REPORT, FilingTest, vote
+from tests.support.records import disposition
 
 
 class TestFilingFindings(FilingTest):
@@ -58,7 +58,7 @@ class TestFilingFindings(FilingTest):
     def test_a_withheld_finding_is_summarised_with_its_reason(self) -> None:
         filer = self.filer()
         rec = self.finding('ports are unchecked')
-        self.triage.dispositions[finding_id(rec, 1)] = Disposition(
+        self.triage.dispositions[finding_id(rec, 1)] = disposition(
             DISPOSITION_ABSENT, 'checked ports.rs:40',
         )
         filer.publish('build', None)
@@ -112,7 +112,7 @@ class TestFilingBlockingClaims(FilingTest):
 
     def test_a_claim_that_reproduces_is_filed(self) -> None:
         filer = self.filer()
-        rec = self.blocked({(1, 1): Disposition(DISPOSITION_FILED, 'real')})
+        rec = self.blocked({(1, 1): disposition(DISPOSITION_FILED, 'real')})
         filer.publish('build', None)
         (_title, body, _labels), = self.wt.issues
         ident = blocking_finding_id(rec, 1)
@@ -131,7 +131,7 @@ class TestFilingBlockingClaims(FilingTest):
 
     def test_a_claim_triage_kept_out_is_summarised(self) -> None:
         filer = self.filer()
-        rec = self.blocked({(1, 1): Disposition(DISPOSITION_ABSENT, 'fixed')})
+        rec = self.blocked({(1, 1): disposition(DISPOSITION_ABSENT, 'fixed')})
         filer.publish('build', None)
         (title, _body, _labels), = self.wt.issues
         self.assertIn('withheld', title)
@@ -146,9 +146,9 @@ class TestFilingBlockingClaims(FilingTest):
         note = self.finding('the client follows redirects')
         self.triage.record_dispositions(
             self.triage.pending_findings(),
-            {1: Disposition(DISPOSITION_FILED, 'real')},
+            {1: disposition(DISPOSITION_FILED, 'real')},
         )
-        rec = self.blocked({(1, 1): Disposition(
+        rec = self.blocked({(1, 1): disposition(
             DISPOSITION_DUPLICATE, 'of 1 — google.py:88 follows redirects',
         )})
         filer.publish('build', None)

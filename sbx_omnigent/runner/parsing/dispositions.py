@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from typing import ClassVar
+
+from sbx_omnigent.runner.records.saved import SavedModel
 
 #: What a verifier may conclude about one finding, and whether that
 #: conclusion keeps it out of the tracker.
@@ -89,8 +91,7 @@ def _verdict_in(phrase: str) -> tuple[str, str] | None:
     return None
 
 
-@dataclass(frozen=True)
-class Disposition:
+class Disposition(SavedModel):
     """
     One verifier's conclusion about one finding.
 
@@ -99,7 +100,12 @@ class Disposition:
         whatever the verdict — a finding kept OUT of the tracker needs
         its reason more than one that goes in, because nobody will see
         the finding again to judge the call.
+
+    Read back from run state, a conclusion that is not a mapping is
+    dropped, and a malformed verdict or reason restores as ``''``.
     """
+
+    RESTORED_AS: ClassVar[dict[str, object]] = {'verdict': ''}
 
     verdict: str
     reason: str = ''
