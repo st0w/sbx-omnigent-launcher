@@ -11,8 +11,7 @@ from dataclasses import dataclass, replace
 
 import click
 
-from sbx_omnigent import pipeline
-from sbx_omnigent.pipeline import Subtask
+from sbx_omnigent.pipeline.model import PipelineStage, Subtask, _iter_stages
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.filing import FindingFiler
@@ -42,8 +41,8 @@ class CampaignHooks:
     :param sample_disk: Records a disk sample, named by the event.
     """
 
-    run_stage: Callable[[pipeline.PipelineStage], None]
-    gate: Callable[[str, Sequence[pipeline.PipelineStage]], None]
+    run_stage: Callable[[PipelineStage], None]
+    gate: Callable[[str, Sequence[PipelineStage]], None]
     save_state: Callable[[], None]
     dispose_prewarmed: Callable[[], None]
     session_count: Callable[[], int]
@@ -81,7 +80,7 @@ class Campaign:
         self._hooks = hooks
 
     def applies(
-        self, build_stages: Sequence[pipeline.PipelineStage]
+        self, build_stages: Sequence[PipelineStage]
     ) -> bool:
         """
         Whether to run the build cycle once per proposed chunk.
@@ -97,7 +96,7 @@ class Campaign:
 
     def run(
         self,
-        loop_stages: list[pipeline.PipelineStage],
+        loop_stages: list[PipelineStage],
         *,
         per_module: bool,
     ) -> None:
@@ -143,7 +142,7 @@ class Campaign:
         )
         writer_ids = {
             s.id
-            for s in pipeline._iter_stages(tuple(loop_stages))
+            for s in _iter_stages(tuple(loop_stages))
             if s.write
         }
         for index, sub in enumerate(self.progress.subtasks):
@@ -161,7 +160,7 @@ class Campaign:
         self,
         index: int,
         sub: Subtask,
-        loop_stages: list[pipeline.PipelineStage],
+        loop_stages: list[PipelineStage],
         planner_ids: set[str],
         writer_ids: set[str],
     ) -> None:
@@ -183,7 +182,7 @@ class Campaign:
         )
         # Register the namespaced stages so a review loop-back can
         # look its writer up by the namespaced id.
-        for st in pipeline._iter_stages(tuple(staged)):
+        for st in _iter_stages(tuple(staged)):
             if st.run or st.parallel:
                 self.ctx.stage_by_id[st.id] = st
         for st in staged:
@@ -267,7 +266,7 @@ class Campaign:
         )
 
     def _plan_for(
-        self, sub: pipeline.Subtask, *, first: bool
+        self, sub: Subtask, *, first: bool
     ) -> tuple[str | None, str]:
         """
         The plan text + repo path to commit for a chunk, if any.
@@ -316,7 +315,7 @@ class Campaign:
         self._hooks.dispose_sessions_since(mark)
 
     def _reclaim_worktrees(
-        self, staged: list[pipeline.PipelineStage], winner: str
+        self, staged: list[PipelineStage], winner: str
     ) -> None:
         """
         Reclaim a published chunk's node clones.
@@ -342,7 +341,7 @@ class Campaign:
             return
         node_ids = [
             st.id
-            for st in pipeline._iter_stages(tuple(staged))
+            for st in _iter_stages(tuple(staged))
             if st.run or st.parallel
         ]
         # The gate cuts its own throwaway clone; sweep it up too.
@@ -362,12 +361,12 @@ class Campaign:
 
 def namespace_stages(
     chunk_id: str,
-    stages: list[pipeline.PipelineStage],
+    stages: list[PipelineStage],
     planner_ids: set[str],
     writer_ids: set[str],
     *,
     seed_campaign: bool,
-) -> list[pipeline.PipelineStage]:
+) -> list[PipelineStage]:
     """
     *stages* with their ids and references namespaced for a module.
 
@@ -380,7 +379,7 @@ def namespace_stages(
         thread (every module after the first).
     :returns: The namespaced copies, in order.
     """
-    out: list[pipeline.PipelineStage] = []
+    out: list[PipelineStage] = []
     for stage in stages:
         if stage.parallel:
             subs = tuple(
@@ -405,12 +404,12 @@ def namespace_stages(
 
 def _namespace_one(
     chunk_id: str,
-    stage: pipeline.PipelineStage,
+    stage: PipelineStage,
     planner_ids: set[str],
     writer_ids: set[str],
     *,
     seed_campaign: bool,
-) -> pipeline.PipelineStage:
+) -> PipelineStage:
     """Namespace one stage's id + references (planner refs stay)."""
     def ns(ref: str) -> str:
         return ref if ref in planner_ids else f'{chunk_id}-{ref}'

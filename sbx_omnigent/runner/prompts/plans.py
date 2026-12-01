@@ -9,7 +9,7 @@ a whole plan now keeps that plan as written, with no rewrite.
 
 from __future__ import annotations
 
-from sbx_omnigent.pipeline import Subtask
+from sbx_omnigent.pipeline.model import Subtask
 
 
 def consolidation_instruction(module: Subtask | None) -> str:

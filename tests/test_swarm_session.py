@@ -28,7 +28,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline, swarm_session
+from sbx_omnigent import swarm_session
 from sbx_omnigent.runner.cli import main as runner_main
 from sbx_omnigent.swarm_session import (
     _DEFAULT_TERMINAL_SETTLE_S,
@@ -209,22 +209,6 @@ class TestApprovedPlanText(unittest.TestCase):
         """
         self.assertEqual(_PLAN_APPROVAL_PHRASES, ('APPROVED',))
         self.assertEqual(_APPROVE, _PLAN_APPROVAL_PHRASES)
-
-    def test_the_planner_template_names_what_the_gate_accepts(self) -> None:
-        """The guidance and the matcher must not drift apart.
-
-        The reviewer reads the planner's message in the UI, not the
-        runner's terminal, so the template is where the rule actually
-        reaches a human. A template naming a phrase the gate refuses
-        would strand the pipeline on a message the human was told to
-        send.
-        """
-        prompt = pipeline.template_prompt('planner')
-
-        self.assertIn('APPROVED', prompt)
-        for retired in ('PLAN COMPLETE', 'PLAN APPROVED'):
-            with self.subTest(retired=retired):
-                self.assertNotIn(retired, prompt)
 
     def test_answers_are_not_mistaken_for_approval(self) -> None:
         items = [

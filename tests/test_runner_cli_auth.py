@@ -149,7 +149,7 @@ def _option(name: str) -> click.Option:
 class TestCommand(_WithLogin):
     def invoke(self, *args: str, **stubs: mock.Mock) -> Result:
         replaced: dict[str, mock.Mock] = {
-            'pipeline': mock.DEFAULT,
+            'load_pipeline': mock.DEFAULT,
             'preflight_sbx': mock.DEFAULT,
             'resolve_publish_token': mock.DEFAULT,
             **stubs,
@@ -224,8 +224,8 @@ class TestCommand(_WithLogin):
             '--resume',
             '--skip-disk-check', '--skip-agy-check',
             session_client=make_client,
-            pipeline=mock.Mock(
-                **{'load_pipeline.return_value.name': 'p'}
+            load_pipeline=mock.Mock(
+                **{'return_value.name': 'p'}
             ),
             read_operator_egress=mock.Mock(return_value=None),
             WorktreeManager=mock.Mock(

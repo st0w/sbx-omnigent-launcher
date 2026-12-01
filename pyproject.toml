@@ -52,6 +52,7 @@ omni-sbx-agy = "sbx_omnigent.agy:main"
 # wheel (tests/test_packaging.py checks the list).
 packages = [
     "sbx_omnigent",
+    "sbx_omnigent.pipeline",
     "sbx_omnigent.runner",
     "sbx_omnigent.runner.parsing",
     "sbx_omnigent.runner.plan_approval",

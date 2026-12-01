@@ -13,7 +13,8 @@ from pathlib import PurePosixPath
 
 import click
 
-from sbx_omnigent import pipeline, security_scan, security_summary
+from sbx_omnigent import security_scan, security_summary
+from sbx_omnigent.pipeline.model import Subtask, _iter_stages
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.paths import security_folder
@@ -120,7 +121,7 @@ class SecurityRecords:
         winner: str,
         plan_path: str,
         *,
-        module: pipeline.Subtask | None,
+        module: Subtask | None,
     ) -> str | None:
         """
         Commit the chunk's security summary, after its findings filed.
@@ -238,7 +239,7 @@ class SecurityRecords:
         """
         claims = self._triage.blocking_claims_for(rec)
         if not claims and not any(
-            stage.verifies for stage in pipeline._iter_stages(
+            stage.verifies for stage in _iter_stages(
                 self.ctx.config.stages
             )
         ):

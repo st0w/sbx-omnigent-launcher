@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import re
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import Subtask
+from sbx_omnigent.pipeline.subtasks import (
+    _SUBTASK_ITEM_RE,
+    parse_subtask_items,
+)
 from sbx_omnigent.runner.errors import PipelineRunError
 
 #: The planner's ordered chunk list (see :func:`parse_subtasks`): a line
@@ -238,7 +242,7 @@ def plan_shape_failures(text: str | None) -> list[str]:
     return why
 
 
-def parse_subtasks(text: str | None) -> list[pipeline.Subtask]:
+def parse_subtasks(text: str | None) -> list[Subtask]:
     """
     Parse the planner's ordered ``SUBTASKS:`` block into chunks.
 
@@ -265,10 +269,10 @@ def parse_subtasks(text: str | None) -> list[pipeline.Subtask]:
     for line in text[header.end():].splitlines():
         if not line.strip():
             continue  # tolerate blank lines within the list
-        if pipeline._SUBTASK_ITEM_RE.match(line) is None:
+        if _SUBTASK_ITEM_RE.match(line) is None:
             break  # prose after the list ends the block
         block.append(line)
-    return pipeline.parse_subtask_items('\n'.join(block))
+    return parse_subtask_items('\n'.join(block))
 
 
 def select_plan_of_record(

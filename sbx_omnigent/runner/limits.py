@@ -42,8 +42,8 @@ _DISK_FLOOR_BYTES = 5_000_000_000
 #:
 #: Was 2.0 GB, which measurement put BELOW the smallest writer this
 #: project has ever produced (2.2 GB) and 13x under the largest
-#: (26 GB) — see :class:`sbx_omnigent.pipeline.DiskSpec` for the full
-#: calibration and the two things that multiply it.
+#: (26 GB) — see :class:`sbx_omnigent.pipeline.model.DiskSpec` for the
+#: full calibration and the two things that multiply it.
 _WORKTREE_DISK_BYTES = 4_000_000_000
 
 #: agy (native-TUI) turn-delivery hardening, all launcher-side. The agy

@@ -13,7 +13,8 @@ from collections.abc import Callable, Sequence
 
 import click
 
-from sbx_omnigent import pipeline, verify
+from sbx_omnigent import verify
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.filing import FindingFiler
@@ -109,14 +110,14 @@ class Publisher:
 
     def publish_module(
         self,
-        sub: pipeline.Subtask,
+        sub: Subtask,
         winner: str,
         *,
         first: bool,
         plan: str | None,
         plan_path: str,
         prior: str | None,
-        subtasks: Sequence[pipeline.Subtask],
+        subtasks: Sequence[Subtask],
     ) -> None:
         """
         Publish one module's winner to ``pipeline/<run>-<module>``.
@@ -205,7 +206,7 @@ class Publisher:
         branch_node: str,
         *,
         plan: str | None,
-        module: pipeline.Subtask | None,
+        module: Subtask | None,
     ) -> str:
         """
         Publish a single pass's branch, with its records.
@@ -277,7 +278,7 @@ class Publisher:
         return result
 
     def _span(
-        self, module: pipeline.Subtask, winner: str, prior: str | None
+        self, module: Subtask, winner: str, prior: str | None
     ) -> ChunkSpan | None:
         """
         What a module's PR adds on top of the previous module.

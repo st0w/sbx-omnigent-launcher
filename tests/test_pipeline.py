@@ -5,6 +5,7 @@ Run: .venv/bin/python -m unittest discover -s tests
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -16,8 +17,24 @@ import yaml
 from omnigent.spec import parse
 
 from sbx_omnigent import claude
-from sbx_omnigent import pipeline as P
 from sbx_omnigent._compat import CODEX_EFFORTS
+from sbx_omnigent.pipeline.bundles import (
+    materialize_agents,
+    namespaced_agent_name,
+)
+from sbx_omnigent.pipeline.errors import PipelineError
+from sbx_omnigent.pipeline.image_spec import _IMAGE_FORMAT, image_tag
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import (
+    PipelineConfig,
+    PipelineStage,
+    _iter_stages,
+)
+from sbx_omnigent.pipeline.templates import (
+    _TEMPLATES_DIR,
+    available_templates,
+    template_prompt,
+)
 
 _FULL = """\
 version: 1
@@ -63,8 +80,8 @@ class _Base(unittest.TestCase):
         p.write_text(text, encoding='utf-8')
         return p
 
-    def _load(self, text: str) -> P.PipelineConfig:
-        return P.load_pipeline(self._write(text))
+    def _load(self, text: str) -> PipelineConfig:
+        return load_pipeline(self._write(text))
 
 
 class TestLoadPipeline(_Base):
@@ -105,20 +122,20 @@ class TestLoadPipeline(_Base):
         self.assertEqual(cfg.stages[1].on_block, 'build')
 
     def test_missing_repo_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load('agents:\n  a: {template: coder}\n')
 
     def test_no_agents_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load('repo: ./p\nagents: {}\n')
 
     def test_unknown_template_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load('repo: ./p\nagents:\n  a: {template: nope}\n')
 
     def test_prompt_and_prompt_file_conflict(self) -> None:
         (self.root / 'p.md').write_text('hi', encoding='utf-8')
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n'
                 '  a: {prompt: inline, prompt_file: ./p.md}\n'
@@ -140,11 +157,11 @@ class TestLoadPipeline(_Base):
         self.assertEqual(cfg.agents['a'].prompt, 'just this')
 
     def test_agent_without_template_or_prompt_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load('repo: ./p\nagents:\n  a: {harness: claude-native}\n')
 
     def test_skills_missing_dir_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n'
                 '  a: {template: coder, skills: ./nope}\n'
@@ -171,7 +188,7 @@ class TestLoadPipeline(_Base):
         self.assertEqual(cfg.publish.branch, 'build')
 
     def test_publish_invalid_mode(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n  build: {template: coder}\n'
                 'publish: bogus\n'
@@ -186,7 +203,7 @@ class TestLoadPipeline(_Base):
     def test_plan_artifact_unsafe_path_errors(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         for bad in ('/etc/x.md', '../escape.md', 'docs/../../x'):
-            with self.assertRaises(P.PipelineError):
+            with self.assertRaises(PipelineError):
                 self._load(base + f'plan_artifact: {bad}\n')
 
     def test_context_parsed_and_optional(self) -> None:
@@ -197,7 +214,7 @@ class TestLoadPipeline(_Base):
 
     def test_context_non_string_errors(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'context: [not, a, string]\n')
 
     def test_context_from_file(self) -> None:
@@ -211,12 +228,12 @@ class TestLoadPipeline(_Base):
     def test_context_and_context_file_conflict(self) -> None:
         self._write('x', 'ctx.md')
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'context: inline\ncontext_file: ctx.md\n')
 
     def test_context_file_missing_errors(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'context_file: nope.md\n')
 
     def test_task_and_acceptance_from_file(self) -> None:
@@ -231,7 +248,7 @@ class TestLoadPipeline(_Base):
     def test_task_and_task_file_conflict(self) -> None:
         self._write('x', 't.md')
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'task: inline\ntask_file: t.md\n')
 
     def test_subtasks_default_empty(self) -> None:
@@ -273,7 +290,7 @@ class TestLoadPipeline(_Base):
     def test_subtasks_and_file_conflict(self) -> None:
         self._write('- [m0] x\n', 'mods.md')
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 base + 'subtasks:\n  - {id: m0, title: x}\n'
                 'subtask_file: mods.md\n'
@@ -281,25 +298,25 @@ class TestLoadPipeline(_Base):
 
     def test_subtask_file_missing_errors(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'subtask_file: nope.md\n')
 
     def test_subtask_file_no_items_errors(self) -> None:
         self._write('just prose, no items here\n', 'mods.md')
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'subtask_file: mods.md\n')
 
     def test_subtasks_empty_list_errors(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'subtasks: []\n')
 
     def test_subtasks_missing_fields_error(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'subtasks:\n  - {id: m0}\n')
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'subtasks:\n  - {title: no id}\n')
 
     def test_turn_timeout_default_and_custom(self) -> None:
@@ -311,7 +328,7 @@ class TestLoadPipeline(_Base):
     def test_turn_timeout_must_be_a_positive_number(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         for bad in ('0', '-5', 'soon', 'true'):
-            with self.assertRaises(P.PipelineError):
+            with self.assertRaises(PipelineError):
                 self._load(base + f'turn_timeout: {bad}\n')
 
     def test_setup_inline_and_from_file(self) -> None:
@@ -326,7 +343,7 @@ class TestLoadPipeline(_Base):
     def test_setup_and_setup_file_conflict(self) -> None:
         self._write('x', 'env.md')
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'setup: inline\nsetup_file: env.md\n')
 
     def test_generated_default_and_custom(self) -> None:
@@ -338,7 +355,7 @@ class TestLoadPipeline(_Base):
     def test_generated_must_be_a_list_of_strings(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         for bad in ('"*.lock"', '{a: b}', '[1, 2]', '[""]'):
-            with self.assertRaises(P.PipelineError):
+            with self.assertRaises(PipelineError):
                 self._load(base + f'generated: {bad}\n')
 
     def test_guarded_default_and_custom(self) -> None:
@@ -355,7 +372,7 @@ class TestLoadPipeline(_Base):
     def test_guarded_must_be_a_list_of_strings(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         for bad in ('"deny.toml"', '{a: b}', '[1, 2]', '[""]'):
-            with self.assertRaises(P.PipelineError):
+            with self.assertRaises(PipelineError):
                 self._load(base + f'guarded: {bad}\n')
 
     def test_verify_absent_by_default(self) -> None:
@@ -384,14 +401,14 @@ class TestLoadPipeline(_Base):
 
     def test_verify_command_required(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(base + 'verify:\n  coverage_min: 95\n')
 
     def test_verify_placeholder_without_a_threshold_errors(self) -> None:
         # Otherwise a literal brace reaches the shell and fails
         # cryptically inside a microVM, minutes later.
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 base + 'verify:\n  command: cov --min {coverage_min}\n'
             )
@@ -399,7 +416,7 @@ class TestLoadPipeline(_Base):
     def test_verify_threshold_must_be_a_sane_number(self) -> None:
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         for bad in ('-1', '101', 'high', 'true'):
-            with self.assertRaises(P.PipelineError):
+            with self.assertRaises(PipelineError):
                 self._load(
                     base + f'verify:\n  command: c\n  coverage_min: {bad}\n'
                 )
@@ -422,7 +439,7 @@ class TestLoadPipeline(_Base):
         # into the gate's shell died on its first word ("sh: 2: This:
         # not found", exit 127) — which then looked like the branch
         # failing its tests and re-drove a writer three times.
-        with self.assertRaises(P.PipelineError) as ctx:
+        with self.assertRaises(PipelineError) as ctx:
             self._load(
                 self._gated(
                     'verify:\n  command: cargo test\n', self._PROSE_SETUP
@@ -459,7 +476,7 @@ class TestLoadPipeline(_Base):
         self.assertIsNone(cfg.verify.setup)
 
     def test_a_non_string_verify_setup_is_rejected(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 self._gated('verify:\n  command: t\n  setup: [a, b]\n')
             )
@@ -467,7 +484,7 @@ class TestLoadPipeline(_Base):
     def test_stacking_is_refused(self) -> None:
         # A stacked PR's base is the previous chunk's branch, and
         # merging that PR with its branch deleted closes this one.
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(
                 'repo: ./p\nagents:\n  a: {template: coder}\n'
                 'publish:\n  mode: pr\n  stack: true\n'
@@ -492,7 +509,7 @@ class TestLoadPipeline(_Base):
     def test_a_non_boolean_stack_is_refused(self) -> None:
         for bad in ("'yes'", '1', '[]'):
             with self.subTest(bad=bad):
-                with self.assertRaises(P.PipelineError):
+                with self.assertRaises(PipelineError):
                     self._load(
                         'repo: ./p\nagents:\n  a: {template: coder}\n'
                         f'publish:\n  mode: pr\n  stack: {bad}\n'
@@ -517,7 +534,7 @@ class TestLoadPipeline(_Base):
     def test_a_nonsense_cpu_count_is_refused(self) -> None:
         for bad in ('0', '-2', 'four', 'true'):
             with self.subTest(bad=bad):
-                with self.assertRaises(P.PipelineError):
+                with self.assertRaises(PipelineError):
                     self._load(
                         self._gated(
                             f'verify:\n  command: t\n  cpus: {bad}\n'
@@ -528,7 +545,7 @@ class TestLoadPipeline(_Base):
         # A bare number is the likely slip — sbx wants '8g', not 8.
         for bad in ("''", '8', '[]'):
             with self.subTest(bad=bad):
-                with self.assertRaises(P.PipelineError):
+                with self.assertRaises(PipelineError):
                     self._load(
                         self._gated(
                             f'verify:\n  command: t\n  memory: {bad}\n'
@@ -581,25 +598,25 @@ class TestLoadPipeline(_Base):
         base = 'repo: ./p\nagents:\n  a: {template: coder}\n'
         for bad in ('  per_vm_gb: -1', '  headroom_gb: lots',
                     '  per_worktree_gb: true'):
-            with self.assertRaises(P.PipelineError):
+            with self.assertRaises(PipelineError):
                 self._load(base + f'disk:\n{bad}\n')
 
     def test_stage_unknown_agent_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n  a: {template: coder}\n'
                 'stages:\n  - {id: s, run: ghost}\n'
             )
 
     def test_stage_unknown_needs_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n  a: {template: coder}\n'
                 'stages:\n  - {id: s, run: a, needs: [nope]}\n'
             )
 
     def test_duplicate_stage_id_errors(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n  a: {template: coder}\n'
                 'stages:\n  - {id: s, run: a}\n  - {id: s, run: a}\n'
@@ -616,7 +633,7 @@ class TestLoadPipeline(_Base):
             ('antigravity-native', 'claude-opus-5'),
         ):
             with self.subTest(harness=harness, model=model):
-                with self.assertRaises(P.PipelineError) as caught:
+                with self.assertRaises(PipelineError) as caught:
                     self._load(
                         'repo: ./p\nagents:\n'
                         f'  a: {{template: coder, harness: {harness}, '
@@ -661,7 +678,7 @@ class TestLoadPipeline(_Base):
         # only sign was a read-back warning after the first turn.
         for effort in ('max', 'ultra', 'bogus', 'XHIGH'):
             with self.subTest(effort=effort):
-                with self.assertRaises(P.PipelineError) as caught:
+                with self.assertRaises(PipelineError) as caught:
                     self._load(
                         'repo: ./p\nagents:\n'
                         '  a: {template: coder, harness: codex-native, '
@@ -699,7 +716,7 @@ class TestLoadPipeline(_Base):
         for harness in ('antigravity-native', 'native-antigravity'):
             for effort in ('low', 'high', 'max'):
                 with self.subTest(harness=harness, effort=effort):
-                    with self.assertRaises(P.PipelineError) as caught:
+                    with self.assertRaises(PipelineError) as caught:
                         self._load(
                             'repo: ./p\nagents:\n'
                             f'  a: {{template: coder, harness: {harness}, '
@@ -785,18 +802,18 @@ class TestAPipelineImage(_Base):
     """`image:` declares the toolchain once, built into a local template
     every agent sandbox and the gate boot from (#38)."""
 
-    def _with(self, block: str) -> P.PipelineConfig:
+    def _with(self, block: str) -> PipelineConfig:
         return self._load(_FULL + block)
 
     def _refused(self, block: str) -> str:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._with(block)
         return str(caught.exception)
 
     def test_absent_means_no_image(self) -> None:
         cfg = self._load(_FULL)
         self.assertIsNone(cfg.image)
-        self.assertIsNone(P.image_tag(cfg))
+        self.assertIsNone(image_tag(cfg))
 
     def test_from_and_setup_parse(self) -> None:
         image = self._with(_IMAGE).image
@@ -861,14 +878,14 @@ class TestAPipelineImage(_Base):
             'verify:\n  command: make test\n  image: other:1\n'
             'stages:\n',
         ) + _IMAGE
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(text)
         self.assertIn('verify.image', str(caught.exception))
 
     # ── the tag ───────────────────────────────────────────────────
 
     def test_the_tag_is_a_local_template_name(self) -> None:
-        tag = P.image_tag(self._with(_IMAGE))
+        tag = image_tag(self._with(_IMAGE))
         assert tag is not None
         self.assertRegex(
             tag, r'^localhost/omni-sbx-mixed-models:[0-9a-f]{16}$'
@@ -876,25 +893,25 @@ class TestAPipelineImage(_Base):
 
     def test_the_tag_is_stable(self) -> None:
         self.assertEqual(
-            P.image_tag(self._with(_IMAGE)), P.image_tag(self._with(_IMAGE))
+            image_tag(self._with(_IMAGE)), image_tag(self._with(_IMAGE))
         )
 
     def test_the_tag_changes_with_the_recipe(self) -> None:
-        base = P.image_tag(self._with(_IMAGE))
+        base = image_tag(self._with(_IMAGE))
         for old, new in (
             ('v0.20.0', 'v0.19.1'),
             ('build-essential', 'build-essential jq'),
         ):
             with self.subTest(change=new):
                 self.assertNotEqual(
-                    P.image_tag(self._with(_IMAGE.replace(old, new))), base
+                    image_tag(self._with(_IMAGE.replace(old, new))), base
                 )
 
     def test_the_tag_ignores_build_resources(self) -> None:
         # How much CPU the build gets does not change what it builds.
         self.assertEqual(
-            P.image_tag(self._with(_IMAGE + '  cpus: 8\n  timeout: 900\n')),
-            P.image_tag(self._with(_IMAGE)),
+            image_tag(self._with(_IMAGE + '  cpus: 8\n  timeout: 900\n')),
+            image_tag(self._with(_IMAGE)),
         )
 
 
@@ -932,11 +949,11 @@ class TestAnImagesClaudePlugins(_Base):
         super().setUp()
         self.h = _PluginHome()
         self.addCleanup(self.h.cleanup)
-        home = mock.patch.object(P.Path, 'home', return_value=self.h.home)
+        home = mock.patch.object(Path, 'home', return_value=self.h.home)
         home.start()
         self.addCleanup(home.stop)
 
-    def _with(self, extra: str) -> P.PipelineConfig:
+    def _with(self, extra: str) -> PipelineConfig:
         return self._load(_FULL + _IMAGE + extra)
 
     def test_they_parse(self) -> None:
@@ -955,7 +972,7 @@ class TestAnImagesClaudePlugins(_Base):
         for value in ('[claude-security]', 'claude-security@x',
                       '[a@b, a@b]', '[5]'):
             with self.subTest(value=value):
-                with self.assertRaises(P.PipelineError) as caught:
+                with self.assertRaises(PipelineError) as caught:
                     self._with(f'  claude_plugins: {value}\n')
                 self.assertIn('image.claude_plugins', str(caught.exception))
 
@@ -963,22 +980,22 @@ class TestAnImagesClaudePlugins(_Base):
         # Existing pipeline images keep their name: no rebuild.
         cfg = self._load(_FULL + _IMAGE)
         recipe = (
-            f'{P._IMAGE_FORMAT}\n{cfg.image.base}\n{cfg.image.setup}'
+            f'{_IMAGE_FORMAT}\n{cfg.image.base}\n{cfg.image.setup}'
         )
-        self.assertTrue(P.image_tag(cfg).endswith(
-            P.hashlib.sha256(recipe.encode()).hexdigest()[:16]
+        self.assertTrue(image_tag(cfg).endswith(
+            hashlib.sha256(recipe.encode()).hexdigest()[:16]
         ))
 
     def test_plugins_change_the_tag(self) -> None:
         self.assertNotEqual(
-            P.image_tag(self._with(self._PLUGINS)),
-            P.image_tag(self._load(_FULL + _IMAGE)),
+            image_tag(self._with(self._PLUGINS)),
+            image_tag(self._load(_FULL + _IMAGE)),
         )
 
     def test_a_plugin_update_changes_it_again(self) -> None:
-        before = P.image_tag(self._with(self._PLUGINS))
+        before = image_tag(self._with(self._PLUGINS))
         (self.h.install / 'skills' / 'SKILL.md').write_text('newer\n')
-        self.assertNotEqual(P.image_tag(self._with(self._PLUGINS)), before)
+        self.assertNotEqual(image_tag(self._with(self._PLUGINS)), before)
 
     def test_a_plugin_not_installed_is_named_when_the_tag_is_made(
         self,
@@ -986,8 +1003,8 @@ class TestAnImagesClaudePlugins(_Base):
         cfg = self._with(
             '  claude_plugins: [missing@claude-plugins-official]\n'
         )
-        with self.assertRaises(P.PipelineError) as caught:
-            P.image_tag(cfg)
+        with self.assertRaises(PipelineError) as caught:
+            image_tag(cfg)
         self.assertIn('missing@claude-plugins-official', str(caught.exception))
 
 
@@ -1000,7 +1017,7 @@ class TestAContractCheckStage(_Base):
     """
 
     def _refused(self, stages: str) -> str:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(_CHECK_AGENTS + stages)
         return str(caught.exception)
 
@@ -1107,13 +1124,13 @@ class TestAPlanCheckStage(_Base):
         )
 
     def _refused(self, line: str) -> str:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(self._with(line))
         return str(caught.exception)
 
     def test_a_plan_check_loads(self) -> None:
         cfg = self._load(self._with(self._PLAN_CHECK))
-        stages = {s.id: s for s in P._iter_stages(cfg.stages)}
+        stages = {s.id: s for s in _iter_stages(cfg.stages)}
         self.assertEqual(stages['plan-check'].checks, 'plan')
 
     def test_no_writer_has_to_wait_for_it(self) -> None:
@@ -1121,7 +1138,7 @@ class TestAPlanCheckStage(_Base):
         # run before the plan stage completes.
         cfg = self._load(self._with(self._PLAN_CHECK))
         self.assertFalse(
-            any('plan-check' in s.needs for s in P._iter_stages(cfg.stages))
+            any('plan-check' in s.needs for s in _iter_stages(cfg.stages))
         )
 
     def test_two_plan_checks_side_by_side_load(self) -> None:
@@ -1131,7 +1148,7 @@ class TestAPlanCheckStage(_Base):
             '      - {id: pc-a, run: checker, checks: plan, needs: [plan]}\n'
             '      - {id: pc-b, run: other, checks: plan, needs: [plan]}\n'
         ))
-        stages = {s.id: s for s in P._iter_stages(cfg.stages)}
+        stages = {s.id: s for s in _iter_stages(cfg.stages)}
         self.assertEqual(stages['pc-b'].checks, 'plan')
 
     def test_it_must_need_the_plan(self) -> None:
@@ -1165,36 +1182,36 @@ class TestTheShippedContractCheck(unittest.TestCase):
     )
 
     def test_the_template_ships(self) -> None:
-        self.assertIn('contract-checker', P.available_templates())
+        self.assertIn('contract-checker', available_templates())
 
     def test_the_template_names_both_outcomes(self) -> None:
-        prompt = P.template_prompt('contract-checker')
+        prompt = template_prompt('contract-checker')
         self.assertIn('`DISPUTED:`', prompt)
         self.assertIn('FINDINGS:', prompt)
 
     def test_the_template_never_starts_a_line_with_the_marker(self) -> None:
         # A checker quoting its role prompt back must not stop the run.
-        for line in P.template_prompt('contract-checker').splitlines():
+        for line in template_prompt('contract-checker').splitlines():
             with self.subTest(line=line):
                 self.assertFalse(line.lstrip().startswith('DISPUTED'))
 
     def test_both_checker_templates_ask_the_check_to_finish(self) -> None:
         for name in ('contract-checker', 'plan-checker'):
             with self.subTest(template=name):
-                prompt = P.template_prompt(name)
+                prompt = template_prompt(name)
                 self.assertIn('CHECK COMPLETE', prompt)
                 self.assertIn('still running', prompt)
 
     def test_the_plan_checker_template_ships(self) -> None:
-        prompt = P.template_prompt('plan-checker')
+        prompt = template_prompt('plan-checker')
         self.assertIn('`DISPUTED:`', prompt)
         for line in prompt.splitlines():
             with self.subTest(line=line):
                 self.assertFalse(line.lstrip().startswith('DISPUTED'))
 
     def test_the_full_cadre_example_checks_its_tests(self) -> None:
-        cfg = P.load_pipeline(self._EXAMPLE)
-        stages = {s.id: s for s in P._iter_stages(cfg.stages)}
+        cfg = load_pipeline(self._EXAMPLE)
+        stages = {s.id: s for s in _iter_stages(cfg.stages)}
         self.assertEqual(stages['check'].checks, 'tests')
         self.assertEqual(
             cfg.agents[stages['check'].run[0]].template, 'contract-checker'
@@ -1204,8 +1221,8 @@ class TestTheShippedContractCheck(unittest.TestCase):
                 self.assertIn('check', stages[writer].needs)
 
     def test_the_full_cadre_example_checks_its_plan(self) -> None:
-        cfg = P.load_pipeline(self._EXAMPLE)
-        stages = {s.id: s for s in P._iter_stages(cfg.stages)}
+        cfg = load_pipeline(self._EXAMPLE)
+        stages = {s.id: s for s in _iter_stages(cfg.stages)}
         self.assertEqual(stages['plan-check'].checks, 'plan')
         self.assertEqual(
             cfg.agents[stages['plan-check'].run[0]].template, 'plan-checker'
@@ -1244,7 +1261,7 @@ class TestAClaudeAgentMustFitItsLaunchCommand(_Base):
         self._load(self._agent(self._BUDGET))
 
     def test_one_byte_over_is_refused_naming_the_agent(self) -> None:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(self._agent(self._BUDGET + 1))
         msg = str(caught.exception)
         self.assertIn("agent 'a'", msg)
@@ -1253,7 +1270,7 @@ class TestAClaudeAgentMustFitItsLaunchCommand(_Base):
 
     def test_the_shared_context_counts_and_is_named(self) -> None:
         # The live failure: a 6 KB role prompt plus 11.6 KB of context.
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(self._agent(6_000, context=self._BUDGET))
         msg = str(caught.exception)
         self.assertIn('context', msg)
@@ -1261,20 +1278,20 @@ class TestAClaudeAgentMustFitItsLaunchCommand(_Base):
 
     def test_size_is_measured_in_bytes_not_characters(self) -> None:
         # tmux counts bytes; a two-byte character costs two.
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(self._agent(self._BUDGET // 2 + 1, char='\u00e9'))
 
     def test_the_default_harness_is_checked(self) -> None:
         (self.root / 'p.md').write_text('x' * (self._BUDGET + 1),
                                         encoding='utf-8')
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 'repo: ./p\nagents:\n  a: {prompt_file: p.md}\n'
                 'stages:\n  - {id: s, run: a}\n'
             )
 
     def test_the_native_claude_alias_is_checked(self) -> None:
-        with self.assertRaises(P.PipelineError):
+        with self.assertRaises(PipelineError):
             self._load(
                 self._agent(self._BUDGET + 1, harness='native-claude')
             )
@@ -1290,9 +1307,9 @@ class TestAClaudeAgentMustFitItsLaunchCommand(_Base):
     def test_every_shipped_template_fits_on_its_own(self) -> None:
         # A template alone over the budget would refuse every pipeline
         # that uses it; leave room for a context block too.
-        for path in sorted(P._TEMPLATES_DIR.glob('*.md')):
+        for path in sorted(_TEMPLATES_DIR.glob('*.md')):
             with self.subTest(template=path.stem):
-                size = len(P.template_prompt(path.stem).encode())
+                size = len(template_prompt(path.stem).encode())
                 self.assertLess(size, self._BUDGET // 2)
 
 
@@ -1309,7 +1326,7 @@ class TestDuplicateKeysAreRejected(_Base):
     _BASE = 'repo: ./proj\nagents:\n  a: {template: coder}\n'
 
     def _reject(self, text: str) -> str:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(self._BASE + text)
         return str(caught.exception)
 
@@ -1387,7 +1404,7 @@ class TestPrewarmConfig(_Base):
     def test_anything_but_a_boolean_is_refused(self) -> None:
         for bad in ('0', '"no"', '[]', 'off-ish'):
             with self.subTest(bad=bad):
-                with self.assertRaises(P.PipelineError):
+                with self.assertRaises(PipelineError):
                     self._load(_FULL + f'prewarm: {bad}\n')
 
 
@@ -1412,7 +1429,7 @@ class TestEgressConfig(_Base):
     def test_anything_but_a_list_is_refused(self) -> None:
         for bad in ('pypi.org', '{a: b}', 'true', '7'):
             with self.subTest(bad=bad):
-                with self.assertRaises(P.PipelineError):
+                with self.assertRaises(PipelineError):
                     self._load(_FULL + f'egress: {bad}\n')
 
     def test_an_entry_that_is_not_a_concrete_host_is_refused(self) -> None:
@@ -1427,7 +1444,7 @@ class TestEgressConfig(_Base):
             'null', '[pypi.org]',
         ):
             with self.subTest(bad=bad):
-                with self.assertRaises(P.PipelineError) as caught:
+                with self.assertRaises(PipelineError) as caught:
                     self._load(_FULL + f'egress: [{bad}]\n')
                 self.assertIn('egress[0]', str(caught.exception))
 
@@ -1441,7 +1458,7 @@ class TestAClaudeModelTheSentinelCanCarry(_Base):
         self.assertEqual(cfg.agents['sec'].model, 'claude-mythos-5-2')
 
     def test_one_it_cannot_carry_is_refused(self) -> None:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(_FULL.replace('claude-fable-5', 'claude-opus-4-8[1m]'))
         self.assertIn("agent 'sec'", str(caught.exception))
 
@@ -1469,14 +1486,14 @@ class TestAScanStage(_Base):
     """A ``scans:`` stage runs the claude-security plugin over the
     writer it names, once per module, after the review in its needs."""
 
-    def _scan(self, text: str = _SCANNED) -> P.PipelineStage:
+    def _scan(self, text: str = _SCANNED) -> PipelineStage:
         cfg = self._load(text)
         return next(s for s in cfg.stages if s.id == 'scan')
 
     def _refused(self, old: str, new: str) -> str:
         text = _SCANNED.replace(old, new)
         self.assertNotEqual(text, _SCANNED)
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(text)
         return str(caught.exception)
 
@@ -1537,7 +1554,7 @@ class TestAScanStage(_Base):
 
     def test_a_pipeline_without_an_image_is_refused(self) -> None:
         text = _SCANNED[:_SCANNED.index('image:\n')]
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(text)
         self.assertIn('claude-security', str(caught.exception))
 
@@ -1567,14 +1584,14 @@ class TestTheBuildCacheIsRetired(_Base):
     def test_any_value_is_refused(self) -> None:
         for value in ('[target]', '[]', '[target, node_modules]'):
             with self.subTest(value=value):
-                with self.assertRaises(P.PipelineError) as caught:
+                with self.assertRaises(PipelineError) as caught:
                     self._load(_FULL + f'build_cache: {value}\n')
                 message = str(caught.exception)
                 self.assertIn('build_cache', message)
                 self.assertIn('Delete the line', message)
 
     def test_the_refusal_says_why(self) -> None:
-        with self.assertRaises(P.PipelineError) as caught:
+        with self.assertRaises(PipelineError) as caught:
             self._load(_FULL + 'build_cache: [target]\n')
         self.assertIn("VM's own disk", str(caught.exception))
 
@@ -1582,136 +1599,11 @@ class TestTheBuildCacheIsRetired(_Base):
         self.assertEqual(self._load(_FULL).name, 'mixed-models')
 
 
-class TestTemplates(unittest.TestCase):
-    def test_available_includes_core_roles(self) -> None:
-        names = set(P.available_templates())
-        for role in ('coder', 'tdd-writer', 'planner', 'judge'):
-            self.assertIn(role, names)
-
-    def test_unknown_template_raises(self) -> None:
-        with self.assertRaises(P.PipelineError):
-            P.template_prompt('does-not-exist')
-
-    def test_writers_and_the_bug_reviewer_know_the_code_shape_limits(
-        self,
-    ) -> None:
-        # A long file is hard to read whole, for people and agents, and
-        # an agent told nothing writes one: the launcher reached 13,490
-        # lines in one module. The project's own limits come first; the
-        # defaults apply where it states none.
-        for role in ('coder', 'tdd-writer', 'refactoring', 'bug-reviewer'):
-            with self.subTest(role=role):
-                prompt = ' '.join(P.template_prompt(role).split())
-                self.assertIn('1,000 lines', prompt)
-                if role != 'tdd-writer':
-                    self.assertIn('complexity 10', prompt)
-
-    def test_the_bug_reviewer_does_not_block_on_code_shape(self) -> None:
-        # The project's own checks enforce the limits; a reviewer
-        # blocking on them too would loop a writer over a style rule.
-        prompt = ' '.join(P.template_prompt('bug-reviewer').split())
-        self.assertIn('non-blocking unless the contract requires it', prompt)
-
-    def test_reviewers_are_told_a_green_suite_is_not_enough(self) -> None:
-        """
-        Over the gcp-custom-roles-1 campaign: 46 reviewer turns, and
-        across its SIX code increments not one blocking finding from
-        either reviewer. The only two blocks landed on the DOCS
-        increment — where there was no meaningful suite to stand
-        behind, so the reviewer had to read, and immediately found
-        real defects in both candidates (three missing caveats in one,
-        a wrong SHA-256 in the other).
-
-        The suite cannot BE the review: the tests were written from
-        the same plan the implementation was, so passing them shows
-        the code agrees with the plan, not that either is right.
-
-        Hence a REPORTING requirement rather than "be more critical".
-        The latter is unfalsifiable, and a lever asking an agent to
-        exercise judgement about how much work to do was already tried
-        and reverted. Agents comply readily with "state X in your
-        reply" — SELECT, VERDICT, DISPUTED.
-        """
-        for role in ('security-reviewer', 'bug-reviewer'):
-            with self.subTest(role=role):
-                prompt = P.template_prompt(role)
-                self.assertIn(
-                    'A green suite is necessary, not sufficient', prompt
-                )
-                # Wrap-agnostic: the clause spans a line break in
-                # the template, so match on its two halves.
-                self.assertIn('NAME AT LEAST ONE THING YOU', prompt)
-                self.assertIn('DOES NOT CHECK', prompt)
-                # The escape hatch must stay explicit: a reviewer that
-                # found nothing uncovered says so, rather than skipping
-                # the requirement or inventing something to report.
-                self.assertIn('say that plainly', prompt)
-
-    def test_the_test_author_must_see_the_suite_go_green_once(self) -> None:
-        """
-        Three builds have now been lost to a suite no implementation
-        could pass. The last shipped three such tests: a fixture string
-        one test required stored and another forbade, a SQL alias on the
-        reserved word `constraint` that cannot parse, and a call to a
-        frozen function with the wrong signature.
-
-        The previous lever asked for a per-assertion witness, and it
-        missed all three: two were broken test CODE rather than
-        unsatisfiable assertions, and the third was a contradiction
-        between a PAIR of tests, each satisfiable alone. Per-assertion
-        witnesses do not compose into a satisfiable suite. Only running
-        the whole suite against something does.
-
-        So the requirement is the green half of red-green, reported:
-        build a throwaway stub, see the suite pass once, delete it.
-        """
-        prompt = P.template_prompt('tdd-writer')
-        flat = ' '.join(prompt.split())
-
-        self.assertIn('PROVE THE SUITE CAN GO GREEN', prompt)
-        # Every test, not a sample, and really run -- not reasoned
-        # about.
-        self.assertIn('must have PASSED at least once', flat)
-        self.assertIn('Run the WHOLE suite against it', flat)
-        # The stub is the instrument; leaving it behind is the thing the
-        # tests-only gate exists to catch, so the deletion is explicit.
-        self.assertIn('DELETE the stub', prompt)
-        # Both non-green outcomes must stay reachable, or the writer
-        # resolves every conflict by weakening a test.
-        self.assertIn('DISPUTED', prompt)
-        self.assertIn('never weaken a test to reach green', flat.lower())
-
-    def test_the_test_author_may_stub_but_never_commit_one(self) -> None:
-        # The prohibition protects the JUDGE: a stub on the branch hands
-        # both implementers one design. That is enforced against the
-        # committed diff, so it must not be written as a ban on stubs
-        # existing -- which is what blocked the green check for three
-        # builds.
-        prompt = P.template_prompt('tdd-writer')
-        flat = ' '.join(prompt.split())
-
-        self.assertIn('What you COMMIT is test files ONLY', flat)
-        self.assertIn('two independent ones the judge exists to compare', flat)
-        self.assertNotIn('not in any scratch, temp', flat)
-
-    def test_reviewers_stay_author_blind(self) -> None:
-        # The adversarial framing is deliberately author-BLIND, never
-        # author-assuming: "treat this as junior work" would tell a
-        # reviewer to weight evidence by an inferred property of the
-        # author, which is what these lines exist to forbid.
-        for role in ('security-reviewer', 'bug-reviewer', 'judge'):
-            with self.subTest(role=role):
-                # Whitespace-collapsed: the sentence wraps differently
-                # in each template.
-                prompt = ' '.join(P.template_prompt(role).split())
-                self.assertIn('nothing about them is worth inferring', prompt)
-
-
 class TestMaterialize(_Base):
     def test_materialize_namespaces_and_parses(self) -> None:
         cfg = self._load(_FULL)
         dest = self.root / 'out'
-        mapping = P.materialize_agents(cfg, dest)
+        mapping = materialize_agents(cfg, dest)
         self.assertEqual(mapping['build'], 'pl-mixed-models-build')
         for spec in mapping.values():
             bundle = dest / spec
@@ -1725,7 +1617,7 @@ class TestMaterialize(_Base):
     def test_model_effort_not_baked_into_bundle(self) -> None:
         cfg = self._load(_FULL)
         dest = self.root / 'out'
-        mapping = P.materialize_agents(cfg, dest)
+        mapping = materialize_agents(cfg, dest)
         raw = yaml.safe_load(
             (dest / mapping['build'] / 'config.yaml').read_text()
         )
@@ -1739,7 +1631,7 @@ class TestMaterialize(_Base):
             'repo: ./p\nagents:\n  a: {template: coder, skills: ./sk}\n'
         )
         dest = self.root / 'out'
-        mapping = P.materialize_agents(cfg, dest)
+        mapping = materialize_agents(cfg, dest)
         self.assertTrue((dest / mapping['a'] / 'skills' / 'S.md').is_file())
 
     def test_context_baked_into_every_agent_prompt(self) -> None:
@@ -1749,7 +1641,7 @@ class TestMaterialize(_Base):
             _FULL + 'context: |\n  Repo is a Django app; use pytest.\n'
         )
         dest = self.root / 'out'
-        mapping = P.materialize_agents(cfg, dest)
+        mapping = materialize_agents(cfg, dest)
         self.assertEqual(len(mapping), 3)  # plan, build, sec
         for spec in mapping.values():
             raw = yaml.safe_load(
@@ -1764,7 +1656,7 @@ class TestMaterialize(_Base):
     def test_no_context_leaves_prompt_unchanged(self) -> None:
         cfg = self._load(_FULL)  # no context:
         dest = self.root / 'out'
-        mapping = P.materialize_agents(cfg, dest)
+        mapping = materialize_agents(cfg, dest)
         raw = yaml.safe_load(
             (dest / mapping['build'] / 'config.yaml').read_text()
         )
@@ -1772,7 +1664,7 @@ class TestMaterialize(_Base):
 
     def test_namespaced_agent_name(self) -> None:
         self.assertEqual(
-            P.namespaced_agent_name('My Pipe', 'Bug Hunter'),
+            namespaced_agent_name('My Pipe', 'Bug Hunter'),
             'pl-my-pipe-bug-hunter',
         )
 

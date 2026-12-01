@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
@@ -64,7 +64,7 @@ class JudgeStage:
         self._forfeits = forfeits
         self._resume = resume
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Choose one candidate, and publish it as the judge's branch.
 
@@ -176,7 +176,7 @@ class JudgeStage:
 
     def _select_uncontested(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         selected: str,
         forfeited: tuple[tuple[str, str, int], ...],
     ) -> None:
@@ -272,7 +272,7 @@ class JudgeStage:
         return tuple(kept)
 
     def _require_one_contract(
-        self, stage: pipeline.PipelineStage, candidates: list[str]
+        self, stage: PipelineStage, candidates: list[str]
     ) -> None:
         """
         Refuse to judge candidates built against different contracts.
@@ -310,7 +310,7 @@ class JudgeStage:
             )
 
     def instruction(
-        self, stage: pipeline.PipelineStage, candidates: list[str]
+        self, stage: PipelineStage, candidates: list[str]
     ) -> str:
         """
         The turn handed to a judge.

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig
 
 
-def setup_block(config: pipeline.PipelineConfig) -> str:
+def setup_block(config: PipelineConfig) -> str:
     """
     The environment/bootstrap note, or ``''`` when unconfigured.
 

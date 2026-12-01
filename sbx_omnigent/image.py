@@ -12,8 +12,9 @@ its egress like the gate's, run the setup, install any host Claude Code
 plugins the image names (copied in, offline), stop the sandbox (sbx
 saves only a stopped one), save it as the template, and always remove
 it.
-The template's name comes from :func:`sbx_omnigent.pipeline.image_tag`,
-so a changed recipe is a new name and an unchanged one is never rebuilt.
+The template's name comes from
+:func:`sbx_omnigent.pipeline.image_spec.image_tag`, so a changed recipe
+is a new name and an unchanged one is never rebuilt.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from typing import IO
 import click
 
 from sbx_omnigent import claude_plugins, sbx_cli
-from sbx_omnigent.pipeline import ImageSpec, _sanitize
+from sbx_omnigent.pipeline.model import ImageSpec, _sanitize
 from sbx_omnigent.verify import clamp_lines, salient_tail, scrub
 
 #: ``sbx template save``: a spike saved a 3 GB sandbox in 145 s, so a
@@ -60,7 +61,7 @@ BUILD_LOCK_FILE = '.sbx-omnigent-image.lock'
 BUILD_FAILURE_FILE = '.sbx-omnigent-image-failure.json'
 
 #: What every pipeline image's name starts with (see
-#: :func:`sbx_omnigent.pipeline.image_tag`).
+#: :func:`sbx_omnigent.pipeline.image_spec.image_tag`).
 _PIPELINE_IMAGE_PREFIX = 'localhost/omni-sbx-'
 
 #: How long a session waits for a build in progress: the setup's

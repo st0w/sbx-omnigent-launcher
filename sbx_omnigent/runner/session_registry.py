@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineAgent
 
 
 @dataclass
@@ -57,7 +57,7 @@ class SessionRegistry:
     undisposed: list[str] = field(default_factory=list)
     stale: list[str] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)
-    agents: dict[str, pipeline.PipelineAgent] = field(default_factory=dict)
+    agents: dict[str, PipelineAgent] = field(default_factory=dict)
     worktrees: dict[str, str] = field(default_factory=dict)
     agy: set[str] = field(default_factory=set)
     driven: set[str] = field(default_factory=set)
@@ -69,7 +69,7 @@ class SessionRegistry:
         session: str,
         *,
         label: str,
-        agent: pipeline.PipelineAgent,
+        agent: PipelineAgent,
         worktree: str,
     ) -> None:
         """

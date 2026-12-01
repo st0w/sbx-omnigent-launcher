@@ -14,8 +14,14 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline, verify
+from sbx_omnigent import verify
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import (
+    PipelineConfig,
+    PipelineStage,
+    _iter_stages,
+)
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.gate import VerifyGate
@@ -84,13 +90,13 @@ class _GateTest(unittest.TestCase):
         echo.start()
         self.addCleanup(echo.stop)
 
-    def config(self, text: str = _PIPELINE) -> pipeline.PipelineConfig:
+    def config(self, text: str = _PIPELINE) -> PipelineConfig:
         path = self.root / 'pipeline.yaml'
         path.write_text(text, encoding='utf-8')
-        return pipeline.load_pipeline(path)
+        return load_pipeline(path)
 
     def gate(
-        self, cfg: pipeline.PipelineConfig | None = None, *,
+        self, cfg: PipelineConfig | None = None, *,
         max_rounds: int = 3, egress: tuple[str, ...] | None = None,
     ) -> VerifyGate:
         cfg = cfg or self.config()
@@ -100,7 +106,7 @@ class _GateTest(unittest.TestCase):
             sessions=mock.Mock(),
             run_id='r1',
             nodes={},
-            stage_by_id={s.id: s for s in pipeline._iter_stages(cfg.stages)},
+            stage_by_id={s.id: s for s in _iter_stages(cfg.stages)},
             lock=threading.RLock(),
             max_rounds=max_rounds,
         )
@@ -247,8 +253,8 @@ class TestWhatIsRechecked(_GateTest):
     """Every review, scan and triage stage downstream of the fixer runs
     again; writers, judges and readers do not."""
 
-    def stages(self) -> tuple[pipeline.PipelineStage, ...]:
-        stage = pipeline.PipelineStage
+    def stages(self) -> tuple[PipelineStage, ...]:
+        stage = PipelineStage
         return (
             stage('plan', run=('plan',)),
             stage('build', run=('build',), write=True, needs=('plan',)),
@@ -269,7 +275,7 @@ class TestWhatIsRechecked(_GateTest):
         )
 
     def test_a_branch_inherited_by_from_counts_as_downstream(self) -> None:
-        stage = pipeline.PipelineStage
+        stage = PipelineStage
         stages = (
             stage('build', run=('build',), write=True),
             stage('refactor', run=('build',), write=True,

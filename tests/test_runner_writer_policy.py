@@ -14,7 +14,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.prompts.policy import (
@@ -47,10 +48,10 @@ stages:
 """
 
 
-def _config(root: Path, extra: str = '') -> pipeline.PipelineConfig:
+def _config(root: Path, extra: str = '') -> PipelineConfig:
     path = root / 'pipeline.yaml'
     path.write_text(_PIPELINE.format(extra=extra), encoding='utf-8')
-    return pipeline.load_pipeline(path)
+    return load_pipeline(path)
 
 
 class _PathTest(unittest.TestCase):

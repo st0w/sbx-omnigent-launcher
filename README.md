@@ -1189,7 +1189,7 @@ sbx-omnigent-launcher/
     ├── launcher.py           # SbxLauncher: sbx transport + worktree mounting
     ├── entrypoint.py         # provider wrap + agent auto-register + `omni-sbx`
     ├── server_pipeline.py    # what `omni-sbx server --pipeline` does at startup
-    ├── pipeline.py           # pipeline.yaml parser, templates, agent materialization
+    ├── pipeline/             # pipeline.yaml parser, templates, agent materialization
     ├── runner/               # the pipeline runner and `omni-sbx-pipeline`:
     │                         #   run.py (PipelineRunner, the DAG executor),
     │                         #   cli.py, preflight/, resume.py, and the

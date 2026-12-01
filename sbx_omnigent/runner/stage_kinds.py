@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import (
+    PipelineConfig,
+    PipelineStage,
+    Subtask,
+    _iter_stages,
+)
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 
 
-def stage_kind(stage: pipeline.PipelineStage) -> str:
+def stage_kind(stage: PipelineStage) -> str:
     """
     What kind of stage *stage* is, from what it declares.
 
@@ -34,7 +39,7 @@ def stage_kind(stage: pipeline.PipelineStage) -> str:
 
 
 def writer_is_terminal(
-    config: pipeline.PipelineConfig, stage_id: str
+    config: PipelineConfig, stage_id: str
 ) -> bool:
     """
     Whether nothing in the DAG can drive this writer again.
@@ -57,7 +62,7 @@ def writer_is_terminal(
     :param stage_id: The writer stage's id, WITHOUT any chunk prefix.
     :returns: Whether its microVM can be freed when its stage ends.
     """
-    stages = list(pipeline._iter_stages(config.stages))
+    stages = list(_iter_stages(config.stages))
     if any(s.on_block == stage_id for s in stages):
         return False
     want = config.publish.branch
@@ -70,7 +75,7 @@ def writer_is_terminal(
 
 
 def recorded_by_scan(
-    rec: ReviewRecord, stage_by_id: dict[str, pipeline.PipelineStage]
+    rec: ReviewRecord, stage_by_id: dict[str, PipelineStage]
 ) -> bool:
     """
     Whether *rec* was recorded by a ``scans:`` stage.
@@ -84,7 +89,7 @@ def recorded_by_scan(
 
 
 def is_planner(
-    stage: pipeline.PipelineStage, config: pipeline.PipelineConfig
+    stage: PipelineStage, config: PipelineConfig
 ) -> bool:
     """
     Whether *stage*'s own agent is the shipped planner.
@@ -98,7 +103,7 @@ def is_planner(
 
 
 def planner_node_id(
-    config: pipeline.PipelineConfig, module: pipeline.Subtask | None
+    config: PipelineConfig, module: Subtask | None
 ) -> str | None:
     """
     The node a module's planner ran as, else the run's planner.
@@ -118,7 +123,7 @@ def planner_node_id(
 
 
 def is_test_writer(
-    stage: pipeline.PipelineStage, config: pipeline.PipelineConfig
+    stage: PipelineStage, config: PipelineConfig
 ) -> bool:
     """
     Whether *stage*'s own agent is the shipped test writer.
@@ -131,7 +136,7 @@ def is_test_writer(
 
 
 def is_refactor(
-    stage: pipeline.PipelineStage, config: pipeline.PipelineConfig
+    stage: PipelineStage, config: PipelineConfig
 ) -> bool:
     """
     Whether *stage*'s own agent is the shipped refactorer.
@@ -144,8 +149,8 @@ def is_refactor(
 
 
 def _uses_template(
-    stage: pipeline.PipelineStage,
-    config: pipeline.PipelineConfig,
+    stage: PipelineStage,
+    config: PipelineConfig,
     template: str,
 ) -> bool:
     """

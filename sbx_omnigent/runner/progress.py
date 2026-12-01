@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sbx_omnigent.pipeline import Subtask
+from sbx_omnigent.pipeline.model import Subtask
 
 
 @dataclass

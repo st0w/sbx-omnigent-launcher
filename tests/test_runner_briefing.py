@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest import mock
 
-from sbx_omnigent.pipeline import PipelineStage, Subtask
+from sbx_omnigent.pipeline.model import PipelineStage, Subtask
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.progress import RunProgress

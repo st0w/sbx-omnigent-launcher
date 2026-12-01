@@ -9,10 +9,11 @@ from pathlib import Path
 
 import click
 
-from sbx_omnigent import agy, codex, pipeline
+from sbx_omnigent import agy, codex
+from sbx_omnigent.pipeline.model import PipelineConfig
 
 
-def agy_agent_names(config: pipeline.PipelineConfig) -> list[str]:
+def agy_agent_names(config: PipelineConfig) -> list[str]:
     """
     The pipeline's antigravity-native agent names, sorted.
 
@@ -26,7 +27,7 @@ def agy_agent_names(config: pipeline.PipelineConfig) -> list[str]:
     )
 
 
-def codex_agent_names(config: pipeline.PipelineConfig) -> list[str]:
+def codex_agent_names(config: PipelineConfig) -> list[str]:
     """
     The pipeline's codex-native agent names, sorted.
 
@@ -41,7 +42,7 @@ def codex_agent_names(config: pipeline.PipelineConfig) -> list[str]:
 
 
 def preflight_codex_auth(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     path: Path | None = None,
     now: datetime | None = None,
@@ -85,7 +86,7 @@ def preflight_codex_auth(
 
 
 def preflight_codex_login(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     skip: bool,
     echo: Callable[[str], None] = click.echo,
@@ -128,7 +129,7 @@ def preflight_codex_login(
 
 
 def ensure_agy_harvester(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     auto: bool = True,
     stamp_path: Path | None = None,
@@ -231,7 +232,7 @@ def ensure_agy_harvester(
 
 
 def preflight_agy(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     stamp_path: Path | None = None,
     now: float | None = None,

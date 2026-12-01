@@ -40,11 +40,11 @@ from pathlib import Path
 
 import click
 
-from sbx_omnigent import (
-    agy,
-    disk_metrics,
-    orphans,
-    pipeline,
+from sbx_omnigent import agy, disk_metrics, orphans
+from sbx_omnigent.pipeline.model import (
+    PipelineConfig,
+    PipelineStage,
+    _iter_stages,
 )
 from sbx_omnigent.runner import state
 from sbx_omnigent.runner.briefing import Briefing
@@ -151,7 +151,7 @@ class PipelineRunner:
 
     def __init__(
         self,
-        config: pipeline.PipelineConfig,
+        config: PipelineConfig,
         *,
         session_client: SwarmSessionClient,
         worktree_manager: WorktreeManager,
@@ -207,8 +207,8 @@ class PipelineRunner:
         #: each running two reviewers is four guests — and a per-call
         #: cap would bound each level while their product ran away.
         self._node_slots = threading.Semaphore(_MAX_PARALLEL_NODES)
-        self._stage_by_id: dict[str, pipeline.PipelineStage] = {}
-        for stage in pipeline._iter_stages(config.stages):
+        self._stage_by_id: dict[str, PipelineStage] = {}
+        for stage in _iter_stages(config.stages):
             if stage.run or stage.parallel:
                 self._stage_by_id[stage.id] = stage
         self._ctx = RunContext(
@@ -639,7 +639,7 @@ class PipelineRunner:
             self._wt.write_run_state(self._run_id, self._state_payload())
 
     def _verify_winner(
-        self, winner: str, stages: Sequence[pipeline.PipelineStage]
+        self, winner: str, stages: Sequence[PipelineStage]
     ) -> None:
         """
         Run the pre-publish gate on *winner* and keep its evidence.
@@ -654,7 +654,7 @@ class PipelineRunner:
         if outcome is not None:
             self._publisher.evidence[winner] = outcome
 
-    def _rerun_stage(self, stage: pipeline.PipelineStage) -> None:
+    def _rerun_stage(self, stage: PipelineStage) -> None:
         """
         Run *stage* again, its earlier completion cleared.
 
@@ -666,7 +666,7 @@ class PipelineRunner:
         self._exec_stage(stage)
 
     def _verify_publish_target(
-        self, stages: Sequence[pipeline.PipelineStage]
+        self, stages: Sequence[PipelineStage]
     ) -> None:
         """
         Run the gate on the branch a single-pass run will publish.
@@ -729,7 +729,7 @@ class PipelineRunner:
                 f'to {self._wt.metrics_path(self._run_id)}.'
             )
 
-    def _exec_top_level(self, stage: pipeline.PipelineStage) -> None:
+    def _exec_top_level(self, stage: PipelineStage) -> None:
         """
         Run a top-level stage; a blocked review may forfeit a candidate.
 
@@ -751,7 +751,7 @@ class PipelineRunner:
         if planning:
             self._status.plan(self._briefing.approved_plan())
 
-    def _exec_stage(self, stage: pipeline.PipelineStage) -> None:
+    def _exec_stage(self, stage: PipelineStage) -> None:
         if stage.parallel:
             # partial binds each node NOW; a bare closure over the loop
             # variable would hand every thread the last node.
@@ -823,7 +823,7 @@ class PipelineRunner:
         # node that failed, not the approved plan behind it.
         self._save_state()
 
-    def _skip_as_completed(self, stage: pipeline.PipelineStage) -> bool:
+    def _skip_as_completed(self, stage: PipelineStage) -> bool:
         """
         Whether a stage is skipped as already complete, saying why.
 

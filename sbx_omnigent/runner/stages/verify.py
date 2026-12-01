@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.lineage import seed_from
@@ -48,7 +48,7 @@ class VerifyStage:
         self._driver = driver
         self._briefing = briefing
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Drive the verifier's one turn, and record what it concluded.
 

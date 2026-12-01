@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig, Subtask
 
 
-def plan_artifact_path(config: pipeline.PipelineConfig) -> str:
+def plan_artifact_path(config: PipelineConfig) -> str:
     """
     The repo path the plan of record is committed to on publish.
 
@@ -18,7 +18,7 @@ def plan_artifact_path(config: pipeline.PipelineConfig) -> str:
     return config.plan_artifact or f'docs/plans/{config.name}.md'
 
 
-def decisions_ledger_path(config: pipeline.PipelineConfig) -> str:
+def decisions_ledger_path(config: PipelineConfig) -> str:
     """
     The decisions ledger's repo path — ONE per pipeline.
 
@@ -31,7 +31,7 @@ def decisions_ledger_path(config: pipeline.PipelineConfig) -> str:
     )
 
 
-def findings_ledger_path(config: pipeline.PipelineConfig) -> str:
+def findings_ledger_path(config: PipelineConfig) -> str:
     """
     The findings ledger's repo path — ONE per pipeline.
 
@@ -60,7 +60,7 @@ def security_folder(plan_path: str) -> str:
 
 
 def chunk_plan_path(
-    config: pipeline.PipelineConfig, module: pipeline.Subtask | None
+    config: PipelineConfig, module: Subtask | None
 ) -> str:
     """
     The repo path a module's plan of record is committed to.
@@ -77,8 +77,8 @@ def chunk_plan_path(
 
 
 def chunk_artifact_base(
-    config: pipeline.PipelineConfig,
-    module: pipeline.Subtask | None,
+    config: PipelineConfig,
+    module: Subtask | None,
     plan_path: str,
 ) -> str:
     """
@@ -109,8 +109,8 @@ def chunk_artifact_base(
 
 
 def reviews_record_path(
-    config: pipeline.PipelineConfig,
-    module: pipeline.Subtask | None,
+    config: PipelineConfig,
+    module: Subtask | None,
     plan_path: str,
 ) -> str:
     """The reviewer reports' repo path, beside the plan's."""
@@ -119,8 +119,8 @@ def reviews_record_path(
 
 
 def selection_record_path(
-    config: pipeline.PipelineConfig,
-    module: pipeline.Subtask | None,
+    config: PipelineConfig,
+    module: Subtask | None,
     plan_path: str,
 ) -> str:
     """The judge record's repo path, beside the reviewers'."""

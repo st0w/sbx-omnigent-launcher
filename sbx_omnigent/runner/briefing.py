@@ -8,7 +8,7 @@ it depends on.
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage, Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.environment import setup_block
@@ -73,7 +73,7 @@ class Briefing:
             '\n\n'
         )
 
-    def increment_table(self, sub: pipeline.Subtask) -> str:
+    def increment_table(self, sub: Subtask) -> str:
         """
         The ordered increment list, the active row marked.
 
@@ -111,7 +111,7 @@ class Briefing:
             rows.append(f'    {mark} [{other.id}] {other.title}')
         return '\n'.join(rows)
 
-    def module_table(self, sub: pipeline.Subtask) -> str:
+    def module_table(self, sub: Subtask) -> str:
         """
         The full ordered module list, with the active one marked.
 
@@ -169,7 +169,7 @@ class Briefing:
             return node.output if node is not None else None
         return self._progress.plan_of_record
 
-    def reader_context(self, stage: pipeline.PipelineStage) -> str:
+    def reader_context(self, stage: PipelineStage) -> str:
         """
         The designs of the readers *stage* needs, for its turn.
 

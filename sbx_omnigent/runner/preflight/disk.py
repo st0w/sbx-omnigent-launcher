@@ -9,12 +9,13 @@ from typing import Protocol
 
 import click
 
-from sbx_omnigent import orphans, pipeline
+from sbx_omnigent import orphans
+from sbx_omnigent.pipeline.model import PipelineConfig, _iter_stages
 from sbx_omnigent.runner.stage_kinds import stage_kind, writer_is_terminal
 
 
 def max_concurrent_vms(
-    config: pipeline.PipelineConfig, *, reclaim: bool = True
+    config: PipelineConfig, *, reclaim: bool = True
 ) -> int:
     """
     How many microVMs one pass through the DAG stands up at once.
@@ -49,7 +50,7 @@ Only WRITERS now sum. Everything else is freed before the peak:
     """
     total = 0
     reviewers: list[int] = []
-    for stage in pipeline._iter_stages(config.stages):
+    for stage in _iter_stages(config.stages):
         if stage.parallel or not stage.run:
             continue  # a parallel group's children are yielded too
         kind = stage_kind(stage)
@@ -73,7 +74,7 @@ Only WRITERS now sum. Everything else is freed before the peak:
     return total
 
 
-def writer_worktrees(config: pipeline.PipelineConfig) -> int:
+def writer_worktrees(config: PipelineConfig) -> int:
     """
     How many BUILD worktrees one pass leaves on the host.
 
@@ -95,7 +96,7 @@ def writer_worktrees(config: pipeline.PipelineConfig) -> int:
     """
     total = sum(
         1
-        for stage in pipeline._iter_stages(config.stages)
+        for stage in _iter_stages(config.stages)
         if stage.run and stage_kind(stage) == 'writer'
     )
     if config.verify is not None:
@@ -113,7 +114,7 @@ class _DiskUsage(Protocol):
 
 
 def preflight_disk(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     *,
     keep: bool = False,
     path: Path | None = None,

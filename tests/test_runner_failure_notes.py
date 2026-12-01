@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from sbx_omnigent import guest_log
-from sbx_omnigent.pipeline import PipelineAgent
+from sbx_omnigent.pipeline.model import PipelineAgent
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import LostTurn
 from sbx_omnigent.runner.failure_notes import (

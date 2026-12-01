@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import egress, pipeline
+from sbx_omnigent import egress
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
+from sbx_omnigent.pipeline.model import PipelineConfig
 
 
 def read_operator_egress(
-    config: pipeline.PipelineConfig, worktree_root: str
+    config: PipelineConfig, worktree_root: str
 ) -> tuple[str, ...] | None:
     """
     Read the operator's allowlist, for the verify gate and ``egress:``.
@@ -38,7 +39,7 @@ def read_operator_egress(
 
 
 def preflight_egress(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     allowlist: tuple[str, ...],
     *,
     run_id: str,

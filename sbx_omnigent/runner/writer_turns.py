@@ -9,7 +9,7 @@ routinely ask for work they are forbidden to do.
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.lineage import seed_from
@@ -81,7 +81,7 @@ class WriterTurns:
         self._progress = progress
         self._briefing = briefing
 
-    def first(self, stage: pipeline.PipelineStage) -> str:
+    def first(self, stage: PipelineStage) -> str:
         """
         A writer's first turn, framed by its role.
 
@@ -115,7 +115,7 @@ class WriterTurns:
             )
         return instr
 
-    def fix(self, stage: pipeline.PipelineStage, findings: str) -> str:
+    def fix(self, stage: PipelineStage, findings: str) -> str:
         """
         The turn handed to a writer whose review blocked.
 
@@ -161,7 +161,7 @@ class WriterTurns:
             + setup_block(self.ctx.config)
         )
 
-    def _test_writer(self, stage: pipeline.PipelineStage) -> str:
+    def _test_writer(self, stage: PipelineStage) -> str:
         """
         Frame a test-writer node's turn as writing a failing test suite.
 
@@ -196,7 +196,7 @@ class WriterTurns:
             instr += f'\n\n{ctx}'
         return instr
 
-    def _refactor(self, stage: pipeline.PipelineStage) -> str:
+    def _refactor(self, stage: PipelineStage) -> str:
         """
         Frame a refactor node's turn as behavior-preserving cleanup.
 
@@ -232,7 +232,7 @@ class WriterTurns:
             instr += f'\n\n{ctx}'
         return instr
 
-    def _has_upstream_tests(self, stage: pipeline.PipelineStage) -> bool:
+    def _has_upstream_tests(self, stage: PipelineStage) -> bool:
         """
         Whether the writer is seeded from the shipped test writer.
 

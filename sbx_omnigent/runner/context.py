@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig, PipelineStage
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.worktrees import WorktreeManager
@@ -31,11 +31,11 @@ class RunContext:
     :param max_rounds: How many times a gate or review may loop back.
     """
 
-    config: pipeline.PipelineConfig
+    config: PipelineConfig
     worktrees: WorktreeManager
     sessions: SwarmSessionClient
     run_id: str
     nodes: dict[str, NodeResult]
-    stage_by_id: dict[str, pipeline.PipelineStage]
+    stage_by_id: dict[str, PipelineStage]
     lock: threading.RLock
     max_rounds: int

@@ -11,7 +11,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent.pipeline import PipelineStage
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.progress import RunProgress
@@ -265,7 +265,7 @@ class TestProvisioning(_WriterTest):
         writer = self.stage()
         writer.ctx.config.stages = (_SOLO, _BUILD)
         with mock.patch(
-            'sbx_omnigent.runner.stages.writer.pipeline._iter_stages',
+            'sbx_omnigent.runner.stages.writer._iter_stages',
             side_effect=lambda stages: iter(stages),
         ):
             writer.prewarm()

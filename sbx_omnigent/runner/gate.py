@@ -13,8 +13,10 @@ from collections.abc import Callable, Sequence
 
 import click
 
-from sbx_omnigent import pipeline, verify
+from sbx_omnigent import verify
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
+from sbx_omnigent.pipeline.image_spec import image_tag
+from sbx_omnigent.pipeline.model import PipelineStage, _iter_stages
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.prompts.environment import setup_block
@@ -57,7 +59,7 @@ class VerifyGate:
         *,
         egress: tuple[str, ...] | None,
         redrive_writer: RedriveWriter,
-        rerun_stage: Callable[[pipeline.PipelineStage], None],
+        rerun_stage: Callable[[PipelineStage], None],
     ) -> None:
         self.ctx = ctx
         self._egress = egress
@@ -65,7 +67,7 @@ class VerifyGate:
         self._rerun_stage = rerun_stage
 
     def check(
-        self, winner: str, stages: Sequence[pipeline.PipelineStage]
+        self, winner: str, stages: Sequence[PipelineStage]
     ) -> verify.VerifyOutcome | None:
         """
         Run the gate on *winner*'s branch; loop back until it passes.
@@ -175,7 +177,7 @@ class VerifyGate:
             # The pipeline's image when it has one: the gate then runs
             # on the same toolchain every agent built with (#38).
             image=(
-                pipeline.image_tag(self.ctx.config)
+                image_tag(self.ctx.config)
                 or spec.image
                 or DEFAULT_HOST_IMAGE
             ),
@@ -263,8 +265,8 @@ class VerifyGate:
         )
 
     def rechecks_after(
-        self, fixer: str, stages: Sequence[pipeline.PipelineStage]
-    ) -> list[pipeline.PipelineStage]:
+        self, fixer: str, stages: Sequence[PipelineStage]
+    ) -> list[PipelineStage]:
         """
         The stages that check *fixer*'s branch, in the order they run.
 
@@ -281,7 +283,7 @@ class VerifyGate:
         :returns: The stages to run again, in pipeline order.
         """
         flat = [
-            stage for stage in pipeline._iter_stages(tuple(stages))
+            stage for stage in _iter_stages(tuple(stages))
             if stage.run and not stage.parallel
         ]
         by_id = {stage.id: stage for stage in flat}
@@ -295,7 +297,7 @@ class VerifyGate:
 def _depends_on(
     stage_id: str,
     target: str,
-    by_id: dict[str, pipeline.PipelineStage],
+    by_id: dict[str, PipelineStage],
 ) -> bool:
     """
     Whether *stage_id* depends on *target*, by ``needs`` or ``from``.

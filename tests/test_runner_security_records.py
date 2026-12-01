@@ -15,7 +15,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import Subtask, _iter_stages
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.parsing.dispositions import (
@@ -118,11 +119,11 @@ class _RecordsTest(unittest.TestCase):
             _PIPELINE.format(mode=mode, triage=_TRIAGE if triage else ''),
             encoding='utf-8',
         )
-        cfg = pipeline.load_pipeline(path)
+        cfg = load_pipeline(path)
         ctx = RunContext(
             config=cfg, worktrees=self.wt, sessions=mock.Mock(), run_id='r1',
             nodes={},
-            stage_by_id={s.id: s for s in pipeline._iter_stages(cfg.stages)},
+            stage_by_id={s.id: s for s in _iter_stages(cfg.stages)},
             lock=threading.RLock(), max_rounds=3,
         )
         self.triage = FindingTriage(chunk_reviews=lambda: self.reviews)
@@ -215,7 +216,7 @@ class TestTheSummary(_RecordsTest):
         records = self.records()
         self.scan_round(1)
         records.commit_summary(
-            'build', _PLAN, module=pipeline.Subtask(id='m0', title='core'),
+            'build', _PLAN, module=Subtask(id='m0', title='core'),
         )
         doc = self.wt.written[f'{_FOLDER}/README.md']
         self.assertIn('# Security scan — demo [m0] core', doc)

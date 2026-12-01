@@ -7,7 +7,7 @@ upstream of it.
 
 from __future__ import annotations
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.ledger import DecisionLedger
@@ -43,7 +43,7 @@ class ReaderTurns:
         self._ledger = ledger
         self._interactive = interactive
 
-    def instruction(self, stage: pipeline.PipelineStage) -> str:
+    def instruction(self, stage: PipelineStage) -> str:
         """
         The turn a reader is driven with.
 
@@ -60,7 +60,7 @@ class ReaderTurns:
         ctx = self._briefing.reader_context(stage)
         return self._briefing.task_block() + (f'\n\n{ctx}' if ctx else '')
 
-    def _planner(self, stage: pipeline.PipelineStage) -> str:
+    def _planner(self, stage: PipelineStage) -> str:
         """
         Frame a planner node's turn as producing a design plan.
 

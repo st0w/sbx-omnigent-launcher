@@ -15,7 +15,7 @@ import time
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage, _iter_stages
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.disputes import Disputes
@@ -98,7 +98,7 @@ class WriterStage:
         self.prewarmed: set[str] = set()
 
     def provision(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> NodeResult:
         """
         Create a writer node's worktree + session, WITHOUT driving it.
@@ -150,7 +150,7 @@ class WriterStage:
         commit". Those writers are simply left to provision lazily at
         drive time, by which point the branch exists.
         """
-        for stage in pipeline._iter_stages(self.ctx.config.stages):
+        for stage in _iter_stages(self.ctx.config.stages):
             if (
                 stage_kind(stage) != 'writer'
                 or stage.id in self.ctx.nodes
@@ -167,7 +167,7 @@ class WriterStage:
         node = self.ctx.nodes.get(node_id)
         return bool(node and node.branch)
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Drive a writer stage to a committed branch.
 
@@ -204,7 +204,7 @@ class WriterStage:
         self._progress.last_branch_node = stage.id
 
     def _drive(
-        self, stage: pipeline.PipelineStage, node: NodeResult
+        self, stage: PipelineStage, node: NodeResult
     ) -> None:
         """
         Drive a writer's turn, retrying once if the turn was lost.
@@ -369,7 +369,7 @@ class WriterStage:
             )
 
     def _ensure_session(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> None:
         """
         Give a restored writer a live session before driving it again.
@@ -450,7 +450,7 @@ class WriterStage:
         )
 
     def _branch_producing_needs(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> list[str]:
         """
         The stages *stage* declares a need on that produce a branch.
@@ -469,7 +469,7 @@ class WriterStage:
             and stage_kind(needed) in ('writer', 'judge')
         ]
 
-    def _require_seed(self, stage: pipeline.PipelineStage) -> None:
+    def _require_seed(self, stage: PipelineStage) -> None:
         """
         Refuse to cut a writer that has lost the branch it inherits.
 

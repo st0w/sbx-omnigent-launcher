@@ -16,7 +16,7 @@ import time
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.disputes import Disputes
 from sbx_omnigent.runner.errors import PipelineRunError, _Blocked
@@ -89,7 +89,7 @@ class ReviewStage:
 
     def _turn(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         reviewer: str,
         target_wt: str,
         round_no: int,
@@ -132,7 +132,7 @@ class ReviewStage:
 
     def _drive(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         reviewer: str,
         target_wt: str,
         label: str,
@@ -218,7 +218,7 @@ class ReviewStage:
 
     def _guest(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         reviewer: str,
         target_wt: str,
         round_no: int,
@@ -253,7 +253,7 @@ class ReviewStage:
             f'reviewers still working are not starved.',
         )
 
-    def run(self, stage: pipeline.PipelineStage) -> None:
+    def run(self, stage: PipelineStage) -> None:
         """
         Review a writer's branch until its reviewers approve it.
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import _Blocked
 from sbx_omnigent.runner.stage_kinds import stage_kind
@@ -39,7 +39,7 @@ class Forfeits:
 
     def forfeit_blocked_reviews(
         self,
-        stage: pipeline.PipelineStage,
+        stage: PipelineStage,
         blocked: list[_Blocked],
     ) -> bool:
         """
@@ -97,7 +97,7 @@ class Forfeits:
         return True
 
     def forfeit_to_a_judge(
-        self, stage: pipeline.PipelineStage, exc: _Blocked
+        self, stage: PipelineStage, exc: _Blocked
     ) -> bool:
         """
         Withdraw a top-level review's candidate if a judge has rivals.
@@ -162,7 +162,7 @@ class Forfeits:
         return rivals
 
     def judge_candidates(
-        self, stage: pipeline.PipelineStage
+        self, stage: PipelineStage
     ) -> list[str]:
         """
         The competing writer nodes a judge compares, from its needs.

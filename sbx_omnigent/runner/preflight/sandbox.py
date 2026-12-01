@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import click
 
-from sbx_omnigent import image, pipeline, sbx_cli
+from sbx_omnigent import image, sbx_cli
+from sbx_omnigent.pipeline.image_spec import image_tag
+from sbx_omnigent.pipeline.model import PipelineConfig
 
 
 def ensure_pipeline_image(
-    config: pipeline.PipelineConfig,
+    config: PipelineConfig,
     worktree_root: str,
     egress_allow: tuple[str, ...],
 ) -> None:
@@ -28,7 +30,7 @@ def ensure_pipeline_image(
     :raises click.ClickException: If the server boots another image,
         or the image cannot be checked for or built.
     """
-    tag = pipeline.image_tag(config)
+    tag = image_tag(config)
     if tag is None or config.image is None:
         return
     try:

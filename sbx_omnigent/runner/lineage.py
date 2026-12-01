@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.records.results import NodeResult
 
 
 def seed_from(
-    stage: pipeline.PipelineStage, nodes: Mapping[str, NodeResult]
+    stage: PipelineStage, nodes: Mapping[str, NodeResult]
 ) -> str | None:
     """
     The upstream WRITER branch a node's worktree is cut from.
@@ -32,7 +32,7 @@ def seed_from(
     return None
 
 
-def seed_ref(ctx: RunContext, stage: pipeline.PipelineStage) -> str:
+def seed_ref(ctx: RunContext, stage: PipelineStage) -> str:
     """
     The hub ref a stage's branch was cut from.
 
@@ -47,7 +47,7 @@ def seed_ref(ctx: RunContext, stage: pipeline.PipelineStage) -> str:
 
 
 def review_target(
-    stage: pipeline.PipelineStage, nodes: Mapping[str, NodeResult]
+    stage: PipelineStage, nodes: Mapping[str, NodeResult]
 ) -> str:
     """
     The writer node a review stage inspects (first in needs).

@@ -13,7 +13,7 @@ from unittest import mock
 import click
 
 from sbx_omnigent import security_scan
-from sbx_omnigent.pipeline import PipelineStage, Subtask
+from sbx_omnigent.pipeline.model import PipelineStage, Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError, _Blocked
 from sbx_omnigent.runner.progress import RunProgress

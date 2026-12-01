@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.run import PipelineRunner
 
@@ -42,7 +42,7 @@ class TestThePlanHistoryIsKept(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / 'pipeline.yaml'
         path.write_text(_PIPELINE, encoding='utf-8')
-        self.config = pipeline.load_pipeline(path)
+        self.config = load_pipeline(path)
 
     def runner(self, *, resume: bool = False) -> PipelineRunner:
         self.wt = mock.Mock(name='worktrees')

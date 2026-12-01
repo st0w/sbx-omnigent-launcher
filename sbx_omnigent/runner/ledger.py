@@ -13,7 +13,7 @@ from collections.abc import Iterable, Sequence
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.parsing.decisions import (
     parse_decisions,
@@ -189,7 +189,7 @@ class DecisionLedger:
             f'to the decisions ledger for a later module.'
         )
 
-    def planner_block(self, subtasks: Sequence[pipeline.Subtask]) -> str:
+    def planner_block(self, subtasks: Sequence[Subtask]) -> str:
         """
         The ledger, as a block for a planner turn.
 
@@ -217,7 +217,7 @@ class DecisionLedger:
                 parts.append(f'{head}\n{body}')
         return '\n'.join(parts)
 
-    def rulings_block(self, subtasks: Sequence[pipeline.Subtask]) -> str:
+    def rulings_block(self, subtasks: Sequence[Subtask]) -> str:
         """
         The settled decisions, framed for a reviewer turn.
 
@@ -244,7 +244,7 @@ class DecisionLedger:
 
     def document(
         self,
-        subtasks: Sequence[pipeline.Subtask],
+        subtasks: Sequence[Subtask],
         existing: str | None = None,
     ) -> str:
         """
@@ -270,7 +270,7 @@ class DecisionLedger:
         )
 
     def commit(
-        self, winner: str, subtasks: Sequence[pipeline.Subtask]
+        self, winner: str, subtasks: Sequence[Subtask]
     ) -> None:
         """
         Commit the ledger onto a published module.

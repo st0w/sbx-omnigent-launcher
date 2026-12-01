@@ -14,7 +14,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import pipeline
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig, Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.paths import (
     chunk_artifact_base,
@@ -51,7 +52,7 @@ _SUBTASKS = (
 )
 _PLAN_STAGE = '  - {id: plan, run: plan}\n'
 
-_M1 = pipeline.Subtask(id='m1', title='storage and schema')
+_M1 = Subtask(id='m1', title='storage and schema')
 
 
 class _FakeWorktrees:
@@ -93,13 +94,13 @@ class _RecordsTest(unittest.TestCase):
 
     def config(
         self, *, subtasks: bool = True, planner: bool = True
-    ) -> pipeline.PipelineConfig:
+    ) -> PipelineConfig:
         path = self.root / 'pipeline.yaml'
         path.write_text(_PIPELINE.format(
             subtasks=_SUBTASKS if subtasks else '',
             plan=_PLAN_STAGE if planner else '',
         ), encoding='utf-8')
-        return pipeline.load_pipeline(path)
+        return load_pipeline(path)
 
     def records(self, **kw: bool) -> RepoRecords:
         cfg = self.config(**kw)
