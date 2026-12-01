@@ -48,6 +48,9 @@ omni-sbx-swarm = "sbx_omnigent.swarm:main"
 omni-sbx-worktrees = "sbx_omnigent.worktrees:main"
 # Fire a declarative pipeline.yaml to completion (the DAG runner).
 omni-sbx-pipeline = "sbx_omnigent.runner.cli:main"
+# Check pipeline files with the loader's own checks: whole, or one tier
+# alone (a shared base, or a project file without its base).
+omni-sbx-validate = "sbx_omnigent.pipeline.cli:main"
 # The Antigravity (agy) token harvester: bootstrap the trusted auth-agy box
 # and run the always-on refresh loop that keeps the wire-swap secret fresh.
 omni-sbx-agy = "sbx_omnigent.agy:main"

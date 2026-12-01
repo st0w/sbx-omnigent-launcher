@@ -34,6 +34,26 @@ def load_pipeline(path: str | Path) -> PipelineConfig:
     """
     fpath = Path(path).resolve()
     raw, sources = compose(fpath, path)
+    return build(raw, fpath, sources)
+
+
+def build(
+    raw: object, fpath: Path, sources: tuple[Path, ...]
+) -> PipelineConfig:
+    """
+    Validate a pipeline document and assemble its config.
+
+    Every check the loader makes runs here, on the whole document: the
+    schema, the files it names, and the checks across its parts.
+
+    :param raw: The document, merged when it came from several files.
+    :param fpath: The file it is loaded as; relative paths in the
+        document resolve against its folder.
+    :param sources: The files the document came from, *fpath* first.
+    :returns: The validated :class:`PipelineConfig`.
+    :raises PipelineError: When the document is malformed or
+        internally inconsistent, or a file it names cannot be read.
+    """
     try:
         doc = PipelineFile.model_validate(raw, context=FROM_FILE)
     except ValidationError as exc:

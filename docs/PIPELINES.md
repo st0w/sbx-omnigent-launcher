@@ -187,6 +187,29 @@ every setting it may not hold:
 - **A file that extends nothing** is a whole pipeline on its own and may hold
   every setting, as before.
 
+**Checking a file: `omni-sbx-validate`.** It runs the loader's own checks, so it
+refuses exactly what a run would:
+
+```sh
+omni-sbx-validate pipeline.yaml                       # as the runner loads it
+omni-sbx-validate --tier base base.yaml               # a base alone
+omni-sbx-validate --tier project pipeline.yaml        # a project file alone
+```
+
+- **`--tier pipeline`** (the default) loads each file with every base it
+  extends.
+- **`--tier base`** checks a base, and the bases it extends, without a project.
+- **`--tier project`** checks a project file without reading its base, so the
+  project's repo can check it where the base repo is not checked out.
+- **Alone, a file is held to its tier and merged with a stand-in** for what the
+  other tier supplies (a repo for a base, a writer agent for a project file, the
+  other half of `image:`), then put through every check. What spans both files,
+  such as a base's `image:` that the project file gives no `setup`, is checked
+  when the project file is loaded whole.
+- **Exit status:** 0 when every file passes, 1 when any is refused, 2 on a
+  usage error. Each file gets a line: `ok` on standard output, or `refused` and
+  the reason on standard error.
+
 ### `agents:`
 
 Each entry names one participant. The **prompt** comes from a shipped
