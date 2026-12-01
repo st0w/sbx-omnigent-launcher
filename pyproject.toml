@@ -25,6 +25,14 @@ dependencies = [
     "pyyaml>=6.0,<7",
 ]
 
+# Development only, never installed with the package. mypy reads type stubs
+# from the environment it checks, which is the one Omnigent lives in, so install
+# the group there: see "Running the tests" in README.md.
+[dependency-groups]
+dev = [
+    "types-PyYAML==6.0.12.20261122",
+]
+
 [project.scripts]
 # Run `omni-sbx server ...` exactly as you would `omni server ...`.
 omni-sbx = "sbx_omnigent.entrypoint:main"

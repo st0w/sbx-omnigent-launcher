@@ -45,6 +45,7 @@ the tests" in `README.md`):
 ```sh
 /path/to/omnigent-venv/bin/python -W error -m unittest discover -s tests
 SKIP=no-commit-to-branch pre-commit run --all-files
-uvx mypy@1.19.0 --python-executable /path/to/omnigent-venv/bin/python sbx_omnigent
+uv pip install --python /path/to/omnigent-venv/bin/python --group dev  # once
+uvx mypy@1.19.0 --cache-dir=/dev/null --python-executable /path/to/omnigent-venv/bin/python sbx_omnigent
 uvx semgrep scan --config auto --quiet --error
 ```

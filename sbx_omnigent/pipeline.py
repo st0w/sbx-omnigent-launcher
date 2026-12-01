@@ -66,7 +66,7 @@ class _BlockDumper(yaml.SafeDumper):
 
 
 def _repr_str(
-    dumper: yaml.Dumper, data: str
+    dumper: yaml.SafeDumper, data: str
 ) -> yaml.nodes.ScalarNode:
     """Represent multi-line strings with a ``|`` block scalar."""
     style = '|' if '\n' in data else None
