@@ -40,9 +40,11 @@ declarative multi-agent pipelines. `README.md` explains what it does;
   fields. A value the launcher builds from data it has already checked
   stays a frozen dataclass. An operator reads a refusal in the
   launcher's words, never pydantic's: see
-  `sbx_omnigent/pipeline/refusals.py`. Run state and the output of the
-  security plugin and of Omnigent still validate by hand, and move to
-  pydantic next (#163).
+  `sbx_omnigent/pipeline/refusals.py`. Run state is read back
+  leniently, so a resume survives a bad entry: see
+  `sbx_omnigent/runner/records/saved.py`. The output of the security
+  plugin and of Omnigent still validate by hand, and move to pydantic
+  next (#163).
 - Documentation never contains real filesystem paths: use placeholders
   like `/path/to/project`.
 

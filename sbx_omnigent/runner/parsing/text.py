@@ -68,18 +68,6 @@ def _printable(text: str) -> str:
     return ''.join(ch for ch in text if ch.isprintable())
 
 
-def _strings(value: object) -> tuple[str, ...]:
-    """
-    The string items of a persisted list, dropping anything else.
-
-    :param value: A value read from run state, of any shape.
-    :returns: Its string items, in order, or ``()``.
-    """
-    if not isinstance(value, (list, tuple)):
-        return ()
-    return tuple(item for item in value if isinstance(item, str))
-
-
 def _lift_marked_items(
     text: str | None, header: re.Pattern[str]
 ) -> tuple[str, ...]:

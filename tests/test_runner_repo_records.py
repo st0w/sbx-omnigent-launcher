@@ -31,6 +31,7 @@ from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.swarm_session import SwarmSessionError
+from tests.support.records import plan_version
 
 _PIPELINE = """\
 name: mods
@@ -309,7 +310,7 @@ class TestThePlanHistory(_RecordsTest):
 
     def test_it_is_committed_beside_the_plan_as_the_planner(self) -> None:
         self.history['m1-plan'] = (
-            PlanVersion(1, 'a', 'approved'), PlanVersion(2, 'b', 'edited'),
+            plan_version(1, 'a', 'approved'), plan_version(2, 'b', 'edited'),
         )
         self.records().commit_plan_history(
             'm1-build', self._PLAN, module=_M1
@@ -324,7 +325,7 @@ class TestThePlanHistory(_RecordsTest):
         )
 
     def test_only_this_modules_planner_is_recorded(self) -> None:
-        self.history['m0-plan'] = (PlanVersion(1, 'm0', 'approved'),)
+        self.history['m0-plan'] = (plan_version(1, 'm0', 'approved'),)
         self.records().commit_plan_history(
             'm1-build', self._PLAN, module=_M1
         )
@@ -337,7 +338,7 @@ class TestThePlanHistory(_RecordsTest):
         self.assertEqual(self.wt.written, {})
 
     def test_a_refused_write_is_not_raised(self) -> None:
-        self.history['m1-plan'] = (PlanVersion(1, 'a', 'approved'),)
+        self.history['m1-plan'] = (plan_version(1, 'a', 'approved'),)
         self.wt.refuse = True
         self.records().commit_plan_history(
             'm1-build', self._PLAN, module=_M1

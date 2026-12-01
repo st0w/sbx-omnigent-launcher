@@ -198,11 +198,12 @@ class FindingTriage:
                 return verdict
             if finding is not None:
                 self.dispositions[finding] = Disposition(
-                    DISPOSITION_DUPLICATE,
-                    f'of the blocking claim {ident}, filed as blocking',
+                    verdict=DISPOSITION_DUPLICATE,
+                    reason=f'of the blocking claim {ident}, filed as blocking',
                 )
         return Disposition(
-            DISPOSITION_FILED, without_reference(verdict.reason)
+            verdict=DISPOSITION_FILED,
+            reason=without_reference(verdict.reason),
         )
 
     def _finding_at(self, position: int | None) -> str | None:

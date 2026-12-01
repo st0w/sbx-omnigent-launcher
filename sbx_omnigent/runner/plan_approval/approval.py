@@ -328,7 +328,10 @@ class PlanApproval:
             return None
         number = latest.number + 1 if latest else 1
         changes = (
-            plan_diff(latest, PlanVersion(number, text, 'rewritten'))
+            plan_diff(
+                latest,
+                PlanVersion(number=number, text=text, source='rewritten'),
+            )
             if latest else ''
         )
         saved = self._save(stage, number, text, changes)

@@ -17,8 +17,9 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.harness_record import HarnessRecord
 from sbx_omnigent.runner.session_registry import SessionRegistry
 from sbx_omnigent.runner.state import (
+    RUN_STATE_VERSION,
     RunState,
-    _restore_harness_versions,
+    decode,
     encode,
 )
 
@@ -145,12 +146,15 @@ class TestAResumedRun(_RecordTest):
     different VM, pinned to 2.1.280 before it started."""
 
     def resume(self, claude: str) -> None:
-        self.record.recorded = _restore_harness_versions({
-            'build': {
-                'runs': 'claude',
-                'versions': {**_KNOWN, 'claude': '2.1.266'},
+        self.record.recorded = decode({
+            'version': RUN_STATE_VERSION,
+            'harness_versions': {
+                'build': {
+                    'runs': 'claude',
+                    'versions': {**_KNOWN, 'claude': '2.1.266'},
+                },
             },
-        })
+        }, 'r1').harness_versions
         self.record.note(
             self.session('sess-new'), {**_KNOWN, 'claude': claude},
         )

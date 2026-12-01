@@ -9,6 +9,7 @@ import unittest
 
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.reviews import ReviewRecord
+from tests.support.records import restored
 
 
 class TestJudgePickRecordsTheField(unittest.TestCase):
@@ -23,22 +24,24 @@ class TestJudgePickRecordsTheField(unittest.TestCase):
         pick = self._pick(
             forfeited=(('impl-a', 'review-a', 3),), uncontested=True
         )
-        self.assertEqual(JudgePick.from_dict(pick.as_dict()), pick)
+        self.assertEqual(
+            restored(JudgePick, pick.model_dump(mode='json')), pick
+        )
 
     def test_a_pick_from_older_state_is_contested_with_no_forfeits(
         self,
     ) -> None:
-        raw = self._pick(stated='impl-b').as_dict()
+        raw = self._pick(stated='impl-b').model_dump(mode='json')
         del raw['forfeited'], raw['uncontested']
-        pick = JudgePick.from_dict(raw)
+        pick = restored(JudgePick, raw)
         self.assertEqual(pick.forfeited, ())
         self.assertFalse(pick.uncontested)
 
     def test_a_malformed_forfeit_is_dropped(self) -> None:
-        raw = self._pick().as_dict()
+        raw = self._pick().model_dump(mode='json')
         raw['forfeited'] = [['impl-a', 'review-a', 'three'], 'junk',
                             ['impl-c', 'review-c', 2]]
-        pick = JudgePick.from_dict(raw)
+        pick = restored(JudgePick, raw)
         self.assertEqual(pick.forfeited, (('impl-c', 'review-c', 2),))
 
 
@@ -83,7 +86,7 @@ class TestReviewRecordCarriesTheSections(unittest.TestCase):
             verdict='APPROVED', findings=('d', 'l', 'p'),
             defects=('d',), later_increment=('l',), premises=('p',),
         )
-        back = ReviewRecord.from_dict(rec.as_dict())
+        back = restored(ReviewRecord, rec.model_dump(mode='json'))
         self.assertEqual(back.defects, ('d',))
         self.assertEqual(back.later_increment, ('l',))
         self.assertEqual(back.premises, ('p',))
@@ -95,7 +98,7 @@ class TestReviewRecordCarriesTheSections(unittest.TestCase):
             'round_no': 1, 'verdict': 'APPROVED',
             'findings': ['raised before the split'], 'turns': [],
         }
-        back = ReviewRecord.from_dict(raw)
+        back = restored(ReviewRecord, raw)
         self.assertEqual(back.findings, ('raised before the split',))
         self.assertEqual(back.defects, ())
         self.assertEqual(back.later_increment, ())
@@ -108,7 +111,7 @@ class TestReviewRecordCarriesTheSections(unittest.TestCase):
             'defects': ['keep', 7, None, 'also keep'],
         }
         self.assertEqual(
-            ReviewRecord.from_dict(raw).defects, ('keep', 'also keep')
+            restored(ReviewRecord, raw).defects, ('keep', 'also keep')
         )
 
 

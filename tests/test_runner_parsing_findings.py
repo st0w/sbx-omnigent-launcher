@@ -12,6 +12,7 @@ from sbx_omnigent.runner.parsing.findings import (
     parse_findings,
 )
 from sbx_omnigent.runner.records.reviews import ReviewRecord
+from tests.support.records import restored
 
 
 class TestFindingSections(unittest.TestCase):
@@ -207,7 +208,7 @@ class TestEnvironmentLimitsAreTheirOwnSection(unittest.TestCase):
                 self.assertEqual(FindingSections.of(text).environment, ())
 
     def _restored(self, raw: dict) -> ReviewRecord:
-        rec = ReviewRecord.from_dict(raw)
+        rec = restored(ReviewRecord, raw)
         if rec is None:
             self.fail(f'the record did not restore: {raw!r}')
         return rec
@@ -218,7 +219,8 @@ class TestEnvironmentLimitsAreTheirOwnSection(unittest.TestCase):
             verdict='APPROVED', environment=('audit blocked',),
         )
         self.assertEqual(
-            self._restored(rec.as_dict()).environment, ('audit blocked',)
+            self._restored(rec.model_dump(mode='json')).environment,
+            ('audit blocked',),
         )
 
     def test_state_written_before_it_still_loads(self) -> None:

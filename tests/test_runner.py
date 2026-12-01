@@ -54,7 +54,6 @@ from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
     DISPOSITION_FILED,
     DISPOSITION_RECORDED,
-    Disposition,
 )
 from sbx_omnigent.runner.parsing.findings import (
     FindingSections,
@@ -115,6 +114,7 @@ from sbx_omnigent.worktrees import WorktreeManager
 from tests.support.disputes import NEAR_MISS_REPLY
 from tests.support.host import isolate_from_host
 from tests.support.plans import plan_text, plan_with_decisions
+from tests.support.records import disposition, restored
 from tests.support.reviews import AUDIT_LIMIT, SCAN_LIMIT
 from tests.support.sessions import WORK_COMPLETE, FakeSC
 
@@ -4295,14 +4295,14 @@ class TestReviewRecords(_Base):
              for r in reviews],
             [('review', 'sec', 1, 'APPROVED')],
         )
-        restored = [ReviewRecord.from_dict(r) for r in reviews]
+        records = [restored(ReviewRecord, r) for r in reviews]
         self.assertIn(
-            'installed the toolchain', restored[0].turns[1][1]
+            'installed the toolchain', records[0].turns[1][1]
         )
 
     def test_malformed_state_is_skipped_not_fatal(self) -> None:
-        self.assertIsNone(ReviewRecord.from_dict({'stage': 'review'}))
-        self.assertIsNone(ReviewRecord.from_dict({}))
+        self.assertIsNone(restored(ReviewRecord, {'stage': 'review'}))
+        self.assertIsNone(restored(ReviewRecord, {}))
 
 
 def _pr_modules() -> str:
@@ -5141,7 +5141,7 @@ class TestDispositionsDecideWhatIsFiled(_Base):
         for rec in runner._book.module_reviews():
             for index, _text in rec.filed_findings():
                 runner._triage.dispositions[finding_id(rec, index)] = (
-                    Disposition(verdict, reason)
+                    disposition(verdict, reason)
                 )
 
     def _file(self, runner, report_doc='docs/plans/mods-reviews.md'):
@@ -5212,10 +5212,10 @@ class TestDispositionsDecideWhatIsFiled(_Base):
         wt = FakeWT()
         runner = self._runner(wt)
         rec = runner._book.module_reviews()[0]
-        runner._triage.dispositions[finding_id(rec, 1)] = Disposition(
+        runner._triage.dispositions[finding_id(rec, 1)] = disposition(
             DISPOSITION_ABSENT, 'gone'
         )
-        runner._triage.dispositions[finding_id(rec, 2)] = Disposition(
+        runner._triage.dispositions[finding_id(rec, 2)] = disposition(
             DISPOSITION_FILED, 'real'
         )
         self._file(runner)
@@ -5992,7 +5992,7 @@ class TestTheVerificationGate(_Base):
         pending = runner._triage.pending_findings()
         kept = runner._triage.record_dispositions(
             pending,
-            {1: Disposition(DISPOSITION_ABSENT, 'gone in 4622247')},
+            {1: disposition(DISPOSITION_ABSENT, 'gone in 4622247')},
         )
         self.assertEqual(kept, 1)
         stored = runner._triage.dispositions[
@@ -6090,7 +6090,7 @@ class TestABlockingReportIsKeptOnTheRecord(_Base):
             verdict='BLOCKING', target='impl-a',
             blocking_report=_BLOCKING_REPORT,
         )
-        back = ReviewRecord.from_dict(rec.as_dict())
+        back = restored(ReviewRecord, rec.model_dump(mode='json'))
         self.assertEqual(back.blocking_report, _BLOCKING_REPORT)
 
     def test_state_written_before_the_field_still_loads(self) -> None:
@@ -6099,9 +6099,9 @@ class TestABlockingReportIsKeptOnTheRecord(_Base):
         raw = ReviewRecord(
             chunk='m0', stage='review', reviewer='bugs', round_no=1,
             verdict='BLOCKING', target='impl-a',
-        ).as_dict()
+        ).model_dump(mode='json')
         raw.pop('blocking_report', None)
-        back = ReviewRecord.from_dict(raw)
+        back = restored(ReviewRecord, raw)
         self.assertEqual(back.blocking_report, '')
 
     def test_a_block_that_names_nothing_is_said_out_loud(self) -> None:
@@ -6177,10 +6177,10 @@ class TestBlockingFindingsReachTheVerifier(_Base):
         kept = runner._triage.record_blocking_dispositions(
             reports,
             {
-                (1, 1): Disposition(
+                (1, 1): disposition(
                     DISPOSITION_FILED, 'repr still prints the key'
                 ),
-                (1, 2): Disposition(
+                (1, 2): disposition(
                     DISPOSITION_ABSENT, 'fixed in round 2'
                 ),
             },
@@ -6241,7 +6241,7 @@ class TestBlockingClaimsAreFiled(_Base):
         rec = runner._triage.pending_blocking_reports()[0][0]
         runner._triage.record_blocking_dispositions(
             [(rec, rec.blocking_report)],
-            {(1, claim): Disposition(verdict, reason)},
+            {(1, claim): disposition(verdict, reason)},
         )
         return rec
 
@@ -8148,10 +8148,10 @@ class TestTheScanReportsAreKept(_ScanBase):
         _r, _sc, wt, _reader, _p = self._go([''])
         scan = next(r for r in wt.states[-1]['reviews']
                     if r['stage'] == 'scan')
-        restored = ReviewRecord.from_dict(scan)
-        assert restored is not None
+        record = restored(ReviewRecord, scan)
+        assert record is not None
         self.assertEqual(
-            sorted(restored.attachments),
+            sorted(record.attachments),
             sorted(f'security/scan/r1-20261114-120001/{n}' for n in _KEPT),
         )
 
@@ -8287,7 +8287,7 @@ class TestScanFindingsAreLabelled(_Base):
     def _reproduce_blocking(self, runner):
         rec = runner._book.reviews[1]
         ident = blocking_finding_id(rec, 1)
-        runner._triage.dispositions[ident] = Disposition(
+        runner._triage.dispositions[ident] = disposition(
             'reproduces', 'the query still interpolates name'
         )
         claims = runner._triage.blocking_claims
@@ -8405,7 +8405,7 @@ class TestTheSecuritySummary(_Base):
         wt = FakeWT()
         runner = self._runner(wt)
         final = runner._book.reviews[-1]
-        runner._triage.dispositions[finding_id(final, 1)] = Disposition(
+        runner._triage.dispositions[finding_id(final, 1)] = disposition(
             DISPOSITION_RECORDED, 'already tracked as a known limit'
         )
         _path, text = self._summary(runner, wt)
@@ -8443,7 +8443,7 @@ class TestTheSecuritySummary(_Base):
         wt = FakeWT()
         runner = self._runner(wt)
         ident = blocking_finding_id(runner._book.reviews[0], 1)
-        runner._triage.dispositions[ident] = Disposition(
+        runner._triage.dispositions[ident] = disposition(
             DISPOSITION_FILED, 'the query still interpolates name'
         )
         claims = runner._triage.blocking_claims

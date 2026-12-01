@@ -9,8 +9,6 @@ import unittest
 
 from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
-from sbx_omnigent.runner.parsing.dispositions import Disposition
-from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -20,6 +18,7 @@ from sbx_omnigent.runner.state import (
     decode,
     encode,
 )
+from tests.support.records import disposition, plan_version
 
 _COMMIT = 'a' * 40
 
@@ -37,7 +36,7 @@ def _full_state() -> RunState:
         sessions=['s-1'],
         decisions=[('m1', 'Use ULIDs')],
         referrals=[('m1', 'Ask the human about retention')],
-        dispositions={'m1/x/bugs/r1#1': Disposition('filed', 'real')},
+        dispositions={'m1/x/bugs/r1#1': disposition('filed', 'real')},
         blocking_claims={'m1/x/bugs/r1#B1': 'unpaginated'},
         harness_versions={
             'build': {'runs': 'claude', 'versions': {'claude': '2.1.325'}},
@@ -53,8 +52,8 @@ def _full_state() -> RunState:
         ],
         reader_turns={'plan': (('user', 'Plan it'), ('assistant', 'Done'))},
         plan_history={'plan': (
-            PlanVersion(1, '# Plan v1', 'approved'),
-            PlanVersion(2, '# Plan', 'edited'),
+            plan_version(1, '# Plan v1', 'approved'),
+            plan_version(2, '# Plan', 'edited'),
         )},
         picks=[
             JudgePick(
@@ -117,7 +116,7 @@ class TestTheFormat(unittest.TestCase):
                     'm0': {'seed': _COMMIT, 'pr': 'https://pr/1'},
                 },
                 'reviewed_ok': ['m1-impl'],
-                'reviews': [_full_state().reviews[0].as_dict()],
+                'reviews': [_full_state().reviews[0].model_dump(mode='json')],
                 'reader_turns': {
                     'plan': [['user', 'Plan it'], ['assistant', 'Done']],
                 },
@@ -125,7 +124,9 @@ class TestTheFormat(unittest.TestCase):
                     {'number': 1, 'text': '# Plan v1', 'source': 'approved'},
                     {'number': 2, 'text': '# Plan', 'source': 'edited'},
                 ]},
-                'judge_picks': [_full_state().picks[0].as_dict()],
+                'judge_picks': [
+                    _full_state().picks[0].model_dump(mode='json'),
+                ],
                 'last_branch_node': 'm1-impl',
                 'published': ['https://pr/1'],
                 'nodes': {
@@ -219,7 +220,7 @@ class TestMalformedEntriesAreDropped(unittest.TestCase):
     def test_a_disposition_that_is_not_a_mapping_is_dropped(self) -> None:
         raw = _encoded(dispositions={'a': 'filed', 'b': {}})
         self.assertEqual(
-            decode(raw, 'r1').dispositions, {'b': Disposition('', '')}
+            decode(raw, 'r1').dispositions, {'b': disposition('', '')}
         )
 
     def test_a_blocking_claim_that_is_not_text_is_dropped(self) -> None:
@@ -258,7 +259,7 @@ class TestMalformedEntriesAreDropped(unittest.TestCase):
         })
         self.assertEqual(
             decode(raw, 'r1').plan_history,
-            {'plan': (PlanVersion(1, 'v1', 'approved'),)},
+            {'plan': (plan_version(1, 'v1', 'approved'),)},
         )
 
     def test_a_state_from_before_plan_history_restores_none(self) -> None:

@@ -10,7 +10,6 @@ import unittest
 from sbx_omnigent.runner.parsing.dispositions import (
     DISPOSITION_ABSENT,
     DISPOSITION_RECORDED,
-    Disposition,
 )
 from sbx_omnigent.runner.records.findings import finding_id
 from sbx_omnigent.runner.render.issues import (
@@ -19,6 +18,7 @@ from sbx_omnigent.runner.render.issues import (
     render_triage_summary,
     verdict_tally,
 )
+from tests.support.records import disposition
 from tests.support.reviews import review_record
 
 
@@ -128,9 +128,9 @@ class TestTheTriageSummary(unittest.TestCase):
         rec = review_record(reviewer='sec', round_no=2, chunk='m0')
         return [
             (rec, 'm0/impl-a/sec/r2#1', 'ports are unchecked',
-             Disposition(DISPOSITION_ABSENT, 'checked ports.rs:40')),
+             disposition(DISPOSITION_ABSENT, 'checked ports.rs:40')),
             (rec, 'm0/impl-a/sec/r2#2', 'no retry',
-             Disposition(DISPOSITION_RECORDED, '')),
+             disposition(DISPOSITION_RECORDED, '')),
         ]
 
     def test_the_tally_counts_each_verdict(self) -> None:
