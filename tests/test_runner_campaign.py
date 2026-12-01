@@ -174,13 +174,17 @@ class _CampaignTest(unittest.TestCase):
         self.sessions = 0
 
     def config(self, *, per_module: bool = True,
-               branch: str | None = None) -> pipeline.PipelineConfig:
+               branch: str | None = None,
+               planner: str = 'plan') -> pipeline.PipelineConfig:
         publish = (
             f'publish:\n  mode: local\n  branch: {branch}\n'
             if branch else 'publish: local\n'
         )
+        text = _PIPELINE.replace(
+            '{{id: plan, run: plan}}', f'{{{{id: {planner}, run: plan}}}}'
+        ).replace('needs: [plan]', f'needs: [{planner}]')
         path = self.root / 'pipeline.yaml'
-        path.write_text(_PIPELINE.format(
+        path.write_text(text.format(
             subtasks=_SUBTASKS if per_module else '', publish=publish,
         ), encoding='utf-8')
         return pipeline.load_pipeline(path)
@@ -272,6 +276,15 @@ class TestAModule(_CampaignTest):
             "reclaim ['m1-build', 'm1-build-verify', 'm1-plan', "
             "'m1-review']",
         ])
+
+    def test_a_planner_stage_of_any_name_has_its_plan_committed(
+        self,
+    ) -> None:
+        # It used to be looked up as `<module>-plan` only.
+        cfg = self.config(planner='design')
+        self.progress.subtasks = [_M0, _M1]
+        self.campaign(cfg).run(list(cfg.stages), per_module=True)
+        self.assertIn("publish m1 m1-build plan='out m1-design'", self.events)
 
     def test_the_thread_moves_only_after_the_records_publish(self) -> None:
         # The next planner is told the records are in its worktree.

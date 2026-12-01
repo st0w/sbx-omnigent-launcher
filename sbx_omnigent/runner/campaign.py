@@ -19,7 +19,11 @@ from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.paths import chunk_plan_path
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.publish import Publisher
-from sbx_omnigent.runner.stage_kinds import is_planner, stage_kind
+from sbx_omnigent.runner.stage_kinds import (
+    is_planner,
+    planner_node_id,
+    stage_kind,
+)
 
 
 @dataclass(frozen=True)
@@ -274,13 +278,19 @@ class Campaign:
         mode commits the single shared plan of record once, on chunk 0's
         branch (later chunks inherit it through the thread).
 
+        A module's planner is found the way the briefing finds it, by
+        its template, never by the stage's name. The node used to be
+        looked up as ``<module>-plan``, so a planner stage named
+        anything else committed no plan.
+
         :param sub: The module.
         :param first: Whether it is the campaign's first module.
         :returns: ``(plan, path)``; the plan is ``None`` when there is
             none to commit.
         """
         if self.ctx.config.subtasks:
-            node = self.ctx.nodes.get(f'{sub.id}-plan')
+            node_id = planner_node_id(self.ctx.config, sub)
+            node = self.ctx.nodes.get(node_id) if node_id else None
             plan = node.output if node else None
             return plan, chunk_plan_path(self.ctx.config, sub)
         plan = self.progress.plan_of_record if first else None
