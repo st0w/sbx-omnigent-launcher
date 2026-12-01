@@ -17,13 +17,16 @@ import click
 from sbx_omnigent import pipeline
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.paths import (
+    history_record_path,
     reviews_record_path,
     selection_record_path,
     session_record_path,
 )
+from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.render.judging import render_judge_decision
+from sbx_omnigent.runner.render.plan_history import render_plan_history
 from sbx_omnigent.runner.render.reviews import render_review_records
 from sbx_omnigent.runner.render.sessions import render_planning_session
 from sbx_omnigent.runner.stage_kinds import planner_node_id
@@ -43,6 +46,8 @@ class RepoRecords:
     :param chunk_picks: The current module's judge picks.
     :param reader_turns: Each reader's buffered conversation, by node.
         A callable because a resume replaces the mapping.
+    :param plan_history: Each planner's accepted plan versions, by
+        node. A callable for the same reason.
     """
 
     def __init__(
@@ -52,11 +57,13 @@ class RepoRecords:
         chunk_reviews: Callable[[], list[ReviewRecord]],
         chunk_picks: Callable[[], list[JudgePick]],
         reader_turns: Callable[[], Mapping[str, tuple[tuple[str, str], ...]]],
+        plan_history: Callable[[], Mapping[str, tuple[PlanVersion, ...]]],
     ) -> None:
         self.ctx = ctx
         self._chunk_reviews = chunk_reviews
         self._chunk_picks = chunk_picks
         self._reader_turns = reader_turns
+        self._plan_history = plan_history
 
     def commit_plan(self, winner: str, plan_path: str, plan: str) -> None:
         """
@@ -195,6 +202,41 @@ class RepoRecords:
             click.echo(
                 f'[plan] committed the planning session '
                 f'({len(turns)} turns) to {path}.'
+            )
+
+    def commit_plan_history(
+        self,
+        winner: str,
+        plan_path: str,
+        *,
+        module: pipeline.Subtask | None,
+    ) -> None:
+        """
+        Commit every version of the plan, and its diffs, beside it.
+
+        A plan approved without planning (an unattended run) has no
+        versions, and nothing is written. A git error skips it.
+
+        :param winner: The node whose branch publishes.
+        :param plan_path: Repo path of this plan of record.
+        :param module: The module, or ``None`` outside a campaign.
+        """
+        node_id = planner_node_id(self.ctx.config, module)
+        versions = self._plan_history().get(node_id or '', ())
+        if not versions:
+            return
+        title = (
+            f'Plan versions — {self.ctx.config.name}' + _module_suffix(module)
+        )
+        path = history_record_path(plan_path)
+        if self._commit(
+            winner, path,
+            render_plan_history(versions, title=title, plan_doc=plan_path),
+            message='docs: add plan version history', author=_PLANNER,
+        ):
+            click.echo(
+                f'[plan] committed {len(versions)} plan version(s) to '
+                f'{path}.'
             )
 
     def _planning_turns(

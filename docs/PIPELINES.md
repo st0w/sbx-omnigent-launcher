@@ -433,6 +433,14 @@ make that message the complete plan:
 - **Every version you accept** gets a notice with every change from the version
   before it. Each one, and its diff, is saved in the run folder as
   `plans/<plan stage>/v<N>.md` and `v<N>.diff`.
+- **The history is committed beside the plan** at publish, as
+  `docs/plans/<name>-history.md` (per module: `<name>-<module>-history.md`).
+  It lists every version, how it came to be (approved as written, a rewrite
+  you approved, or edits you approved), its size and its SHA-256, then the
+  diff from each version to the next. The plan committed beside it is the last
+  version, so any earlier one is the plan with the later diffs undone, and its
+  digest confirms it. The versions are kept in the run state, so a module that
+  publishes after a resume still commits its history.
 
 Until 2026-11-30 every approval was followed by a rewrite of the whole plan
 that nobody saw, and that rewrite was what got checked and built. A decision
@@ -533,6 +541,8 @@ can carry file contents, environment, or command output from inside the VM, and
 this file goes into your repository; what the human and the planner said to each
 other is the design record, the rest is machinery. Best-effort throughout: an
 unreadable session or a git error skips the file rather than failing a publish.
+The plan's version history (see [Plan of record](#plan-of-record)) is committed
+beside it the same way.
 
 ## A contract check before the writers
 

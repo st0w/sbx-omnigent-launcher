@@ -364,6 +364,7 @@ class PipelineRunner:
             chunk_reviews=self._book.module_reviews,
             chunk_picks=self._book.module_picks,
             reader_turns=lambda: self._release.reader_turns,
+            plan_history=lambda: self._plan.history,
         )
         self._security = SecurityRecords(
             self._ctx,
@@ -558,6 +559,7 @@ class PipelineRunner:
         self._harness.recorded = restored.harness_versions
         self._book.reviews = restored.reviews
         self._release.reader_turns = restored.reader_turns
+        self._plan.history = restored.plan_history
         self._book.picks = restored.picks
         self._progress.plan_of_record = restored.plan_of_record
         self._publisher.published = restored.published
@@ -611,6 +613,7 @@ class PipelineRunner:
                 reviewed_ok=self._book.reviewed_ok,
                 reviews=self._book.reviews,
                 reader_turns=self._release.reader_turns,
+                plan_history=self._plan.history,
                 picks=self._book.picks,
                 last_branch_node=self._progress.last_branch_node,
                 published=self._publisher.published,

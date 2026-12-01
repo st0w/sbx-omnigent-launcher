@@ -132,3 +132,9 @@ def session_record_path(plan_path: str) -> str:
     """The planning-session record's repo path, beside the plan's."""
     p = PurePosixPath(plan_path)
     return str(p.with_name(f'{p.stem}-session{p.suffix}'))
+
+
+def history_record_path(plan_path: str) -> str:
+    """The plan's version history's repo path, beside the plan's."""
+    p = PurePosixPath(plan_path)
+    return str(p.with_name(f'{p.stem}-history{p.suffix}'))

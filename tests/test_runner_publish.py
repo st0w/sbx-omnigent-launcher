@@ -154,6 +154,9 @@ class TestPublishingAModule(_PublishTest):
         self.records.commit_planning_session.assert_called_once_with(
             'm1-build', 'docs/plans/mods-m1.md', module=_M1,
         )
+        self.records.commit_plan_history.assert_called_once_with(
+            'm1-build', 'docs/plans/mods-m1.md', module=_M1,
+        )
         self.filing.publish.assert_called_once_with('m1-build', 'docs/r.md')
         self.security.commit_reports.assert_called_once()
         self.security.commit_summary.assert_called_once()
@@ -207,6 +210,7 @@ class TestThePlanningSessionRecord(_PublishTest):
     def test_a_flat_campaign_does_not_record_it_again(self) -> None:
         self.publish_m1(self.publisher(per_module=False), first=False)
         self.records.commit_planning_session.assert_not_called()
+        self.records.commit_plan_history.assert_not_called()
 
     def test_each_module_records_its_own_planner(self) -> None:
         self.publish_m1(self.publisher(), first=False)
@@ -288,6 +292,9 @@ class TestASinglePass(_PublishTest):
             'build', 'docs/plans/mods.md', '# the plan',
         )
         self.records.commit_planning_session.assert_called_once()
+        self.records.commit_plan_history.assert_called_once_with(
+            'build', 'docs/plans/mods.md', module=None,
+        )
 
     def test_without_a_plan_the_reviews_still_are(self) -> None:
         self.publisher().publish_run('build', plan=None, module=None)

@@ -17,6 +17,7 @@ from sbx_omnigent import harness_versions
 from sbx_omnigent.pipeline import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.parsing.dispositions import Disposition
+from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import _COMMIT_RE, NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -58,6 +59,7 @@ class RunState:
     :param reviewed_ok: Writers that cleared a review gate in this run.
     :param reviews: Every reviewer's vote and report.
     :param reader_turns: Each reader's buffered conversation, by node.
+    :param plan_history: Each planner's accepted plan versions, by node.
     :param picks: Each judge's choice.
     :param last_branch_node: The node whose branch publishes by default.
     :param published: Pull request URLs opened so far.
@@ -84,6 +86,9 @@ class RunState:
     reviewed_ok: set[str] = field(default_factory=set)
     reviews: list[ReviewRecord] = field(default_factory=list)
     reader_turns: dict[str, tuple[tuple[str, str], ...]] = field(
+        default_factory=dict
+    )
+    plan_history: dict[str, tuple[PlanVersion, ...]] = field(
         default_factory=dict
     )
     picks: list[JudgePick] = field(default_factory=list)
@@ -147,6 +152,13 @@ def encode(state: RunState) -> dict:
         'reader_turns': {
             node: [list(pair) for pair in turns]
             for node, turns in state.reader_turns.items()
+        },
+        'plan_history': {
+            node: [
+                {'number': v.number, 'text': v.text, 'source': v.source}
+                for v in versions
+            ]
+            for node, versions in state.plan_history.items()
         },
         'judge_picks': [p.as_dict() for p in state.picks],
         'last_branch_node': state.last_branch_node,
@@ -241,6 +253,7 @@ def decode(raw: dict | None, run_id: str) -> RunState:
         reviewed_ok=set(_strings(raw.get('reviewed_ok'))),
         reviews=_restore_reviews(raw.get('reviews')),
         reader_turns=_restore_reader_turns(raw.get('reader_turns')),
+        plan_history=_restore_plan_history(raw.get('plan_history')),
         picks=_restore_picks(raw.get('judge_picks')),
         last_branch_node=raw.get('last_branch_node'),
         published=_strings(raw.get('published')),
@@ -335,6 +348,27 @@ def _restore_reader_turns(
         )
         for node, turns in _mapping(raw).items()
         if isinstance(node, str) and isinstance(turns, list)
+    }
+
+
+def _restore_plan_history(
+    raw: object,
+) -> dict[str, tuple[PlanVersion, ...]]:
+    """
+    :returns: Each planner's plan versions, by node. A version that is
+        not a whole record is left out.
+    """
+    return {
+        node: tuple(
+            PlanVersion(v['number'], v['text'], v['source'])
+            for v in versions
+            if isinstance(v, dict)
+            and isinstance(v.get('number'), int)
+            and isinstance(v.get('text'), str)
+            and isinstance(v.get('source'), str)
+        )
+        for node, versions in _mapping(raw).items()
+        if isinstance(node, str) and isinstance(versions, list)
     }
 
 

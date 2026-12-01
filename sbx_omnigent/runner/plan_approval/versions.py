@@ -94,6 +94,10 @@ class PlanVersions:
         self._versions: list[PlanVersion] = []
         self._checked: PlanVersion | None = None
 
+    def all(self) -> tuple[PlanVersion, ...]:
+        """:returns: Every version, oldest first."""
+        return tuple(self._versions)
+
     @property
     def latest(self) -> PlanVersion | None:
         """The newest version, or ``None`` before the first."""

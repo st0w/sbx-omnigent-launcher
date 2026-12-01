@@ -99,7 +99,8 @@ class GateTest(unittest.TestCase):
         )
 
     def approve(self) -> str:
-        return self.gate().await_approval('s-plan', PLAN)
+        self.last_gate = self.gate()
+        return self.last_gate.await_approval('s-plan', PLAN)
 
     def decisions(self, *pairs: tuple[str, str]) -> None:
         self.source.wait.side_effect = [

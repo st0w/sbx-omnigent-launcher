@@ -59,6 +59,13 @@ class TestApprovedEdits(_EditRoundTest):
             'Plan version 2: +1 / -1 lines from version 1', self.headlines()
         )
 
+    def test_every_version_is_kept_for_the_record(self) -> None:
+        self.assertEqual(
+            [(v.number, v.source)
+             for v in self.last_gate.history['plan']],
+            [(1, 'approved'), (2, 'edited')],
+        )
+
     def test_the_planner_was_given_the_version_and_the_format(self) -> None:
         told = self.told[0]
         self.assertIn('as edits to version 1', told)

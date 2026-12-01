@@ -10,6 +10,7 @@ import unittest
 from sbx_omnigent import pipeline
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.parsing.dispositions import Disposition
+from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -51,6 +52,10 @@ def _full_state() -> RunState:
             ),
         ],
         reader_turns={'plan': (('user', 'Plan it'), ('assistant', 'Done'))},
+        plan_history={'plan': (
+            PlanVersion(1, '# Plan v1', 'approved'),
+            PlanVersion(2, '# Plan', 'edited'),
+        )},
         picks=[
             JudgePick(
                 chunk='m1', stage='m1-judge',
@@ -116,6 +121,10 @@ class TestTheFormat(unittest.TestCase):
                 'reader_turns': {
                     'plan': [['user', 'Plan it'], ['assistant', 'Done']],
                 },
+                'plan_history': {'plan': [
+                    {'number': 1, 'text': '# Plan v1', 'source': 'approved'},
+                    {'number': 2, 'text': '# Plan', 'source': 'edited'},
+                ]},
                 'judge_picks': [_full_state().picks[0].as_dict()],
                 'last_branch_node': 'm1-impl',
                 'published': ['https://pr/1'],
@@ -237,6 +246,26 @@ class TestMalformedEntriesAreDropped(unittest.TestCase):
             decode(raw, 'r1').reader_turns, {'plan': (('user', 'hi'),)}
         )
 
+    def test_a_malformed_plan_version_is_dropped(self) -> None:
+        raw = _encoded(plan_history={
+            'plan': [
+                {'number': 1, 'text': 'v1', 'source': 'approved'},
+                {'number': '2', 'text': 'v2', 'source': 'edited'},
+                {'number': 3, 'text': None, 'source': 'edited'},
+                'x',
+            ],
+            'bad': 'not a list',
+        })
+        self.assertEqual(
+            decode(raw, 'r1').plan_history,
+            {'plan': (PlanVersion(1, 'v1', 'approved'),)},
+        )
+
+    def test_a_state_from_before_plan_history_restores_none(self) -> None:
+        raw = _encoded()
+        raw.pop('plan_history')
+        self.assertEqual(decode(raw, 'r1').plan_history, {})
+
     def test_a_malformed_review_or_pick_is_dropped(self) -> None:
         raw = _encoded(reviews=[{}, 'x'], judge_picks=[{}, 3])
         restored = decode(raw, 'r1')
@@ -282,7 +311,7 @@ class TestAValueOfTheWrongTypeIsDropped(unittest.TestCase):
     rather than failing the resume with a TypeError."""
 
     _LISTS = ('subtasks', 'decisions', 'referrals', 'reviews', 'judge_picks')
-    _MAPS = ('dispositions', 'reader_turns', 'nodes')
+    _MAPS = ('dispositions', 'reader_turns', 'plan_history', 'nodes')
 
     def test_a_list_field_holding_a_number_restores_empty(self) -> None:
         for key in self._LISTS:
