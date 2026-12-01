@@ -96,6 +96,16 @@ class TestTheRefreshTokenNeverLeavesTheHost(_Base):
         out = json.loads(codex.build_agent_payload(_auth()))
         self.assertIn('refresh_token', out['tokens'])
 
+    def test_a_document_without_tokens_is_refused(self) -> None:
+        # Never a VM credential built from nothing: it used to be an
+        # empty tokens object, or a crash on a non-mapping.
+        for tokens in (None, 'abc', ['a']):
+            with (
+                self.subTest(tokens=tokens),
+                self.assertRaises(codex.CodexAuthError),
+            ):
+                codex.build_agent_payload({'tokens': tokens})
+
 
 class TestPreflightRefusesBeforeAnyVmIsProvisioned(_Base):
     """Codex tokens last ~240 hours, so there is deliberately no refresh

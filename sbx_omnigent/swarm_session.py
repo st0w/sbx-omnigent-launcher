@@ -275,15 +275,10 @@ def _assistant_reply_items(
     for item in items:
         if item.get('type') != 'message' or item.get('role') != 'assistant':
             continue
-        parts: list[str] = []
-        for block in item.get('content') or []:
-            if isinstance(block, dict):
-                text = block.get('text') or block.get('output_text')
-                if isinstance(text, str) and text:
-                    parts.append(text)
+        text = _item_message_text(item)
         item_id = item.get('id')
-        if parts and isinstance(item_id, str):
-            out.append((item_id, '\n'.join(parts)))
+        if text and isinstance(item_id, str):
+            out.append((item_id, text))
     return out
 
 
@@ -299,7 +294,8 @@ def _item_message_text(item: dict[str, object]) -> str:
     :returns: The joined text, or ``""`` when the item carries none.
     """
     parts: list[str] = []
-    for block in item.get('content') or []:
+    content = item.get('content')
+    for block in content if isinstance(content, list) else []:
         if isinstance(block, dict):
             text = block.get('text') or block.get('output_text')
             if isinstance(text, str) and text:

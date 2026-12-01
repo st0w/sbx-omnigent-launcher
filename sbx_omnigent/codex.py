@@ -192,8 +192,14 @@ def build_agent_payload(auth: dict[str, object]) -> str:
 
     :param auth: The host's parsed credential document.
     :returns: JSON to pipe into the guest over stdin.
+    :raises CodexAuthError: If the document has no ``tokens`` object.
     """
-    tokens = dict(auth.get('tokens') or {})
+    raw = auth.get('tokens')
+    if not isinstance(raw, dict):
+        # read_host_auth refuses such a document; never build a VM's
+        # credential from one.
+        raise CodexAuthError('the Codex credential has no "tokens" object')
+    tokens = dict(raw)
     real = tokens.get('refresh_token')
     pad = (
         max(0, len(real) - len(PLACEHOLDER_REFRESH_TOKEN_PREFIX))

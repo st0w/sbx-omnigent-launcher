@@ -15,6 +15,7 @@ by a rewrite that nobody saw, and that was what got checked and built.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
@@ -387,7 +388,7 @@ class PlanApproval:
 
         self._parallel(
             f'{stage.id}-checks',
-            [(check.id, lambda check=check: run(check)) for check in checks],
+            [(check.id, functools.partial(run, check)) for check in checks],
         )
         with self.ctx.lock:
             self._complete(check.id for check in checks)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 import click
 
@@ -102,12 +103,21 @@ def writer_worktrees(config: pipeline.PipelineConfig) -> int:
     return total
 
 
+class _DiskUsage(Protocol):
+    """What the check reads from ``shutil.disk_usage``."""
+
+    @property
+    def free(self) -> int:
+        """:returns: The bytes free."""
+        ...
+
+
 def preflight_disk(
     config: pipeline.PipelineConfig,
     *,
     keep: bool = False,
     path: Path | None = None,
-    usage: Callable[..., object] = shutil.disk_usage,
+    usage: Callable[[Path], _DiskUsage] = shutil.disk_usage,
     per_vm_bytes: int | None = None,
     per_worktree_bytes: int | None = None,
     floor_bytes: int | None = None,

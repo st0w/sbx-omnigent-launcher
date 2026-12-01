@@ -13,6 +13,7 @@ from sbx_omnigent import agy, pipeline
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW
 from sbx_omnigent.runner.agents import resolve_agent_ids
 from sbx_omnigent.runner.errors import PipelineRunError
+from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
     preflight_egress,
@@ -410,12 +411,10 @@ def _drive(
             run_id=run,
             pipeline=config.name,
         ),
-        **(
-            {'turn_timeout': turn_timeout}
-            if turn_timeout is not None
-            else {'turn_timeout': config.turn_timeout}
-            if config.turn_timeout is not None
-            else {}
+        # The flag, else the pipeline's own, else the default.
+        turn_timeout=next(
+            (t for t in (turn_timeout, config.turn_timeout) if t is not None),
+            _DEFAULT_TURN_TIMEOUT_S,
         ),
     )
     result = runner.run()
