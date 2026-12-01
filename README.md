@@ -1125,6 +1125,17 @@ Lint, the file-length limit and the other hooks, as CI runs them:
 SKIP=no-commit-to-branch pre-commit run --all-files
 ```
 
+Type checking reads stub packages from the environment it checks, so install
+the `dev` group (the `yaml` stubs, pinned in `pyproject.toml`) into the Omnigent
+venv once. It adds only the stubs. Then run mypy with its cache off, because a
+cache from an earlier run can hide errors:
+
+```bash
+uv pip install --python /path/to/omnigent-venv/bin/python --group dev
+uvx mypy@1.19.0 --cache-dir=/dev/null \
+    --python-executable /path/to/omnigent-venv/bin/python sbx_omnigent
+```
+
 > **Plain `uv run` inside this directory does not work.** This package leaves
 > `omnigent` out of its dependencies on purpose (see the note in
 > `pyproject.toml` — it imports the `omnigent` already in your env rather than
