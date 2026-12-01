@@ -19,6 +19,16 @@ import re
 import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Annotated
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationError,
+)
 
 #: The plugin's results file inside each report directory.
 RESULTS_NAME = 'CLAUDE-SECURITY-RESULTS.jsonl'
@@ -76,16 +86,33 @@ _BLOCKING_HEADING_RE = re.compile(
 #: A commit id, short or full.
 _COMMIT_RE = re.compile(r'[0-9a-f]{7,40}')
 
-#: Fields every finding must carry for the stage to act on it.
+#: Fields every finding must carry for the stage to act on it, in the
+#: order a refusal names them.
 _REQUIRED = ('id', 'title', 'file', 'line', 'severity')
+
+
+def _text(value: object) -> str:
+    """:returns: *value* as text; a missing or empty one is ``''``."""
+    return str(value) if value not in (None, '') else ''
+
+
+def _severity(value: object) -> str:
+    """:returns: *value* upper-cased, when it is a severity."""
+    severity = str(value).strip().upper()
+    if severity not in SEVERITIES:
+        raise ValueError(f'an unknown severity {value!r}')
+    return severity
+
+
+#: Text from the plugin, kept as written.
+_Text = Annotated[str, BeforeValidator(_text)]
 
 
 class ScanReportError(Exception):
     """The scan's results cannot be read."""
 
 
-@dataclass(frozen=True)
-class ScanFinding:
+class ScanFinding(BaseModel):
     """
     One finding from the plugin's JSONL.
 
@@ -101,19 +128,28 @@ class ScanFinding:
     :param cwe_id: e.g. ``"CWE-89"``.
     :param plugin_id: The plugin's ``claudeSecurityPluginFindingId``,
         meant to stay the same from scan to scan; ``''`` if absent.
+
+    Read from the plugin's output, so a key this launcher does not use
+    is ignored: the plugin's format is the plugin's to extend.
     """
 
-    id: str
-    severity: str
-    title: str
-    category: str
-    file: str
-    line: int
-    description: str
-    exploit_scenario: str
-    recommendation: str
-    cwe_id: str
-    plugin_id: str = ''
+    model_config = ConfigDict(
+        frozen=True, extra='ignore', populate_by_name=True
+    )
+
+    id: _Text
+    severity: Annotated[str, BeforeValidator(_severity)]
+    title: _Text
+    category: _Text = ''
+    file: _Text
+    line: StrictInt
+    description: _Text = ''
+    exploit_scenario: _Text = ''
+    recommendation: _Text = ''
+    cwe_id: _Text = ''
+    plugin_id: _Text = Field(
+        default='', validation_alias='claudeSecurityPluginFindingId'
+    )
 
     @property
     def blocks(self) -> bool:
@@ -281,34 +317,30 @@ def parse_report(text: str) -> tuple[ScanFinding, ...]:
             raise ScanReportError(f'line {number} is not JSON: {exc}') from exc
         if not isinstance(raw, dict):
             raise ScanReportError(f'line {number} is not a finding')
-        missing = [key for key in _REQUIRED if key not in raw]
-        if missing:
-            raise ScanReportError(
-                f'line {number} has no {", ".join(missing)}'
-            )
-        severity = str(raw['severity']).strip().upper()
-        if severity not in SEVERITIES:
-            raise ScanReportError(
-                f'line {number} has an unknown severity '
-                f'{raw["severity"]!r}'
-            )
-        line_no = raw['line']
-        if isinstance(line_no, bool) or not isinstance(line_no, int):
-            raise ScanReportError(f'line {number} has no line number')
-        out.append(ScanFinding(
-            id=str(raw['id']),
-            severity=severity,
-            title=str(raw['title']),
-            category=str(raw.get('category') or ''),
-            file=str(raw['file']),
-            line=line_no,
-            description=str(raw.get('description') or ''),
-            exploit_scenario=str(raw.get('exploit_scenario') or ''),
-            recommendation=str(raw.get('recommendation') or ''),
-            cwe_id=str(raw.get('cwe_id') or ''),
-            plugin_id=str(raw.get('claudeSecurityPluginFindingId') or ''),
-        ))
+        try:
+            out.append(ScanFinding.model_validate(raw))
+        except ValidationError as exc:
+            raise ScanReportError(_refusal(number, raw, exc)) from exc
     return tuple(out)
+
+
+def _refusal(number: int, raw: dict[str, object], exc: ValidationError) -> str:
+    """
+    Say why line *number* is not a finding the stage can act on.
+
+    :param number: The line's number in the file.
+    :param raw: The line, parsed.
+    :param exc: pydantic's refusal of it.
+    :returns: The first of: the required fields it lacks, an unknown
+        severity, or a line number that is not one.
+    """
+    missing = [key for key in _REQUIRED if key not in raw]
+    if missing:
+        return f'line {number} has no {", ".join(missing)}'
+    failed = {error['loc'][0] for error in exc.errors() if error['loc']}
+    if 'severity' in failed:
+        return f'line {number} has an unknown severity {raw["severity"]!r}'
+    return f'line {number} has no line number'
 
 
 def render_blocking(findings: Sequence[ScanFinding]) -> str:

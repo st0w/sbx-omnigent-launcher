@@ -26,8 +26,6 @@ from sbx_omnigent.launch_args import YOLO_LAUNCH_ARGS, launch_args_for
 from sbx_omnigent.rate_limits import looks_like_rate_limit
 from sbx_omnigent.swarm import (
     _PUBLISH_MODE_ENV,
-    Reviewer,
-    SwarmHandle,
     SwarmOrchestrator,
     SwarmRegistry,
     _parse_reviewer_specs,
@@ -35,13 +33,17 @@ from sbx_omnigent.swarm import (
     _resolve_open_pr,
     _turn_note,
     credential_kind_for,
-    handle_from_entry,
-    handle_to_entry,
     last_assistant_text,
     mount_sentinel,
 )
 from sbx_omnigent.swarm import (
     cli as swarm_cli,
+)
+from sbx_omnigent.swarm_handle import (
+    Reviewer,
+    SwarmHandle,
+    handle_from_entry,
+    handle_to_entry,
 )
 from sbx_omnigent.swarm_session import (
     SwarmSessionError,

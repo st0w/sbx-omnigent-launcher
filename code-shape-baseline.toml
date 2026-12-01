@@ -7,7 +7,7 @@
 "sbx_omnigent/agy.py" = 1857
 "sbx_omnigent/entrypoint.py" = 1007
 "sbx_omnigent/launcher.py" = 1562
-"sbx_omnigent/swarm.py" = 1710
+"sbx_omnigent/swarm.py" = 1606
 "sbx_omnigent/swarm_session.py" = 2553
 "sbx_omnigent/worktrees.py" = 2456
 "tests/test_agy.py" = 1302

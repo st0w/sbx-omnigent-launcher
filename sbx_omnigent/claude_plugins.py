@@ -22,6 +22,16 @@ import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictStr,
+    ValidationError,
+)
 
 #: The local marketplace's name inside the VM; a plugin installed from
 #: it is ``<name>@omni-sbx-plugins``, and its commands keep their names
@@ -38,6 +48,25 @@ _SKIP_DIRS = frozenset({'.in_use'})
 
 class PluginError(Exception):
     """A plugin cannot be found, or is not safe to copy."""
+
+
+def _version(value: object) -> str:
+    """:returns: *value*, or ``''`` when it is not a string."""
+    return value if isinstance(value, str) else ''
+
+
+class _Install(BaseModel):
+    """
+    One install of a plugin, as ``installed_plugins.json`` records it.
+
+    The file is Claude Code's, so a key this launcher does not read is
+    ignored, and a version that is not a string reads as none.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+    install_path: StrictStr = Field(validation_alias='installPath')
+    version: Annotated[str, BeforeValidator(_version)] = ''
 
 
 @dataclass(frozen=True)
@@ -94,32 +123,47 @@ def resolve(plugin_id: str, *, home: Path | None = None) -> InstalledPlugin:
             f'cannot read the installed Claude Code plugins ({registry}): '
             f'{exc}'
         ) from exc
-    entries = (raw.get('plugins') or {}).get(plugin_id) if isinstance(
-        raw, dict
-    ) else None
-    entry = entries[0] if isinstance(entries, list) and entries else None
-    if not isinstance(entry, dict) or not isinstance(
-        entry.get('installPath'), str
-    ):
+    install = _install_of(raw, plugin_id)
+    if install is None:
         raise PluginError(
             f'the Claude Code plugin {plugin_id} is not installed on this '
             f'host. Install it with: claude plugin install {plugin_id}'
         )
     root = plugins_dir.resolve()
-    path = Path(entry['installPath']).resolve()
+    path = Path(install.install_path).resolve()
     if root not in path.parents or not path.is_dir():
         raise PluginError(
             f'the Claude Code plugin {plugin_id} is installed at {path}, '
             f'outside {root} or missing; it is not copied into the image.'
         )
     _refuse_symlinks(plugin_id, path)
-    version = entry.get('version')
     return InstalledPlugin(
         plugin_id=plugin_id,
         name=plugin_id.split('@', 1)[0],
-        version=version if isinstance(version, str) else '',
+        version=install.version,
         path=path,
     )
+
+
+def _install_of(raw: object, plugin_id: str) -> _Install | None:
+    """
+    The first install ``installed_plugins.json`` records for a plugin.
+
+    Only that plugin's entry is read, so another plugin's malformed
+    entry cannot make this one look uninstalled.
+
+    :param raw: The parsed file.
+    :param plugin_id: ``<name>@<marketplace>``.
+    :returns: The install, or ``None`` when there is no usable one.
+    """
+    plugins = raw.get('plugins') if isinstance(raw, dict) else None
+    entries = plugins.get(plugin_id) if isinstance(plugins, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return None
+    try:
+        return _Install.model_validate(entries[0])
+    except ValidationError:
+        return None
 
 
 def digest(plugins: Sequence[InstalledPlugin]) -> str:
