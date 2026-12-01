@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
 from pydantic import ValidationError
 
+from sbx_omnigent.pipeline.compose import compose
 from sbx_omnigent.pipeline.document import PipelineFile
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.image_spec import _validate_image
@@ -17,24 +17,33 @@ from sbx_omnigent.pipeline.stages import _default_stages, _resolve_agent
 from sbx_omnigent.pipeline.subtasks import _subtasks_of
 from sbx_omnigent.pipeline.validate import _validate
 from sbx_omnigent.pipeline.verify_config import _validate_verify_setup
-from sbx_omnigent.pipeline.yaml_io import _DuplicateKey, _StrictLoader
 
 
 def load_pipeline(path: str | Path) -> PipelineConfig:
     """
     Parse and validate a ``pipeline.yaml``.
 
+    A file that ``extends:`` a base is merged onto it first (see
+    :mod:`sbx_omnigent.pipeline.compose`), and every check runs on the
+    merged document.
+
     :param path: Path to the pipeline file.
     :returns: The validated :class:`PipelineConfig`.
-    :raises PipelineError: When the file is missing, malformed, or
-        internally inconsistent.
+    :raises PipelineError: When a file is missing or malformed, or the
+        merged document is internally inconsistent.
     """
     fpath = Path(path).resolve()
-    raw = _read(fpath, path)
+    raw, sources = compose(fpath, path)
     try:
         doc = PipelineFile.model_validate(raw, context=FROM_FILE)
     except ValidationError as exc:
-        raise refusal(exc, raw) from exc
+        refused = refusal(exc, raw)
+        if len(sources) > 1:
+            refused = PipelineError(
+                f'{refused}\n(checked after merging {fpath.name} onto '
+                f'{", ".join(str(base) for base in sources[1:])})'
+            )
+        raise refused from exc
     base_dir = fpath.parent
     agents = {
         name: _resolve_agent(name, entry, base_dir=base_dir)
@@ -70,40 +79,6 @@ def load_pipeline(path: str | Path) -> PipelineConfig:
     _validate_verify_setup(config)
     _validate_image(config)
     return config
-
-
-def _read(fpath: Path, path: str | Path) -> object:
-    """
-    Read and parse the pipeline file's YAML.
-
-    :param fpath: The file, resolved.
-    :param path: The path as the caller gave it, for messages.
-    :returns: The parsed YAML, not yet validated.
-    :raises PipelineError: When the file cannot be read, is not YAML,
-        or defines a key twice.
-    """
-    try:
-        raw_text = fpath.read_text(encoding='utf-8')
-    except OSError as exc:
-        raise PipelineError(f'cannot read pipeline file {path!r}') from exc
-    try:
-        return yaml.load(raw_text, _StrictLoader)
-    except _DuplicateKey as exc:
-        # Worth its own message: this IS valid YAML, which is exactly
-        # the problem — the file parses and means something other than
-        # what it appears to.
-        raise PipelineError(
-            f'{fpath.name}: duplicate key {exc.key!r}\n'
-            f'  first defined on line {exc.first.line + 1}, '
-            f'column {exc.first.column + 1}\n'
-            f'  redefined on line {exc.again.line + 1}, '
-            f'column {exc.again.column + 1}\n'
-            f'YAML keeps the LAST definition and discards the first '
-            f'silently, so this file does not mean what it looks like '
-            f'it means. Delete one of them.'
-        ) from exc
-    except yaml.YAMLError as exc:
-        raise PipelineError(f'invalid YAML in {path!r}: {exc}') from exc
 
 
 def _text(
