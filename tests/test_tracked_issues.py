@@ -13,8 +13,12 @@ from sbx_omnigent.tracked_issues import (
     parse_issue_list,
 )
 
-_ONE = TrackedIssue('https://x/1', 'first', 'a\n<!-- m1 -->')
-_TWO = TrackedIssue('https://x/2', 'second', 'b\n<!-- m2 -->')
+_ONE = TrackedIssue(
+    url='https://x/1', title='first', body='a\n<!-- m1 -->'
+)
+_TWO = TrackedIssue(
+    url='https://x/2', title='second', body='b\n<!-- m2 -->'
+)
 
 
 class TestReadingTheListing(unittest.TestCase):
@@ -26,6 +30,12 @@ class TestReadingTheListing(unittest.TestCase):
 
     def test_no_issues_is_an_empty_list(self) -> None:
         self.assertEqual(parse_issue_list('[]'), [])
+
+    def test_a_field_gh_adds_is_ignored(self) -> None:
+        self.assertEqual(parse_issue_list(
+            '[{"url": "https://x/1", "title": "first",'
+            ' "body": "a\\n<!-- m1 -->", "number": 1}]'
+        ), [_ONE])
 
 
 class TestAnUnreadableListing(unittest.TestCase):

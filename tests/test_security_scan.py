@@ -93,6 +93,29 @@ class TestTheReportIsParsed(unittest.TestCase):
                 with self.assertRaises(ss.ScanReportError):
                     ss.parse_report(text)
 
+    def test_a_refusal_names_every_missing_field(self) -> None:
+        raw = _finding('F1', 'HIGH')
+        del raw['title'], raw['line']
+        with self.assertRaises(ss.ScanReportError) as caught:
+            ss.parse_report(_jsonl(raw))
+        self.assertEqual(str(caught.exception), 'line 1 has no title, line')
+
+    def test_a_refusal_names_the_unknown_severity(self) -> None:
+        with self.assertRaises(ss.ScanReportError) as caught:
+            ss.parse_report(_jsonl(_finding('F1', 'SEVERE')))
+        self.assertEqual(
+            str(caught.exception), "line 1 has an unknown severity 'SEVERE'"
+        )
+
+    def test_a_line_number_must_be_a_whole_number(self) -> None:
+        for bad in ('16', True, 16.5):
+            with self.subTest(line=bad):
+                with self.assertRaises(ss.ScanReportError) as caught:
+                    ss.parse_report(_jsonl(_finding('F1', 'HIGH', line=bad)))
+                self.assertEqual(
+                    str(caught.exception), 'line 1 has no line number'
+                )
+
     def test_the_severity_label(self) -> None:
         found = ss.parse_report(_jsonl(_finding('F1', 'MEDIUM')))
         self.assertEqual(found[0].label, 'security-medium')

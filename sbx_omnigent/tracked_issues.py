@@ -13,22 +13,27 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+
+from pydantic import BaseModel, ConfigDict, StrictStr, ValidationError
 
 
-@dataclass(frozen=True)
-class TrackedIssue:
+class TrackedIssue(BaseModel):
     """
     One issue on the publish repository.
 
     :param url: Its web address.
     :param title: Its title.
     :param body: Its body, where the runner's markers are.
+
+    Read from ``gh``'s output, so a field this launcher did not ask for
+    is ignored.
     """
 
-    url: str
-    title: str
-    body: str
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+    url: StrictStr
+    title: StrictStr
+    body: StrictStr
 
 
 def parse_issue_list(text: str) -> list[TrackedIssue] | None:
@@ -47,16 +52,10 @@ def parse_issue_list(text: str) -> list[TrackedIssue] | None:
         return None
     if not isinstance(raw, list):
         return None
-    issues: list[TrackedIssue] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            return None
-        fields = (item.get('url'), item.get('title'), item.get('body'))
-        if not all(isinstance(field, str) for field in fields):
-            return None
-        url, title, body = fields
-        issues.append(TrackedIssue(str(url), str(title), str(body)))
-    return issues
+    try:
+        return [TrackedIssue.model_validate(item) for item in raw]
+    except ValidationError:
+        return None
 
 
 def find_issue(

@@ -109,9 +109,9 @@ from sbx_omnigent.swarm_session import (
     SwarmSessionError,
     SwarmTurnResult,
 )
-from sbx_omnigent.tracked_issues import TrackedIssue
 from sbx_omnigent.worktrees import WorktreeManager
 from tests.support.disputes import NEAR_MISS_REPLY
+from tests.support.filing import tracked
 from tests.support.host import isolate_from_host
 from tests.support.plans import plan_text, plan_with_decisions
 from tests.support.records import disposition, restored
@@ -284,7 +284,7 @@ class FakeWT:
 
     def list_issues(self, repo_url, *, limit=500):
         bodies = self.issue_bodies  # None = unreadable, not "no issues"
-        return None if bodies is None else [TrackedIssue('', '', bodies)]
+        return None if bodies is None else [tracked(bodies)]
 
     def create_issue(self, repo_url, *, title, body, labels=()):
         if self.issue_create_fails:

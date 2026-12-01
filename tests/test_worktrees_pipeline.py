@@ -645,7 +645,7 @@ class TestPipelineWorktrees(unittest.TestCase):
         self.mgr._run_publish = lambda cmd: (seen.append(cmd), listing)[1]
         self.assertEqual(
             self.mgr.list_issues('https://github.com/org/proj'),
-            [TrackedIssue('u', 't', 'b')],
+            [TrackedIssue(url='u', title='t', body='b')],
         )
         self.assertIn('--state', seen[0])
         self.assertIn('all', seen[0])

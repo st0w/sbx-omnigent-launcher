@@ -47,6 +47,33 @@ class TestAnInstalledPluginIsFound(unittest.TestCase):
         self.assertIn('other@claude-plugins-official', str(caught.exception))
         self.assertIn('claude plugin install', str(caught.exception))
 
+    def test_another_plugins_bad_entry_does_not_hide_it(self) -> None:
+        registry = self.h.plugins / 'installed_plugins.json'
+        data = json.loads(registry.read_text())
+        data['plugins']['other@claude-plugins-official'] = 'not a list'
+        registry.write_text(json.dumps(data))
+        self.assertEqual(
+            cp.resolve(_ID, home=self.h.home).name, 'claude-security'
+        )
+
+    def test_a_version_that_is_not_text_reads_as_none(self) -> None:
+        registry = self.h.plugins / 'installed_plugins.json'
+        data = json.loads(registry.read_text())
+        data['plugins'][_ID][0]['version'] = 12
+        registry.write_text(json.dumps(data))
+        self.assertEqual(cp.resolve(_ID, home=self.h.home).version, '')
+
+    def test_an_entry_without_an_install_path_is_not_installed(
+        self,
+    ) -> None:
+        registry = self.h.plugins / 'installed_plugins.json'
+        data = json.loads(registry.read_text())
+        del data['plugins'][_ID][0]['installPath']
+        registry.write_text(json.dumps(data))
+        with self.assertRaises(cp.PluginError) as caught:
+            cp.resolve(_ID, home=self.h.home)
+        self.assertIn('not installed', str(caught.exception))
+
     def test_no_registry_is_refused(self) -> None:
         (self.h.plugins / 'installed_plugins.json').unlink()
         with self.assertRaises(cp.PluginError):

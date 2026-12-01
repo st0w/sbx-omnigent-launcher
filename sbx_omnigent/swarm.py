@@ -29,7 +29,6 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -44,6 +43,13 @@ from sbx_omnigent.launch_args import (
     launch_args_for,
 )
 from sbx_omnigent.rate_limits import looks_like_rate_limit
+from sbx_omnigent.swarm_handle import (
+    CODER_ROLE,
+    Reviewer,
+    SwarmHandle,
+    handle_from_entry,
+    handle_to_entry,
+)
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
     SwarmSessionError,
@@ -55,9 +61,6 @@ from sbx_omnigent.worktrees import WorktreeManager
 #: Default per-turn budget (seconds) — generous, since a turn may wait
 #: on a fresh microVM to finish provisioning before it even starts.
 _DEFAULT_TURN_TIMEOUT_S = 600.0
-
-#: The role name used to address the coder in the role-based API/CLI.
-_CODER_ROLE = 'coder'
 
 #: Default registry directory (per-swarm JSON state for the CLI).
 _DEFAULT_REGISTRY = os.path.join(os.path.expanduser('~'), '.sbx-swarm')
@@ -81,53 +84,6 @@ def _resolve_open_pr(no_pr_flag: bool | None) -> bool:
     if no_pr_flag is not None:
         return not no_pr_flag
     return os.environ.get(_PUBLISH_MODE_ENV, '').strip().lower() != 'local'
-
-
-@dataclass(frozen=True)
-class Reviewer:
-    """A reviewer agent: its role label and managed session id."""
-
-    role: str
-    session: str
-
-
-@dataclass(frozen=True)
-class SwarmHandle:
-    """
-    A live swarm: its worktree, the coder session, and reviewers.
-
-    :param swarm_id: Swarm identifier (also the worktree dir + branch).
-    :param repo_url: The repository the worktree was cut from.
-    :param worktree_path: Absolute host path of the shared worktree.
-    :param coder_session: The coder's managed session id.
-    :param reviewers: The reviewer agents (role + session), each a
-        :class:`Reviewer`.
-    """
-
-    swarm_id: str
-    repo_url: str
-    worktree_path: str
-    coder_session: str
-    reviewers: tuple[Reviewer, ...]
-
-    def session_for(self, role: str) -> str:
-        """
-        Resolve a role name to its managed session id.
-
-        :param role: ``"coder"`` or a reviewer role label.
-        :returns: The session id for that role.
-        :raises KeyError: If no agent has that role.
-        """
-        if role == _CODER_ROLE:
-            return self.coder_session
-        for reviewer in self.reviewers:
-            if reviewer.role == role:
-                return reviewer.session
-        raise KeyError(f'no swarm agent with role {role!r}')
-
-    def roles(self) -> list[str]:
-        """:returns: All addressable role names (coder first)."""
-        return [_CODER_ROLE, *(r.role for r in self.reviewers)]
 
 
 #: Credential kinds a mount sentinel can request, by suffix. A VM is
@@ -271,10 +227,10 @@ def _dedupe_roles(roles: list[str]) -> list[str]:
     """
     seen: set[str] = set()
     for role in roles:
-        if not role or role == _CODER_ROLE:
+        if not role or role == CODER_ROLE:
             raise click.ClickException(
                 f'invalid reviewer role {role!r} '
-                f"(must be non-empty and not '{_CODER_ROLE}')"
+                f"(must be non-empty and not '{CODER_ROLE}')"
             )
         if role in seen:
             raise click.ClickException(f'duplicate reviewer role {role!r}')
@@ -483,7 +439,7 @@ class SwarmOrchestrator:
                         self._coder_agent
                     ),
                 ),
-                title=f'{swarm_id}/{_CODER_ROLE}',
+                title=f'{swarm_id}/{CODER_ROLE}',
                 terminal_launch_args=self._launch_args_for_agent(
                     self._coder_agent
                 ),
@@ -565,7 +521,7 @@ class SwarmOrchestrator:
         timeout: float = _DEFAULT_TURN_TIMEOUT_S,
     ) -> SwarmTurnResult:
         """Drive one coder turn."""
-        return self.send(handle, _CODER_ROLE, instruction, timeout=timeout)
+        return self.send(handle, CODER_ROLE, instruction, timeout=timeout)
 
     def run_reviewer(
         self,
@@ -580,7 +536,7 @@ class SwarmOrchestrator:
 
     def coder_reply(self, handle: SwarmHandle) -> str:
         """:returns: The coder's most recent assistant text."""
-        return self.reply(handle, _CODER_ROLE)
+        return self.reply(handle, CODER_ROLE)
 
     def reviewer_reply(
         self, handle: SwarmHandle, *, role: str = 'reviewer'
@@ -817,66 +773,6 @@ def _entry_problem(swarm_id: str, data: dict[str, object]) -> str | None:
     except click.ClickException as exc:
         return exc.message
     return None
-
-
-def handle_to_entry(
-    handle: SwarmHandle,
-    *,
-    server: str,
-    canonical_root: str,
-    worktree_root: str,
-) -> dict[str, object]:
-    """Serialize a handle + its config into a registry entry."""
-    return {
-        'swarm_id': handle.swarm_id,
-        'repo_url': handle.repo_url,
-        'worktree_path': handle.worktree_path,
-        'coder_session': handle.coder_session,
-        'reviewers': [
-            {'role': r.role, 'session': r.session} for r in handle.reviewers
-        ],
-        'server': server,
-        'canonical_root': canonical_root,
-        'worktree_root': worktree_root,
-    }
-
-
-def handle_from_entry(entry: dict[str, object]) -> SwarmHandle:
-    """Rebuild a :class:`SwarmHandle` from a registry entry."""
-    raw = entry.get('reviewers', [])
-    if not isinstance(raw, list) or not all(
-        isinstance(r, dict) for r in raw
-    ):
-        raise click.ClickException(
-            f'registry entry {entry.get("swarm_id")!r}: reviewers must be '
-            f'a list of mappings'
-        )
-    missing = [
-        key
-        for key in ('swarm_id', 'repo_url', 'worktree_path', 'coder_session')
-        if key not in entry
-    ] + [
-        f'reviewers[{i}].{key}'
-        for i, r in enumerate(raw)
-        for key in ('role', 'session')
-        if key not in r
-    ]
-    if missing:
-        raise click.ClickException(
-            f'registry entry {entry.get("swarm_id")!r} has no '
-            f'{", ".join(missing)}'
-        )
-    reviewers = tuple(
-        Reviewer(role=str(r['role']), session=str(r['session']))
-        for r in raw
-    )
-    return SwarmHandle(
-        swarm_id=str(entry['swarm_id']),
-        repo_url=str(entry['repo_url']),
-        worktree_path=str(entry['worktree_path']),
-        coder_session=str(entry['coder_session']),
-        reviewers=reviewers,
-    )
 
 
 # ── CLI (the coordinator drives this via sys_os_shell) ────────────

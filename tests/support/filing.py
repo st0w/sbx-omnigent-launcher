@@ -46,6 +46,11 @@ REPORT = (
 )
 
 
+def tracked(body: str) -> TrackedIssue:
+    """:returns: An issue the tracker lists, carrying *body*."""
+    return TrackedIssue(url='', title='', body=body)
+
+
 class FakeTracker:
     """The worktree-manager calls filing makes, per their contracts."""
 
@@ -68,7 +73,7 @@ class FakeTracker:
         if not self.create_ok:
             return None
         url = f'https://github.com/org/proj/issues/{len(self.issues)}'
-        self.tracked.append(TrackedIssue(url, title, body))
+        self.tracked.append(TrackedIssue(url=url, title=title, body=body))
         return url
 
     def ensure_labels(self, repo, labels) -> bool:

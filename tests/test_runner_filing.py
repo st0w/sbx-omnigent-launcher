@@ -39,8 +39,8 @@ class TestFilingFindings(FilingTest):
         filer = self.filer()
         rec = self.finding('ports are unchecked')
         self.wt.tracked = [TrackedIssue(
-            'https://github.com/org/proj/issues/9', 'old',
-            finding_marker(finding_id(rec, 1)),
+            url='https://github.com/org/proj/issues/9', title='old',
+            body=finding_marker(finding_id(rec, 1)),
         )]
         filer.publish('build', None)
         self.assertEqual(self.wt.issues, [])

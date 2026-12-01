@@ -120,8 +120,8 @@ class TestAnIssueWithoutACampaignLine(FilingTest):
     def test_is_not_listed(self) -> None:
         rec = self.finding('ports are unchecked')
         self.wt.tracked = [TrackedIssue(
-            'https://github.com/org/proj/issues/9', 'by hand',
-            finding_marker(finding_id(rec, 1)),
+            url='https://github.com/org/proj/issues/9', title='by hand',
+            body=finding_marker(finding_id(rec, 1)),
         )]
         filer = self.filer()
         filer.publish('build', _REPORTS)
