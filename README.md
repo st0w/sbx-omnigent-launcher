@@ -306,6 +306,8 @@ The planner's whole session is committed too, as **`docs/plans/<name>-session.md
 — every draft, your answers, and the diagrams a final plan might leave out
 (messages only, never tool output). See
 [The planning session record](./docs/PIPELINES.md#the-planning-session-record).
+So is **`docs/plans/<name>-history.md`**: every version of the plan you
+accepted, with the diff from each to the next.
 
 The approved plan is also committed to **`docs/plans/<name>.md`** on the published
 branch (override with the top-level `plan_artifact:` key), so the design travels

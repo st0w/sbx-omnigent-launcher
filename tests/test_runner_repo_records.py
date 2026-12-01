@@ -19,10 +19,12 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.paths import (
     chunk_artifact_base,
     chunk_plan_path,
+    history_record_path,
     reviews_record_path,
     selection_record_path,
     session_record_path,
 )
+from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -87,6 +89,7 @@ class _RecordsTest(unittest.TestCase):
         self.reviews: list[ReviewRecord] = []
         self.picks: list[JudgePick] = []
         self.turns: dict[str, tuple[tuple[str, str], ...]] = {}
+        self.history: dict[str, tuple[PlanVersion, ...]] = {}
 
     def config(
         self, *, subtasks: bool = True, planner: bool = True
@@ -110,6 +113,7 @@ class _RecordsTest(unittest.TestCase):
             chunk_reviews=lambda: self.reviews,
             chunk_picks=lambda: self.picks,
             reader_turns=lambda: self.turns,
+            plan_history=lambda: self.history,
         )
 
 
@@ -296,6 +300,48 @@ class TestThePlanningSession(_RecordsTest):
         )
         self.assertIn('The one plan',
                       self.wt.written['docs/plans/mods-session.md'])
+
+
+
+class TestThePlanHistory(_RecordsTest):
+    _PLAN = 'docs/plans/mods-m1.md'
+
+    def test_it_is_committed_beside_the_plan_as_the_planner(self) -> None:
+        self.history['m1-plan'] = (
+            PlanVersion(1, 'a', 'approved'), PlanVersion(2, 'b', 'edited'),
+        )
+        self.records().commit_plan_history(
+            'm1-build', self._PLAN, module=_M1
+        )
+        path = history_record_path(self._PLAN)
+        self.assertEqual(path, 'docs/plans/mods-m1-history.md')
+        self.assertIn('## Version 1 to 2', self.wt.written[path])
+        self.assertEqual(
+            self.wt.commits,
+            [('docs: add plan version history',
+              'planner <planner@pipeline.local>')],
+        )
+
+    def test_only_this_modules_planner_is_recorded(self) -> None:
+        self.history['m0-plan'] = (PlanVersion(1, 'm0', 'approved'),)
+        self.records().commit_plan_history(
+            'm1-build', self._PLAN, module=_M1
+        )
+        self.assertEqual(self.wt.written, {})
+
+    def test_a_plan_with_no_versions_records_nothing(self) -> None:
+        self.records(planner=False).commit_plan_history(
+            'm1-build', self._PLAN, module=_M1
+        )
+        self.assertEqual(self.wt.written, {})
+
+    def test_a_refused_write_is_not_raised(self) -> None:
+        self.history['m1-plan'] = (PlanVersion(1, 'a', 'approved'),)
+        self.wt.refuse = True
+        self.records().commit_plan_history(
+            'm1-build', self._PLAN, module=_M1
+        )
+        self.assertEqual(self.wt.commits, [])
 
 
 if __name__ == '__main__':

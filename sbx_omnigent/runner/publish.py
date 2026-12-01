@@ -150,6 +150,7 @@ class Publisher:
             self._records.commit_planning_session(
                 winner, plan_path, module=sub
             )
+            self._records.commit_plan_history(winner, plan_path, module=sub)
         review_doc = self._records.commit_reviews(
             winner, plan_path, module=sub
         )
@@ -224,6 +225,11 @@ class Publisher:
                 plan,
             )
             self._records.commit_planning_session(
+                branch_node,
+                plan_artifact_path(self.ctx.config),
+                module=module,
+            )
+            self._records.commit_plan_history(
                 branch_node,
                 plan_artifact_path(self.ctx.config),
                 module=module,

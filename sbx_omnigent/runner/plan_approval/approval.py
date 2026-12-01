@@ -95,6 +95,10 @@ class PlanApproval:
         self._source = source
         self._parallel = parallel
         self._complete = complete
+        #: Each planner's accepted versions, oldest first, by its node.
+        #: Kept in the run state, so the history committed at publish
+        #: survives a resume (see :class:`RepoRecords`).
+        self.history: dict[str, tuple[PlanVersion, ...]] = {}
 
     def await_approval(
         self, session: str, stage: pipeline.PipelineStage
@@ -256,6 +260,7 @@ class PlanApproval:
         changes = versions.changes(version) if new else ''
         if new:
             self._save(stage, version.number, version.text, changes)
+            self.history[stage.id] = versions.all()
         click.echo(
             f'[plan] {stage.id}: version {version.number} accepted '
             f'({len(version.text)} chars, '
