@@ -13,6 +13,13 @@ from sbx_omnigent.runner.plan_approval.versions import (
     diff_size,
 )
 
+#: How each kind of version came to be, as a notice says it.
+_HOW = {
+    'approved': 'the text you approved, kept exactly as written',
+    'rewritten': "the planner's rewrite you approved",
+    'edited': 'the edits you approved, applied exactly',
+}
+
 
 def accepted(
     version: PlanVersion, changes: str, *, new: bool
@@ -33,11 +40,7 @@ def accepted(
             f'What you approved is version {version.number} as it '
             f'stands ({size}): nothing in it has changed.',
         )
-    how = (
-        'the text you approved, kept exactly as written'
-        if version.source == 'approved'
-        else "the planner's rewrite you approved"
-    )
+    how = _HOW[version.source]
     if not changes:
         return (
             f'Plan version {version.number}: {how}',
@@ -101,4 +104,60 @@ def unchanged(latest: PlanVersion) -> tuple[str, str]:
         f'for the changes, then reply APPROVED',
         f'None of the changes discussed since version {latest.number} '
         f'are in it. Ask the planner to make them, then reply APPROVED.',
+    )
+
+
+def edits_refused(version: PlanVersion, reasons: list[str]) -> tuple[str, str]:
+    """
+    The notice for approved edits that did not apply.
+
+    :param version: The version they were for.
+    :param reasons: Why each refused edit did not apply.
+    :returns: ``(headline, details)``.
+    """
+    listed = '\n'.join(f'- {reason}' for reason in reasons)
+    return (
+        f'Nothing changed: {len(reasons)} edit(s) did not match version '
+        f'{version.number}, and the planner is fixing them',
+        f'The edits you approved could not be applied exactly, so version '
+        f'{version.number} stands unchanged:\n{listed}\n\nThe planner '
+        f'has been told why. Reply APPROVED once it has posted them '
+        f'again.',
+    )
+
+
+def disputes_found(count: int) -> tuple[str, str]:
+    """
+    The notice for a check that found problems.
+
+    :param count: How many.
+    :returns: ``(headline, details)``.
+    """
+    return (
+        f'Plan check found {count} problem(s): the planner will propose '
+        f'fixes',
+        'The report from the check follows, sent to the planner, which '
+        'will walk you through each problem and propose each fix as an '
+        'exact edit to the plan.',
+    )
+
+
+def your_move_after_disputes() -> tuple[str, str]:
+    """
+    The notice that approval has reopened after a check's disputes.
+
+    :returns: ``(headline, details)``.
+    """
+    return (
+        'Your move: reply APPROVED to re-check, or APPROVED AS IS to '
+        'accept',
+        'Settle the problems above with the planner, in normal messages, '
+        'until its last message holds every edit you agreed. Then send a '
+        'message that is exactly one of:\n\nAPPROVED: those edits are '
+        'applied exactly, and the plan is checked again.\n\nAPPROVED AS '
+        'IS: the plan is accepted with no further check, with those edits '
+        'applied if the last message from the planner holds any.\n\nIf '
+        'the last message from the planner is not edits, the planner '
+        'writes the plan out in full instead, and you approve that before '
+        'it is checked.',
     )

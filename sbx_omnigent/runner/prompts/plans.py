@@ -127,3 +127,92 @@ def plan_ending(module: Subtask | None) -> str:
         'request to design the API; it is a flag so a human can '
         'decide up front rather than a build stopping halfway.'
     )
+
+
+#: How a planner writes a change to a version of the plan. The runner
+#: applies the edits exactly, so every passage they do not touch stays
+#: as it was (see :mod:`sbx_omnigent.runner.plan_approval.edits`).
+EDIT_FORMAT = (
+    'WRITE EACH CHANGE AS AN EXACT EDIT. The runner applies your edits '
+    'to the plan exactly as written, and keeps every passage they do '
+    'not touch byte for byte. Two kinds, each on lines of its own:\n\n'
+    '~~~~\n'
+    '<<<<<<< FIND\n'
+    'the exact passage, copied from the plan as it stands\n'
+    '=======\n'
+    'what replaces it (leave it empty to delete the passage)\n'
+    '>>>>>>> REPLACE\n'
+    '~~~~\n\n'
+    '~~~~\n'
+    '<<<<<<< SECTION\n'
+    '## 4. Storage\n'
+    '=======\n'
+    '## 4. Storage\n'
+    'the whole new section, heading included\n'
+    '>>>>>>> REPLACE\n'
+    '~~~~\n\n'
+    'A FIND passage must occur exactly once in the plan: copy it '
+    'character for character, with enough of the text around it to '
+    'make it unique. A SECTION names one heading line exactly, and '
+    'replaces everything up to the next heading of the same or a higher '
+    'level. Wrap each edit in a ~~~~ fence as shown, so it displays as '
+    'written. An edit that does not match is refused and comes back to '
+    'you; the runner never guesses what you meant. Do not write the '
+    'whole plan out again: that rewrites every passage, and a passage '
+    'can change or drop out without anyone noticing.'
+)
+
+
+def dispute_instruction(
+    count: int, reports: str, version: int, plan: str
+) -> str:
+    """
+    Hand a plan check's disputes to the planner, with the version.
+
+    The version is in the turn because the planner may never have seen
+    it whole: a version made by applying edits exists only in the
+    runner until now.
+
+    :param count: How many problems the check found.
+    :param reports: The checks' reports.
+    :param version: The number of the version that was checked.
+    :param plan: That version's text.
+    :returns: The turn text.
+    """
+    return (
+        f'From the pipeline, not the human: a read-only check of version '
+        f'{version} of the plan, which the human approved, found {count} '
+        f'problem(s): a claim about the existing code that the repository '
+        f'contradicts, or two sections that contradict each other. It ran '
+        f'commands against the repository; its reports are below.'
+        f'\n\n{reports}\n\nWalk the human through each problem and '
+        f'propose what you would change, and wait for them. When you '
+        f'have agreed the changes, post all of them together in one '
+        f'message, as edits to version {version}, and invite the human '
+        f'to reply APPROVED: the runner applies exactly those edits and '
+        f'checks the result again. If they reply APPROVED AS IS instead, '
+        f'the plan is accepted as it stands, with no further check.'
+        f'\n\n{EDIT_FORMAT}'
+        f'\n\n--- Version {version} of the plan, as it stands ---\n'
+        f'{plan}\n--- End of version {version} ---'
+    )
+
+
+def edits_refused_instruction(version: int, reasons: list[str]) -> str:
+    """
+    Send refused edits back to the planner.
+
+    :param version: The version the edits were for.
+    :param reasons: Why each refused edit did not apply.
+    :returns: The turn text.
+    """
+    listed = '\n'.join(f'- {reason}' for reason in reasons)
+    return (
+        f'From the pipeline, not the human: the human approved your edits, '
+        f'but they could not be applied to version {version} of the plan, '
+        f'so nothing was changed:\n{listed}\n\nPost every agreed edit '
+        f'again in one message, each matching version {version} exactly, '
+        f'and invite the human to reply APPROVED. The plan is in the '
+        f"pipeline's earlier message, between the lines that mark "
+        f'version {version}.\n\n{EDIT_FORMAT}'
+    )

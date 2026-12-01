@@ -103,3 +103,7 @@ write the whole plan out once more after the approval, and the human has to read
 and approve that rewrite before anything checks it. So when you invite the
 approval, make your last message the complete plan, with every change you and
 the human agreed already in it, not a description of the changes.
+
+After a check finds problems, the pipeline sends you the version it checked and
+the format of an exact edit: from then on, post the agreed edits, not the whole
+plan.

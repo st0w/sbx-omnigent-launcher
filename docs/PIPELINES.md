@@ -417,6 +417,13 @@ make that message the complete plan:
 
 - **An approval of a whole plan** makes it the next version, unchanged. Nothing
   rewrites it.
+- **An approval of exact edits** to the newest version, which is how the planner
+  proposes changes after a check, makes the next version: the runner applies
+  exactly those edits, and every passage they don't touch stays byte for byte.
+  An edit whose text isn't in the plan exactly once, or two edits that change
+  the same text, are refused. Nothing changes, the planner is told why, and you
+  approve again once it has posted them again. The runner never guesses which
+  passage an edit meant.
 - **An approval of anything else** (a list of changes, a question) has the
   planner write the whole plan out once more. You haven't seen that text, so a
   notice shows it, with every change from the version before, and it waits for
@@ -657,19 +664,23 @@ beside its report.
 - **No dispute:** the plan is final. Every claim that held is listed in the
   check's record under `CLAIMS CHECKED:`, so the approval isn't taken on trust.
 - **A false claim, or two sections that contradict each other:** a notice says
-  how many problems were found, then the checker's report goes to the planner,
-  marked as coming from the pipeline, and the planner proposes fixes. Once the
-  planner has replied, a "Your move" notice gives the two replies and what each
-  does. The console prints the claims too. Approval reopens. Settle each dispute
-  with the planner, then reply:
-  - **`APPROVED`:** the next version is checked: the planner's revised plan,
-    or, when its last message was something else, the rewrite you approve
-    first.
+  how many problems were found. The checker's report then goes to the planner,
+  marked as coming from the pipeline, with the version that was checked and
+  the format for an exact edit. The planner proposes each fix as an edit: a
+  passage and what replaces it (`FIND`), or a whole section by its heading
+  (`SECTION`). Once the planner has replied, a "Your move" notice gives the two
+  replies and what each does. The console prints the claims too. Approval
+  reopens. Settle each dispute with the planner until its last message holds
+  every edit you agreed, then reply:
+  - **`APPROVED`:** the edits are applied and the result is checked again, with
+    the checker told what changed. If the planner's last message is a whole
+    revised plan instead, that is checked; if it is anything else, the planner
+    writes the plan out and you approve that first.
   - **`APPROVED AS IS`:** the plan is accepted without another check, and
-    nothing is rewritten. That is the planner's revised plan when its last
-    message is one, the rewrite you were shown when you approve that, and
-    otherwise the version just checked. Use it when the checker is wrong. The
-    disputed round stays in the reviews record.
+    nothing is rewritten: the edits applied when the planner's last message
+    holds any, the revised plan when it is one, the rewrite you were shown when
+    you approve that, and otherwise the version just checked. Use it when the
+    checker is wrong. The disputed round stays in the reviews record.
 
   `APPROVED AS IS` only means something after a dispute. On the first approval
   the plan is always checked.
