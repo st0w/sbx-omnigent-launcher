@@ -13,10 +13,9 @@ from sbx_omnigent import agy
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW
 from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.pipeline.model import PipelineConfig
-from sbx_omnigent.runner.agents import resolve_agent_ids
+from sbx_omnigent.runner.agents import AgentInstaller, install_agents
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
-from sbx_omnigent.runner.preflight.agents import refuse_stale_agents
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
     preflight_egress,
@@ -42,6 +41,7 @@ from sbx_omnigent.runner.run_folder import runs_root
 from sbx_omnigent.runner.server_client import (
     login_home,
     require_login_for_sharing,
+    server_transport,
     session_client,
     share_target,
 )
@@ -202,9 +202,10 @@ def main(
     config = load_pipeline(config_path)
     login = login_home(login_home_path)
     require_login_for_sharing(login, share_with)
+    transport = server_transport(server, login=login)
     client = session_client(
         server,
-        login=login,
+        transport=transport,
         share_with=share_with,
         auto_approve=not no_auto_approve,
     )
@@ -222,7 +223,9 @@ def main(
     publish_token_provider()
     # A config problem, so it refuses in seconds, before sbx is asked.
     operator_egress = read_operator_egress(config, worktree_root)
-    refuse_stale_agents(config, worktree_root)
+    # Before any VM, from the file as it is now: an agent the server
+    # refuses costs seconds, and no edit needs a server restart.
+    agent_ids = install_agents(config, AgentInstaller(server, transport))
     # The folder this pipeline's runs live in, apart from another
     # pipeline's runs of the same id. The worktree root itself keeps
     # what the server publishes there, read above and below.
@@ -299,6 +302,7 @@ def main(
             resume=resume,
             turn_timeout=turn_timeout,
             client=client,
+            agent_ids=agent_ids,
             canonical_root=canonical_root,
             worktree_root=runs,
             run_id=run_id,
@@ -373,6 +377,7 @@ def _drive(
     resume: bool = False,
     turn_timeout: float | None = None,
     client: SwarmSessionClient,
+    agent_ids: dict[str, str],
     canonical_root: str,
     worktree_root: str,
     run_id: str | None,
@@ -393,7 +398,6 @@ def _drive(
         blocks the run.
     """
     run = run_id or config.name
-    ids = resolve_agent_ids(config, client.list_builtin_agents())
     runner = PipelineRunner(
         config,
         session_client=client,
@@ -404,7 +408,7 @@ def _drive(
             publish_token=publish_token,
         ),
         run_id=run,
-        agent_ids=ids,
+        agent_ids=agent_ids,
         publish_repo=publish_repo,
         keep=keep,
         interactive_plan=not no_interactive_plan,

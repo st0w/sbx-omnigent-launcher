@@ -36,8 +36,8 @@ class HostStandIns:
     :param runner_log: For :func:`guest_log.read_runner_log`.
     :param orphan_advice: For :func:`orphans.orphan_advice`.
     :param plugins: The home Claude Code plugins are read from.
-    :param stale_agents: For the runner's check of the agents the
-        server registered.
+    :param install_agents: For the runner's install of the pipeline's
+        agents on the server.
     """
 
     read_versions: mock.MagicMock
@@ -45,7 +45,7 @@ class HostStandIns:
     runner_log: mock.MagicMock
     orphan_advice: mock.MagicMock
     plugins: PluginHome
-    stale_agents: mock.MagicMock
+    install_agents: mock.MagicMock
 
 
 def isolate_from_host(case: unittest.TestCase, root: Path) -> HostStandIns:
@@ -94,13 +94,12 @@ def isolate_from_host(case: unittest.TestCase, root: Path) -> HostStandIns:
         claude_plugins, 'resolve',
         functools.partial(claude_plugins.resolve, home=plugins.home),
     ))
-    # Never require a running server's record of the agents it
-    # registered. These tests start the runner with no server, so
-    # every one would be refused before it ran;
-    # tests/test_registered_agents.py tests the check itself.
-    stale_agents = mock.MagicMock(return_value=None)
+    # Never install agents on a server. These tests start the runner
+    # with no server, so every install would be refused before the run;
+    # tests/test_runner_agents.py tests the install itself.
+    install_agents = mock.MagicMock(return_value={})
     case.enterContext(mock.patch.object(
-        runner_cli, 'refuse_stale_agents', stale_agents
+        runner_cli, 'install_agents', install_agents
     ))
     return HostStandIns(
         read_versions=read_versions,
@@ -108,5 +107,5 @@ def isolate_from_host(case: unittest.TestCase, root: Path) -> HostStandIns:
         runner_log=runner_log,
         orphan_advice=orphan_advice,
         plugins=plugins,
-        stale_agents=stale_agents,
+        install_agents=install_agents,
     )

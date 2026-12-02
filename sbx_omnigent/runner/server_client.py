@@ -85,15 +85,9 @@ def login_home(value: str | None) -> LoginHome | None:
     return LoginHome(Path(value)) if value is not None else None
 
 
-def session_client(
-    server: str,
-    *,
-    login: LoginHome | None,
-    share_with: str | None,
-    auto_approve: bool,
-) -> SwarmSessionClient:
+def server_transport(server: str, *, login: LoginHome | None) -> Transport:
     """
-    The run's one client for the Omnigent server.
+    The run's one connection to the Omnigent server.
 
     With a login, it signs in here, before any preflight, and asks the
     server which account that is: a missing, expired or admin login then
@@ -105,24 +99,39 @@ def session_client(
 
     :param server: The server URL.
     :param login: The login home to sign in from, or ``None``.
-    :param share_with: Account to share each session with, or ``None``.
-    :param auto_approve: Answer interactive prompts in a turn.
-    :returns: The client.
+    :returns: The transport every request of the run goes through.
     :raises LoginFailed: When the login is missing, shared with other
         users, expired, or an admin's, with what to fix.
     :raises ServerNeedsLogin: Later, when a server with accounts
         refuses a runner given no login.
     """
     inner = UrllibTransport()
-    transport: Transport = NoLoginTransport(inner)
-    if login is not None:
-        store = OmnigentLoginStore(login)
-        check_login_files(login, store, server)
-        transport = BearerTransport(
-            inner, LoginToken(server, login, store)
-        )
-        account = signed_in_account(transport, server)
-        click.echo(f'[auth] signed in to {server} as {account}.')
+    if login is None:
+        return NoLoginTransport(inner)
+    store = OmnigentLoginStore(login)
+    check_login_files(login, store, server)
+    transport = BearerTransport(inner, LoginToken(server, login, store))
+    account = signed_in_account(transport, server)
+    click.echo(f'[auth] signed in to {server} as {account}.')
+    return transport
+
+
+def session_client(
+    server: str,
+    *,
+    transport: Transport,
+    share_with: str | None,
+    auto_approve: bool,
+) -> SwarmSessionClient:
+    """
+    The run's client for sessions, over its one connection.
+
+    :param server: The server URL.
+    :param transport: From :func:`server_transport`.
+    :param share_with: Account to share each session with, or ``None``.
+    :param auto_approve: Answer interactive prompts in a turn.
+    :returns: The client.
+    """
     return SwarmSessionClient(
         server,
         transport=transport,

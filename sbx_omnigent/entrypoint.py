@@ -56,9 +56,9 @@ from sbx_omnigent.defaults import (
 )
 from sbx_omnigent.launcher import DEFAULT_PROVISION_STAGGER_S, SbxLauncher
 from sbx_omnigent.server_pipeline import (
+    ensure_pipeline_image,
     extract_pipeline_flag,
     pipeline_agent_image,
-    prepare_pipeline,
     register_pipeline_agents,
 )
 
@@ -755,7 +755,7 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
 
     host_config = _parse_host_config(raw)
     warn_on_inert_providers(host_config)
-    prepare_pipeline(egress_allow, worktree_root)
+    ensure_pipeline_image(egress_allow, worktree_root)
     _AGY_HARVESTER.ensure(agy_enabled)
     if worktree_root is not None:
         _publish_egress_policy(worktree_root, egress_allow)

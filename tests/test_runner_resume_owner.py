@@ -74,7 +74,7 @@ class TestResumeCommand(unittest.TestCase):
             'preflight_codex_auth': mock.Mock(),
             'preflight_codex_login': mock.Mock(),
             'ensure_pipeline_image': mock.Mock(),
-            'refuse_stale_agents': mock.Mock(),
+            'install_agents': mock.Mock(return_value={}),
             '_drive': mock.Mock(),
             'agy': mock.Mock(),
         }
