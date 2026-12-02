@@ -112,13 +112,18 @@ class TestRunsRoot(unittest.TestCase):
 
     def test_a_run_id_naming_a_status_record_is_refused(self) -> None:
         # Its folder would be another run's status record.
-        for run_id in ('m6.status.json', 'm6.status.json.tmp'):
+        for run_id, suffix in (
+            ('m6.status.json', '.status.json'),
+            ('m6.status.json.tmp', '.status.json'),
+            ('m6.approval.json', '.approval.json'),
+            ('m6.plan.md', '.plan.md'),
+        ):
             with (
                 self.subTest(run=run_id),
                 self.assertRaises(click.ClickException) as caught,
             ):
                 self.folder(run_id)
-            self.assertIn('.status.json', caught.exception.message)
+            self.assertIn(suffix, caught.exception.message)
 
     def test_a_run_id_with_a_dot_is_still_allowed(self) -> None:
         self.assertEqual(

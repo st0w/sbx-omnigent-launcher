@@ -572,6 +572,33 @@ skipped.
 A `checks:` stage that names the plan runs when you approve, before the plan is
 final. See [A plan check inside approval](#a-plan-check-inside-approval).
 
+### Approval by digest
+
+A run an agent starts is approved differently, with **`--plan-approval
+digest`**. The agent cannot type in the planner session, and nothing in that
+session says who typed a message, so a typed `APPROVED` does not count in such
+a run. Talk to the planner there as usual; the plan is approved by a record
+naming the digest of the exact plan:
+
+- While the run waits, it publishes the planner's newest message beside the
+  status record as `<run>.plan.md`, and its digest as `candidate_digest` in the
+  status record. It publishes only once the planner has finished its turn.
+- An approval is `<run>.approval.json` in the same folder:
+  `{"version": 1, "digest": "sha256:<hex>", "phrase": "APPROVED"}`. The phrase
+  may be `APPROVED AS IS` only after a plan check raised disputes.
+- The run reads the record once the planner is idle, and removes it whatever
+  it holds. It goes on only when the digest is that of the planner's newest
+  message. If the planner wrote again after the plan was read, the approval is
+  stale: it is refused, the reason is in `approval_refused` and in a notice in
+  the planner session, and the run keeps waiting.
+- The record must be a regular file, owned by the runner's user and writable
+  by no one else. A link is removed, never followed.
+
+Everything after the approval is as above: a rewrite or a plan check, and each
+new version, needs an approval of its own. The notices in the planner session
+still say "reply APPROVED"; in this mode that means approving through the
+agent.
+
 ### Plan of record
 
 **Each plan you approve is a numbered version, kept exactly as written.** Your
@@ -2164,6 +2191,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--publish-repo` | Push target for publish (default: `repo`). |
 | `--keep` | Leave the microVMs + worktrees up for inspection instead of tearing down. |
 | `--no-interactive-plan` | Don't block the plan stage on human approval — use the planner's single-turn output as-is. |
+| `--plan-approval` | `session` (default): you approve by typing `APPROVED` in the planner session. `digest`: only an approval record naming the plan's digest counts (see [Approval by digest](#approval-by-digest)). Refused with `--no-interactive-plan`. |
 | `--no-auto-harvest` | Don't start an agy token harvester for this run; refuse instead when the swap secret is stale (use when one runs elsewhere). |
 | `--skip-disk-check` | Skip the preflight that refuses to start when free disk, less what other runs have set aside, can't cover the run's microVMs and worktrees. The run still sets its own estimate aside, so a run started after it counts it (see [Disk requirements](../README.md#disk-requirements)). |
 | `--skip-codex-check` | Skip the check that the server accepts the host Codex login, for a network that blocks WebSockets but reaches Codex over HTTPS (see [Codex notes](#codex-notes)). An expired access token is still refused. |
@@ -2201,6 +2229,8 @@ console:
 | `stage`, `module` | The top-level stage running, and the module of a campaign. |
 | `awaiting_approval`, `awaiting_since` | Whether the run waits for you to approve a plan, and since when. |
 | `planner_session` | The session the last planner ran in: where to approve. |
+| `candidate_digest` | With `--plan-approval digest`, while the run waits: `sha256:` of the plan an approval would approve now. |
+| `approval_refused` | With `--plan-approval digest`: why the last approval was refused, until the wait ends. |
 | `plan_digest` | `sha256:` of the plan in force, once its planner stage is done. |
 | `outcome` | `null` while running; then `completed`, `blocked`, `failed`, `interrupted` or `provisioned`. |
 | `blocked_stage`, `published`, `error` | The gate that blocked, what was published, and why the run failed. |
@@ -2209,8 +2239,9 @@ The record belongs to the run once it starts. A resume that is refused, such
 as one with no state to continue, leaves the last attempt's record as it was.
 A process that is killed, rather than stopped with Ctrl-C, can't write its
 outcome: the record then still says it is running, and `pid` names a process
-that no longer exists. A run id may not contain `.status.json`, so no run's
-folder can be another run's record.
+that no longer exists. A run id may not contain `.status.json`,
+`.approval.json` or `.plan.md`, so no run's folder can be another run's
+record.
 
 ## Servers with accounts
 

@@ -16,6 +16,7 @@ from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.agents import AgentInstaller, install_agents
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
+from sbx_omnigent.runner.plan_approval.digest import approval_source
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
     preflight_egress,
@@ -158,6 +159,15 @@ EXIT_INTERRUPTED = 130
     "runs); use the planner's single-turn output as-is.",
 )
 @click.option(
+    '--plan-approval',
+    type=click.Choice(['session', 'digest']),
+    default='session',
+    show_default=True,
+    help='How the plan is approved: a human typing APPROVED in the '
+    "planner session, or an approval record naming the plan's digest "
+    '(a run an agent starts; see docs/PIPELINES.md).',
+)
+@click.option(
     '--no-auto-approve',
     is_flag=True,
     help='Fail a turn that opens an interactive prompt instead of '
@@ -196,11 +206,17 @@ def main(
     no_auto_harvest: bool,
     keep: bool,
     no_interactive_plan: bool,
+    plan_approval: str,
     no_auto_approve: bool,
     skip_agy_check: bool,
     skip_codex_check: bool,
 ) -> None:
     """Fire a pipeline.yaml; provision-only when it has no task."""
+    if no_interactive_plan and plan_approval != 'session':
+        raise click.UsageError(
+            '--no-interactive-plan approves no plan, so it cannot be '
+            'combined with --plan-approval digest'
+        )
     config = load_pipeline(config_path)
     login = login_home(login_home_path)
     require_login_for_sharing(login, share_with)
@@ -327,6 +343,7 @@ def main(
             publish_token=publish_token_provider,
             keep=keep,
             no_interactive_plan=no_interactive_plan,
+            plan_approval=plan_approval,
             gate_egress=operator_egress,
             vm_budget=vm_budget,
         )
@@ -404,6 +421,7 @@ def _drive(
     publish_token: str | Callable[[], str | None] | None,
     keep: bool,
     no_interactive_plan: bool,
+    plan_approval: str = 'session',
     gate_egress: tuple[str, ...] | None = None,
     vm_budget: Ledger | None = None,
 ) -> None:
@@ -418,6 +436,9 @@ def _drive(
         blocks the run.
     """
     run = run_id or config.name
+    status = RunStatus(
+        status_path(worktree_root, run), run_id=run, pipeline=config.name
+    )
     runner = PipelineRunner(
         config,
         session_client=client,
@@ -435,10 +456,13 @@ def _drive(
         resume=resume,
         gate_egress=gate_egress,
         vm_budget=vm_budget,
-        status=RunStatus(
-            status_path(worktree_root, run),
+        status=status,
+        approval=approval_source(
+            plan_approval,
+            client,
+            status=status,
+            runs=worktree_root,
             run_id=run,
-            pipeline=config.name,
         ),
         # The flag, else the pipeline's own, else the default.
         turn_timeout=next(

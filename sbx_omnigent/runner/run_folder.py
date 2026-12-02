@@ -13,9 +13,10 @@ reason the ``runs`` folder is refused when something else already holds
 that name: an old run called ``runs``, or a swarm's worktree.
 
 A run's status record sits beside its folder, as
-``<run>.status.json`` (see :mod:`sbx_omnigent.runner.status`), so a run
-id that holds that suffix is refused: its folder would be another run's
-record, or the reverse.
+``<run>.status.json`` (see :mod:`sbx_omnigent.runner.status`), and so
+do its plan approval and the plan to approve. A run id that holds one
+of their suffixes is refused: its folder would be another run's record,
+or the reverse.
 
 Only the runner's :class:`~sbx_omnigent.worktrees.WorktreeManager` is
 pointed at the pipeline's folder, so every run path it builds follows.
@@ -31,7 +32,7 @@ from collections.abc import Callable
 
 import click
 
-from sbx_omnigent.runner.status import STATUS_SUFFIX
+from sbx_omnigent.runner.status import RECORD_SUFFIXES
 from sbx_omnigent.worktrees import _validate_name
 
 #: The folder under the worktree root that holds every pipeline's runs.
@@ -71,17 +72,20 @@ def runs_root(
         itself for a resumed run in the old layout.
     :raises click.ClickException: For a pipeline name or run id with
         characters a folder name can't safely have, a run id holding
-        the status record's suffix, a fresh run whose folder exists, or
+        the suffix of a record kept beside a run (its status, its plan
+        approval, the plan to approve), a fresh run whose folder
+        exists, or
         when ``<worktree_root>/runs`` already belongs to an old run or
         a swarm.
     """
     name = _validate_name(pipeline_name, 'pipeline name')
     run = _validate_name(run_id, 'run id')
-    if STATUS_SUFFIX in run:
-        raise click.ClickException(
-            f'invalid run id: {run!r} (a run id may not contain '
-            f'{STATUS_SUFFIX!r}, which names status records)'
-        )
+    for suffix in RECORD_SUFFIXES:
+        if suffix in run:
+            raise click.ClickException(
+                f'invalid run id: {run!r} (a run id may not contain '
+                f'{suffix!r}, which names records kept beside a run)'
+            )
     runs = os.path.join(worktree_root, RUNS_DIR)
     _refuse_foreign(runs)
     root = os.path.join(runs, name)

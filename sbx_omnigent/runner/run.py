@@ -75,6 +75,7 @@ from sbx_omnigent.runner.parsing.verdicts import (
 )
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.plan_approval.source import (
+    ApprovalSource,
     RecordedApproval,
     SessionApproval,
 )
@@ -149,6 +150,8 @@ class PipelineRunner:
     :param status: The run's status record. Defaults to one kept in
         memory only, which a runner built outside the command uses.
     :param vm_budget: The host's VM budget, or ``None`` for none.
+    :param approval: Where plan approvals come from; ``None`` for a
+        phrase typed in the planner session.
     """
 
     def __init__(
@@ -169,6 +172,7 @@ class PipelineRunner:
         gate_egress: tuple[str, ...] | None = None,
         status: RunStatus | None = None,
         vm_budget: Ledger | None = None,
+        approval: ApprovalSource | None = None,
     ) -> None:
         self._config = config
         self._status = status or RunStatus(
@@ -325,7 +329,8 @@ class PipelineRunner:
             capture=self._capture,
             checks=self._checks,
             source=RecordedApproval(
-                SessionApproval(session_client), status=self._status
+                approval or SessionApproval(session_client),
+                status=self._status,
             ),
             parallel=self._parallel,
             # Read at call time: a resume replaces the set.

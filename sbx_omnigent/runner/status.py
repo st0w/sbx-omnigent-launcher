@@ -33,6 +33,16 @@ import click
 #: What a run's record is called, after the run id.
 STATUS_SUFFIX = '.status.json'
 
+#: What a run's plan approval is called, after the run id (see
+#: :mod:`sbx_omnigent.runner.plan_approval.digest`).
+APPROVAL_SUFFIX = '.approval.json'
+
+#: What the plan an approval would approve is called, after the run id.
+CANDIDATE_SUFFIX = '.plan.md'
+
+#: Every file kept beside a run's folder, named after the run id.
+RECORD_SUFFIXES = (STATUS_SUFFIX, APPROVAL_SUFFIX, CANDIDATE_SUFFIX)
+
 #: Bumped when a field changes meaning or goes away.
 _VERSION = 1
 
@@ -107,6 +117,8 @@ class RunStatus:
             'awaiting_approval': False,
             'awaiting_since': None,
             'planner_session': None,
+            'candidate_digest': None,
+            'approval_refused': None,
             'plan_digest': None,
             'outcome': None,
             'blocked_stage': None,
@@ -154,8 +166,28 @@ class RunStatus:
     def approval_ended(self) -> None:
         """Record that the wait for approval is over, either way."""
         self._update(
-            phase='planning', awaiting_approval=False, awaiting_since=None
+            phase='planning',
+            awaiting_approval=False,
+            awaiting_since=None,
+            candidate_digest=None,
+            approval_refused=None,
         )
+
+    def candidate(self, plan: str) -> None:
+        """
+        Record the digest of the plan an approval would approve now.
+
+        :param plan: The planner's newest message.
+        """
+        self._update(candidate_digest=plan_digest(plan))
+
+    def refused(self, reason: str) -> None:
+        """
+        Record why the last approval was refused.
+
+        :param reason: Why, in a sentence.
+        """
+        self._update(approval_refused=reason[:_ERROR_LIMIT])
 
     def plan(self, plan: str | None) -> None:
         """
