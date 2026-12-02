@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sbx_omnigent import agy, claude, codex
-from sbx_omnigent._compat import CODEX_EFFORTS, model_family_mismatch
+from sbx_omnigent.pipeline import omnigent_rules
 from sbx_omnigent.pipeline.bundles import _prompt_with_context
 from sbx_omnigent.pipeline.checks import _validate_contract_checks
 from sbx_omnigent.pipeline.errors import PipelineError
@@ -111,7 +111,9 @@ def _validate_model_families(config: PipelineConfig) -> None:
     for agent_name, agent in config.agents.items():
         if not agent.model:
             continue
-        reason = model_family_mismatch(agent.harness, agent.model)
+        reason = omnigent_rules.model_family_mismatch(
+            agent_name, agent.harness, agent.model
+        )
         if reason is not None:
             raise PipelineError(f'agent {agent_name!r}: {reason}')
         # A Claude agent's model rides in the mount sentinel to the
@@ -140,15 +142,14 @@ def _validate_codex_efforts(config: PipelineConfig) -> None:
     :raises PipelineError: Naming the agent, its effort and the ladder.
     """
     for agent_name, agent in config.agents.items():
-        if (
-            agent.effort is None
-            or agent.harness not in codex.CODEX_HARNESSES
-            or agent.effort in CODEX_EFFORTS
-        ):
+        if agent.effort is None or agent.harness not in codex.CODEX_HARNESSES:
+            continue
+        efforts = omnigent_rules.codex_efforts(agent_name, agent.effort)
+        if agent.effort in efforts:
             continue
         raise PipelineError(
             f'agent {agent_name!r}: effort {agent.effort!r} is not one '
-            f'codex is launched with ({", ".join(sorted(CODEX_EFFORTS))}); '
+            f'codex is launched with ({", ".join(sorted(efforts))}); '
             "the turn would silently run at codex's default effort"
         )
 

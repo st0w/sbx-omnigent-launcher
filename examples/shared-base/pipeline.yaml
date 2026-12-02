@@ -1,0 +1,53 @@
+# A project file that extends the full-cadre base the launcher ships.
+#
+# The base, pipelines/full-cadre.yaml, holds the agents, their models and
+# efforts, the stages, the turn timeout and the image's base. This file holds
+# only what is this project's own; the launcher refuses anything else here.
+# See "A shared base: `extends:`" in docs/PIPELINES.md.
+#
+# In a real project, this file lives in the project's repo and names the base
+# in the deployed launcher by its full path:
+#   extends: /path/to/sbx-omnigent-launcher/pipelines/full-cadre.yaml
+#
+# Check it on its own, without the base and without Omnigent installed, as a
+# project repo's pre-commit hook and CI do:
+#   omni-sbx-validate --tier project pipeline.yaml
+
+version: 1
+extends: ../../pipelines/full-cadre.yaml
+name: example
+
+repo: /path/to/project
+base_branch: main
+publish: pr                     # pr (draft PR) | local (push branch) | none
+
+task: |
+  Replace this with the brief: what to build, and what done looks like.
+
+# Relayed into every builder and reviewer turn.
+setup: |
+  This VM boots with the project toolchain already installed. Run the tests
+  before you report any result.
+
+# The toolchain, built into the image the base starts.
+image:
+  setup: |
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y build-essential
+    apt-get clean
+
+# The project's own gate, run before anything publishes.
+verify:
+  command: ./scripts/verify.sh
+  setup: ''                     # the gate boots the image, toolchain included
+  timeout: 3600
+
+# Files that ARE a check: any change to one is named to the reviewers.
+guarded:
+  - scripts/verify.sh
+  - .github/workflows/*
+
+# Every host the image build and the VMs fetch from.
+egress:
+  - deb.debian.org:80
