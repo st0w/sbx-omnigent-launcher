@@ -150,7 +150,8 @@ class TestDeclaredHostsAreCheckedInASandbox(unittest.TestCase):
         )
         self.assertEqual(sbx.calls, [
             ['sbx', 'create', 'shell', '--template', _IMAGE,
-             '--name', _BOX, '--quiet', '--cpus', '1'],
+             '--name', _BOX, '--quiet', '--cpus', '1',
+             '--memory', '1g'],
             ['sbx', 'policy', 'allow', 'network', '--sandbox', _BOX,
              'pypi.org,deb.debian.org:80'],
             ['sbx', 'policy', 'check', 'network', '--json',

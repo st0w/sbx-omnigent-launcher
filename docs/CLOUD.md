@@ -179,9 +179,21 @@ sandbox:
   `<worktree_root>/.sbx-omnigent-vms/`, beside a lease for every VM.
   The folder must be owned by the server's user and writable by no one
   else.
-- A VM with no room waits. An agent session's VM waits at most a
-  minute, then fails its launch, so a session no runner set room aside
-  for fails rather than outlast Omnigent's own wait for a launch.
+- A VM with no room waits. A pipeline runner waits for room before it
+  asks the server for each agent session, for as long as it takes, and
+  logs `[budget] ... waits for memory` every five minutes while it
+  does. The server's launcher then creates that VM on the room set
+  aside, without waiting.
+- A session no runner set room aside for (one started from the UI)
+  waits at most a minute, then fails its launch, rather than outlast
+  Omnigent's own wait for a launch.
+- The runner's own sandboxes wait the same way: the verify gate's
+  (charged `verify.memory`), an image build's (charged
+  `image.memory`), and the egress check's (always `1g`). A gate or a
+  build with no `memory` is charged sbx's default, half the host up to
+  32 GiB, so set one.
+- A runner refuses to start when the server has published no budget:
+  restart the server so it publishes one.
 - A lease ends by itself: when sbx stops listing its VM, or when the
   process that took it exits. A runner that crashes frees what it
   held.

@@ -115,6 +115,7 @@ from sbx_omnigent.runner.writer_turns import WriterTurns
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
 )
+from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.worktrees import (
     WorktreeManager,
 )
@@ -148,6 +149,7 @@ class PipelineRunner:
         to :func:`agy.harvest_age_s`; injected in tests.
     :param status: The run's status record. Defaults to one kept in
         memory only, which a runner built outside the command uses.
+    :param vm_budget: The host's VM budget, or ``None`` for none.
     """
 
     def __init__(
@@ -167,6 +169,7 @@ class PipelineRunner:
         swap_age_s: Callable[[], float | None] | None = None,
         gate_egress: tuple[str, ...] | None = None,
         status: RunStatus | None = None,
+        vm_budget: Ledger | None = None,
     ) -> None:
         self._config = config
         self._status = status or RunStatus(
@@ -221,6 +224,7 @@ class PipelineRunner:
             stage_by_id=self._stage_by_id,
             lock=self._lock,
             max_rounds=max_review_rounds,
+            vm_budget=vm_budget,
         )
         self._book = ReviewBook(
             self._ctx, progress=self._progress, save_state=self._save_state

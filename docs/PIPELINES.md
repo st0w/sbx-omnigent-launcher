@@ -1283,7 +1283,7 @@ image:
     . "$HOME/.cargo/env"
     cargo install --locked cargo-llvm-cov@<version> cargo-audit@<version>
   cpus: 4                      # optional — the build sandbox's size
-  memory: 8g                   # optional
+  memory: 8g                   # optional; the host's VM budget charges it
   timeout: 3600                # optional — seconds the setup may run (default 3600)
   claude_plugins:              # optional — Claude Code plugins installed on this
     - claude-security@claude-plugins-official  #   host, copied in (see below)
@@ -1801,7 +1801,7 @@ verify:
   coverage_min: 95
   timeout: 2400            # seconds; overrunning fails the gate
   cpus: 4                  # the gate's OWN sandbox — see below
-  memory: '8g'
+  memory: '8g'             # the host's VM budget charges it
   setup: |                 # SHELL: the gate's VM has no toolchain either
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
     . "$HOME/.cargo/env"

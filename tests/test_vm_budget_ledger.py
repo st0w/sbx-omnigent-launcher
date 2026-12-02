@@ -149,6 +149,21 @@ class TestAdmitted(_Case):
                         self.fail('admitted')
 
 
+class TestHeld(_Case):
+    def test_a_vm_left_up_stays_charged_while_sbx_lists_it(self) -> None:
+        with self.assertRaises(RuntimeError):
+            with self.ledger().held('gate', memory='4g'):
+                self.host.listed.add('gate')
+                raise RuntimeError('rm failed')
+        self.assertTrue(self.held()['vm-gate.json'].created)
+
+    def test_a_size_it_cannot_read_is_refused(self) -> None:
+        with self.assertRaises(BudgetError) as caught:
+            with self.ledger().held('gate', memory='4 gigs'):
+                self.fail('held')
+        self.assertIn('cannot size sandbox gate', str(caught.exception))
+
+
 class TestPruning(_Case):
     def test_a_vm_sbx_no_longer_lists_is_pruned(self) -> None:
         self.full()

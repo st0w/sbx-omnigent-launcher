@@ -7,6 +7,9 @@ import click
 from sbx_omnigent import egress
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
 from sbx_omnigent.pipeline.model import PipelineConfig
+from sbx_omnigent.runner import vm_room
+from sbx_omnigent.vm_budget.ledger import Ledger
+from sbx_omnigent.vm_budget.record import BudgetError
 
 
 def read_operator_egress(
@@ -43,6 +46,7 @@ def preflight_egress(
     allowlist: tuple[str, ...],
     *,
     run_id: str,
+    vm_budget: Ledger | None = None,
 ) -> None:
     """
     Refuse a run whose VMs cannot reach a host it declares.
@@ -55,6 +59,8 @@ def preflight_egress(
     :param config: The parsed pipeline; no ``egress:`` checks nothing.
     :param allowlist: The operator's resolved allowlist.
     :param run_id: The run id, for the check sandbox's name.
+    :param vm_budget: The host's VM budget, which the check sandbox
+        waits for room on; ``None`` for none.
     :raises click.ClickException: If a host is denied, or the check
         cannot run.
     """
@@ -72,14 +78,16 @@ def preflight_egress(
         or (config.verify.image if config.verify else None)
         or DEFAULT_HOST_IMAGE
     )
+    name = egress.check_box_name(run_id)
     try:
-        verdicts = egress.check_declared_hosts(
-            name=egress.check_box_name(run_id),
-            hosts=config.egress,
-            allowlist=allowlist,
-            image=image_ref,
-        )
-    except egress.EgressCheckError as exc:
+        with vm_room.held(vm_budget, name, egress.CHECK_MEMORY):
+            verdicts = egress.check_declared_hosts(
+                name=name,
+                hosts=config.egress,
+                allowlist=allowlist,
+                image=image_ref,
+            )
+    except (egress.EgressCheckError, BudgetError) as exc:
         raise click.ClickException(
             f'could not check the declared egress hosts: {exc}'
         ) from exc

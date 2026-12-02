@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sbx_omnigent.pipeline.model import PipelineConfig, PipelineStage
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.swarm_session import SwarmSessionClient
+from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.worktrees import WorktreeManager
 
 
@@ -29,6 +30,9 @@ class RunContext:
         module's stages included once it starts.
     :param lock: Guards what parallel nodes write.
     :param max_rounds: How many times a gate or review may loop back.
+    :param vm_budget: The host's VM budget every VM of the run is
+        admitted against, or ``None`` for none (a runner built outside
+        the command).
     """
 
     config: PipelineConfig
@@ -39,3 +43,4 @@ class RunContext:
     stage_by_id: dict[str, PipelineStage]
     lock: threading.RLock
     max_rounds: int
+    vm_budget: Ledger | None = None
