@@ -114,6 +114,28 @@ class TestTheApprovalWait(_StatusTest):
         )
 
 
+class TestTheCandidate(_StatusTest):
+    def test_its_digest_is_recorded_while_waiting(self) -> None:
+        self.status.candidate('THE PLAN')
+        self.assertEqual(
+            self.written()['candidate_digest'], plan_digest('THE PLAN')
+        )
+
+    def test_a_refusal_says_why(self) -> None:
+        self.status.refused('stale')
+        self.assertEqual(self.written()['approval_refused'], 'stale')
+
+    def test_both_end_with_the_wait(self) -> None:
+        self.status.candidate('THE PLAN')
+        self.status.refused('stale')
+        self.status.approval_ended()
+        record = self.written()
+        self.assertEqual(
+            (record['candidate_digest'], record['approval_refused']),
+            (None, None),
+        )
+
+
 class TestThePlan(_StatusTest):
     def test_its_digest_is_recorded(self) -> None:
         self.status.plan('  Leap seconds roll over.\n')
