@@ -40,6 +40,11 @@ _POLICY_VERSION = 1
 #: Longest check-sandbox name, the same cap as the gate's.
 _NAME_MAX = 56
 
+#: The check sandbox's memory. It runs nothing: sbx only needs it to
+#: exist to evaluate its rules. Set, not left to sbx's default of half
+#: the host, because the host's VM budget charges a VM its limit.
+CHECK_MEMORY = '1g'
+
 
 class PolicyError(Exception):
     """The published allowlist is missing or unreadable."""
@@ -276,6 +281,7 @@ def check_declared_hosts(
         [
             'sbx', 'create', 'shell', '--template', image,
             '--name', name, '--quiet', '--cpus', '1',
+            '--memory', CHECK_MEMORY,
         ],
         timeout_s=sbx_cli.CREATE_TIMEOUT_S,
         failure=f'could not create the egress check sandbox {name!r}',

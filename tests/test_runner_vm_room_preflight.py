@@ -1,0 +1,205 @@
+"""The run's own VMs wait for room on the host's VM budget.
+
+The egress check and an image build, before the run, and the verify
+gate during it, each create and remove their own sandbox. The runner
+refuses to start at all without a budget.
+
+Run: python -m unittest tests.test_runner_vm_room_preflight
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import click
+
+from sbx_omnigent import egress, image, sbx_cli
+from sbx_omnigent.pipeline.load import load_pipeline
+from sbx_omnigent.pipeline.model import PipelineConfig
+from sbx_omnigent.runner.preflight import sandbox as preflight_sandbox
+from sbx_omnigent.runner.preflight.egress import preflight_egress
+from sbx_omnigent.runner.run import PipelineRunner
+from sbx_omnigent.verify import VerifyOutcome
+from sbx_omnigent.vm_budget import leases, record
+from sbx_omnigent.vm_budget.leases import Lease
+from sbx_omnigent.vm_budget.ledger import Ledger
+from sbx_omnigent.vm_budget.record import Budget
+from sbx_omnigent.vm_budget.sizes import GIB
+from tests.support.vm_host import pretend_host_memory
+
+_PIPELINE = """\
+name: app
+repo: ./proj
+publish: local
+task: |
+  add parse_ports
+egress: [crates.io]
+image:
+  from: example.invalid/host:1
+  setup: make toolchain
+  memory: 6g
+verify:
+  command: make test
+  memory: 3g
+agents:
+  build: {template: coder}
+stages:
+  - {id: build, run: build, write: true}
+"""
+
+
+class _Budgeted(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.wt = str(self.root)
+        pretend_host_memory(self, 64)
+        record.publish(self.wt, Budget(budget=8 * GIB, session_vm=4 * GIB))
+        self.folder = os.path.join(self.wt, record.FOLDER)
+        self.ledger = Ledger(self.wt, listed=frozenset, say=lambda _s: None)
+        (self.root / 'pipeline.yaml').write_text(_PIPELINE, encoding='utf-8')
+        self.config: PipelineConfig = load_pipeline(
+            self.root / 'pipeline.yaml'
+        )
+
+    def held(self) -> dict[str, Lease]:
+        return leases.read_all(self.folder)
+
+
+class TestTheSbxPreflight(_Budgeted):
+    def _answering(self) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(
+            sbx_cli.subprocess, 'run',
+            return_value=subprocess.CompletedProcess(['sbx'], 0, '', ''),
+        )
+
+    def test_a_published_budget_lets_the_run_start(self) -> None:
+        with self._answering():
+            preflight_sandbox.preflight_sbx(self.ledger)
+
+    def test_no_budget_says_to_restart_the_server(self) -> None:
+        os.unlink(os.path.join(self.folder, record.RECORD))
+        with self._answering(), self.assertRaises(
+            click.ClickException
+        ) as caught:
+            preflight_sandbox.preflight_sbx(self.ledger)
+        self.assertIn('Restart the server', caught.exception.message)
+
+
+class TestTheEgressCheck(_Budgeted):
+    def _check(self, **kw: object) -> list[dict[str, object]]:
+        seen: list[dict[str, object]] = []
+
+        def check(**kwargs: object) -> tuple[egress.HostVerdict, ...]:
+            seen.append({'leases': self.held(), **kwargs})
+            return (egress.HostVerdict('crates.io', True, ''),)
+
+        with mock.patch.object(egress, 'check_declared_hosts', check), \
+                contextlib.redirect_stdout(io.StringIO()):
+            preflight_egress(self.config, (), run_id='r1', **kw)
+        return seen
+
+    def test_its_sandbox_is_charged_one_gibibyte(self) -> None:
+        (call,) = self._check(vm_budget=self.ledger)
+        lease = call['leases'][f'vm-{call["name"]}.json']
+        self.assertEqual(lease.memory, 1 * GIB)
+
+    def test_without_a_budget_it_still_checks(self) -> None:
+        (call,) = self._check()
+        self.assertEqual(call['leases'], {})
+
+    def test_its_sandbox_is_made_that_size(self) -> None:
+        runs: list[list[str]] = []
+
+        def sbx(argv: list[str], **_kw: object) -> object:
+            runs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, '{}', '')
+
+        with contextlib.suppress(egress.EgressCheckError):
+            egress.check_declared_hosts(
+                name='box', hosts=(), allowlist=(), image='img', runner=sbx,
+            )
+        self.assertIn(['--memory', egress.CHECK_MEMORY], [
+            runs[0][i:i + 2] for i in range(len(runs[0]))
+        ])
+
+    def test_a_check_that_can_never_fit_refuses_the_run(self) -> None:
+        record.publish(self.wt, Budget(budget=512 * 1024 * 1024,
+                                       session_vm=512 * 1024 * 1024))
+        with self.assertRaises(click.ClickException) as caught:
+            self._check(vm_budget=self.ledger)
+        self.assertIn('more than the whole VM budget',
+                      caught.exception.message)
+
+
+class TestTheImageBuild(_Budgeted):
+    def _ensure(self) -> list[dict[str, Lease]]:
+        seen: list[dict[str, Lease]] = []
+
+        def build(**kwargs: object) -> bool:
+            seen.append(self.held())
+            image.release_build_lock(kwargs['held'])
+            return True
+
+        with mock.patch.object(image, 'image_built', return_value=False), \
+                mock.patch.object(image, 'ensure_image', build), \
+                contextlib.redirect_stdout(io.StringIO()):
+            preflight_sandbox.ensure_pipeline_image(
+                self.config, self.wt, (), self.ledger
+            )
+        return seen
+
+    def test_its_sandbox_is_charged_its_memory(self) -> None:
+        (leased,) = self._ensure()
+        (lease,) = leased.values()
+        self.assertEqual(lease.memory, 6 * GIB)
+
+    def test_a_build_that_can_never_fit_lets_go_of_the_lock(self) -> None:
+        record.publish(self.wt, Budget(budget=5 * GIB, session_vm=4 * GIB))
+        with self.assertRaises(click.ClickException), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self._ensure()
+        lock = image.try_build_lock(self.wt)
+        self.assertIsNotNone(lock)
+        if lock is not None:
+            image.release_build_lock(lock)
+
+
+class TestTheVerifyGate(_Budgeted):
+    def test_its_sandbox_is_charged_while_it_runs(self) -> None:
+        runner = PipelineRunner(
+            self.config, session_client=mock.Mock(),
+            worktree_manager=mock.Mock(name='worktrees'), run_id='r1',
+            agent_ids={'build': 'ag-build'}, swap_age_s=lambda: 0.0,
+            vm_budget=self.ledger,
+        )
+        runner._wt.create_node_worktree.return_value = self.wt
+        seen: list[dict[str, Lease]] = []
+
+        def verification(**kwargs: object) -> VerifyOutcome:
+            seen.append(self.held())
+            return VerifyOutcome(
+                ok=True, exit_code=0, output='', timed_out=False
+            )
+
+        assert self.config.verify is not None
+        with mock.patch(
+            'sbx_omnigent.verify.run_verification', verification
+        ), contextlib.redirect_stdout(io.StringIO()):
+            runner._gate._run('build', self.config.verify)
+        (leased,) = seen
+        (lease,) = leased.values()
+        self.assertEqual(lease.memory, 3 * GIB)
+        self.assertFalse(lease.created)
+
+
+if __name__ == '__main__':
+    unittest.main()

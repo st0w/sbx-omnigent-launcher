@@ -47,6 +47,7 @@ from sbx_omnigent.runner.server_client import (
 )
 from sbx_omnigent.runner.status import RunStatus, status_path
 from sbx_omnigent.swarm_session import SwarmSessionClient
+from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.worktrees import WorktreeManager
 
 #: The exit status of a run a review gate blocked. A completed or
@@ -223,6 +224,9 @@ def main(
     publish_token_provider()
     # A config problem, so it refuses in seconds, before sbx is asked.
     operator_egress = read_operator_egress(config, worktree_root)
+    # Published beside the allowlist; every VM of the run waits for
+    # room on it.
+    vm_budget = Ledger(worktree_root, say=click.echo)
     # Before any VM, from the file as it is now: an agent the server
     # refuses costs seconds, and no edit needs a server restart.
     agent_ids = install_agents(config, AgentInstaller(server, transport))
@@ -234,7 +238,7 @@ def main(
     )
     # Before anything touches sbx, including the resume reclaim below,
     # which disposes VMs through the server.
-    preflight_sbx()
+    preflight_sbx(vm_budget)
     on_disk = 0
     if resume:
         # BEFORE the gate, not inside runner.run() behind it: a resume
@@ -279,7 +283,8 @@ def main(
         # Last, because it boots a VM: a host the setup or gate needs
         # is found missing here, not after every review has passed.
         preflight_egress(
-            config, operator_egress, run_id=run_id or config.name
+            config, operator_egress, run_id=run_id or config.name,
+            vm_budget=vm_budget,
         )
     # After the egress check, whose hosts the build needs; before the
     # harvester and the run, so a failed build costs no turn.
@@ -287,6 +292,7 @@ def main(
         config,
         worktree_root,
         DEFAULT_EGRESS_ALLOW if operator_egress is None else operator_egress,
+        vm_budget,
     )
     harvester: subprocess.Popen[bytes] | None = None
     if not skip_agy_check:
@@ -311,6 +317,7 @@ def main(
             keep=keep,
             no_interactive_plan=no_interactive_plan,
             gate_egress=operator_egress,
+            vm_budget=vm_budget,
         )
     except KeyboardInterrupt:
         interrupted = True
@@ -386,6 +393,7 @@ def _drive(
     keep: bool,
     no_interactive_plan: bool,
     gate_egress: tuple[str, ...] | None = None,
+    vm_budget: Ledger | None = None,
 ) -> None:
     """
     Build the runner, drive the run, and report its outcome.
@@ -414,6 +422,7 @@ def _drive(
         interactive_plan=not no_interactive_plan,
         resume=resume,
         gate_egress=gate_egress,
+        vm_budget=vm_budget,
         status=RunStatus(
             status_path(worktree_root, run),
             run_id=run,

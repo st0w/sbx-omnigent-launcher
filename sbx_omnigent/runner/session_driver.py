@@ -18,6 +18,7 @@ import click
 
 from sbx_omnigent import agy, background, claude, codex, pane, readback
 from sbx_omnigent.launch_args import launch_args_for
+from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.captures import TurnCapture
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import (
@@ -125,28 +126,34 @@ class SessionDriver:
         :raises RunInterrupted: When Ctrl-C has been pressed.
         :raises SwarmSessionError: When the server refuses to share
             the session with the person running the pipeline.
+        :raises PipelineRunError: When no room can be set aside for
+            its VM on the host's VM budget.
         """
         self.refuse_if_interrupted(label)
         agent = self.ctx.config.agents[agent_name]
         is_agy = agent.harness in agy.AGY_HARNESSES
         credential = credential_kind_for(agent.harness)
-        session = self.ctx.sessions.create(
-            agent_id=self._agent_ids[agent_name],
-            workspace=mount_sentinel(
-                worktree, mode,
-                credential=credential,
-                # A Claude VM's /model picker lists only the family
-                # aliases unless told; the launcher adds this model so
-                # Omnigent launches it instead of the default.
-                model=agent.model if credential is None else None,
-            ),
-            title=f'{self.ctx.config.name}/{self.ctx.run_id}/{label}',
-            terminal_launch_args=list(
-                launch_args_for(agent.harness, agent.effort)
-            ),
-            model_override=agent.model,
-            reasoning_effort=agent.effort,
-        )
+        # Room on the host's VM budget first: the server's launcher
+        # takes this claim over without waiting (see vm_room).
+        with vm_room.claimed(self.ctx.vm_budget, worktree, label):
+            self.refuse_if_interrupted(label)
+            session = self.ctx.sessions.create(
+                agent_id=self._agent_ids[agent_name],
+                workspace=mount_sentinel(
+                    worktree, mode,
+                    credential=credential,
+                    # A Claude VM's /model picker lists only the family
+                    # aliases unless told; the launcher adds this
+                    # model so Omnigent launches it, not the default.
+                    model=agent.model if credential is None else None,
+                ),
+                title=f'{self.ctx.config.name}/{self.ctx.run_id}/{label}',
+                terminal_launch_args=list(
+                    launch_args_for(agent.harness, agent.effort)
+                ),
+                model_override=agent.model,
+                reasoning_effort=agent.effort,
+            )
         # One critical section for the whole registration: the
         # save below snapshots exactly these collections, so a node
         # registering concurrently must not land halfway through.

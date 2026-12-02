@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import unittest
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
@@ -23,7 +24,27 @@ from sbx_omnigent import (
     orphans,
 )
 from sbx_omnigent.runner import cli as runner_cli
+from sbx_omnigent.vm_budget import record
+from sbx_omnigent.vm_budget.ledger import Ledger
+from sbx_omnigent.vm_budget.sizes import GIB
 from tests.support.claude_plugins import PluginHome
+
+#: A budget no test's VMs come near, so none waits or asks sbx.
+_ROOMY = record.Budget(budget=1024 * GIB, session_vm=6 * GIB)
+
+
+def _published_ledger(
+    worktree_root: str, *, say: Callable[[str], None]
+) -> Ledger:
+    """
+    The runner's ledger, over a budget published as a server would.
+
+    :param worktree_root: The runner's ``--worktree-root``.
+    :param say: Where the ledger reports waiting.
+    :returns: The ledger.
+    """
+    record.publish(worktree_root, _ROOMY)
+    return Ledger(worktree_root, say=say)
 
 
 @dataclass(frozen=True)
@@ -101,6 +122,12 @@ def isolate_from_host(case: unittest.TestCase, root: Path) -> HostStandIns:
     case.enterContext(mock.patch.object(
         runner_cli, 'install_agents', install_agents
     ))
+    # Never depend on a server having published the VM budget: these
+    # tests start the runner with no server. tests/test_vm_budget_*.py
+    # test the budget itself.
+    case.enterContext(
+        mock.patch.object(runner_cli, 'Ledger', _published_ledger)
+    )
     return HostStandIns(
         read_versions=read_versions,
         probe_login=probe_login,

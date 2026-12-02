@@ -29,9 +29,9 @@ import os
 import time
 from collections.abc import Callable, Iterator
 
-from sbx_omnigent import sbx_cli
 from sbx_omnigent.vm_budget import leases, owner, record, sizes
 from sbx_omnigent.vm_budget.leases import Lease
+from sbx_omnigent.vm_budget.listing import listed_sandboxes
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget, BudgetError
 
@@ -49,33 +49,6 @@ _LOCK = 'lock'
 
 class BudgetFull(BudgetError):
     """A VM waited as long as it may, and the budget had no room."""
-
-
-def listed_sandboxes(runner: sbx_cli.Runner | None = None) -> frozenset[str]:
-    """
-    The sandboxes sbx lists for this user.
-
-    :param runner: Subprocess runner; ``None`` means ``subprocess.run``.
-    :returns: Their names.
-    :raises BudgetError: If sbx cannot list them. What has ended cannot
-        be told apart from what runs, so nothing is pruned.
-    """
-    try:
-        proc = sbx_cli.run(
-            ['sbx', 'ls', '-q'],
-            timeout_s=sbx_cli.PROBE_TIMEOUT_S,
-            runner=runner,
-        )
-    except (OSError, sbx_cli.SbxNotResponding) as exc:
-        raise BudgetError(f'cannot list sandboxes: {exc}') from exc
-    if proc.returncode != 0:
-        raise BudgetError(
-            f'`sbx ls -q` failed (rc={proc.returncode}): '
-            f'{(proc.stderr or "").strip()}'
-        )
-    return frozenset(
-        line.strip() for line in proc.stdout.splitlines() if line.strip()
-    )
 
 
 class Ledger:
@@ -196,6 +169,38 @@ class Ledger:
             self._settle(name, None)
             raise
         self._settle(name, lease.model_copy(update={'created': True}))
+
+    @contextlib.contextmanager
+    def held(
+        self, sandbox: str, *, memory: str | None
+    ) -> Iterator[None]:
+        """
+        Hold a lease for a VM this process creates and removes itself.
+
+        Waits as long as it takes for room. When the block ends, however
+        it ends, the lease is left to sbx's listing: it ends once sbx no
+        longer lists the VM. A VM the block failed to remove so stays
+        charged for as long as it is up.
+
+        :param sandbox: The sandbox name.
+        :param memory: Its ``--memory`` value, or ``None`` when it is
+            created without one (charged sbx's default).
+        :raises BudgetError: If it can never fit, its size cannot be
+            read, or the budget cannot be read.
+        """
+        name = leases.vm_file(sandbox)
+        try:
+            charge = sizes.charge(memory, sizes.host_memory())
+        except (OSError, ValueError) as exc:
+            raise BudgetError(
+                f'cannot size sandbox {sandbox}: {exc}'
+            ) from exc
+        lease = Lease(memory=charge, owner=self._owner(), sandbox=sandbox)
+        self._admit(name, lease, f'sandbox {sandbox}', None)
+        try:
+            yield
+        finally:
+            self._settle(name, lease.model_copy(update={'created': True}))
 
     def _take_claim(self, name: str, lease: Lease) -> bool:
         """

@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+from typing import IO
+
 import click
 
 from sbx_omnigent import image, sbx_cli
-from sbx_omnigent.pipeline.image_spec import image_tag
+from sbx_omnigent.pipeline.image_spec import ImageSpec, image_tag
 from sbx_omnigent.pipeline.model import PipelineConfig
+from sbx_omnigent.runner import vm_room
+from sbx_omnigent.vm_budget.ledger import Ledger
+from sbx_omnigent.vm_budget.record import BudgetError
 
 
 def ensure_pipeline_image(
     config: PipelineConfig,
     worktree_root: str,
     egress_allow: tuple[str, ...],
+    vm_budget: Ledger | None = None,
 ) -> None:
     """
     Make sure the pipeline's image exists before any turn (#38).
@@ -27,6 +34,8 @@ def ensure_pipeline_image(
     :param worktree_root: The runner's ``--worktree-root``, where the
         build lock lives.
     :param egress_allow: Hosts the build may reach: the gate's list.
+    :param vm_budget: The host's VM budget, which the build sandbox
+        waits for room on; ``None`` for none.
     :raises click.ClickException: If the image cannot be checked for or
         built.
     """
@@ -49,34 +58,84 @@ def ensure_pipeline_image(
             f'image.setup once per recipe (often 10-20 minutes); later '
             f'runs reuse it.'
         )
-        image.ensure_image(
-            tag=tag,
-            spec=config.image,
-            name=image.build_box_name(config.name),
-            egress=egress_allow,
+        _build(
+            config.image, tag, held,
             worktree_root=worktree_root,
-            held=held,
+            egress_allow=egress_allow,
+            vm_budget=vm_budget,
+            name=image.build_box_name(config.name),
         )
-    except image.ImageError as exc:
+    except (image.ImageError, BudgetError) as exc:
         raise click.ClickException(
             f'could not build the pipeline image: {exc}'
         ) from exc
     click.echo(f'[image] built {tag}')
 
 
-def preflight_sbx() -> None:
+def _build(
+    spec: ImageSpec,
+    tag: str,
+    held: IO[str],
+    *,
+    worktree_root: str,
+    egress_allow: tuple[str, ...],
+    vm_budget: Ledger | None,
+    name: str,
+) -> None:
     """
-    Refuse to start unless the sbx daemon answers (#28).
+    Build the image once its sandbox has room on the VM budget.
+
+    :param spec: The pipeline's ``image:`` block.
+    :param tag: The template name.
+    :param held: The build lock, released here either way.
+    :param worktree_root: Where the lock lives.
+    :param egress_allow: Hosts the build may reach.
+    :param vm_budget: The host's VM budget, or ``None`` for none.
+    :param name: The build sandbox's name.
+    :raises BudgetError: If the build sandbox can never fit.
+    :raises image.ImageError: If the build fails.
+    """
+    room = contextlib.ExitStack()
+    try:
+        room.enter_context(vm_room.held(vm_budget, name, spec.memory))
+    except BudgetError:
+        image.release_build_lock(held)
+        raise
+    with room:
+        image.ensure_image(
+            tag=tag,
+            spec=spec,
+            name=name,
+            egress=egress_allow,
+            worktree_root=worktree_root,
+            held=held,
+        )
+
+
+def preflight_sbx(vm_budget: Ledger) -> None:
+    """
+    Refuse to start unless the host is ready to create VMs.
+
+    The sbx daemon must answer (#28), and the server must have
+    published the host's VM budget, which every VM of the run waits
+    for room on. A server that has not published one runs older code
+    or another ``worktree_root``.
 
     Runs before anything else touches sbx. A stuck daemon otherwise
     shows up minutes later as a pipeline turn failing with
     ``runner_unavailable``, because ``sbx create`` never returned. That
     error does not name sbx, so the cause had to be diagnosed by hand.
 
+    :param vm_budget: The ledger over ``--worktree-root``.
     :raises sbx_cli.SbxNotResponding: If ``sbx ls`` does not answer
         within :data:`sbx_cli.PROBE_TIMEOUT_S`. The message says how to
         recover the daemon.
     :raises click.ClickException: If ``sbx`` cannot be run, or its
-        listing fails.
+        listing fails, or there is no VM budget (the message says to
+        restart the server).
     """
     sbx_cli.require_responsive()
+    try:
+        vm_budget.budget()
+    except BudgetError as exc:
+        raise click.ClickException(str(exc)) from exc

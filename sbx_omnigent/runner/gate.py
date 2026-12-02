@@ -17,6 +17,7 @@ from sbx_omnigent import verify
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
 from sbx_omnigent.pipeline.image_spec import image_tag
 from sbx_omnigent.pipeline.model import PipelineStage, _iter_stages
+from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.prompts.environment import setup_block
@@ -27,6 +28,7 @@ from sbx_omnigent.runner.prompts.writer import (
 from sbx_omnigent.runner.redrive import RedriveWriter
 from sbx_omnigent.runner.stage_kinds import stage_kind
 from sbx_omnigent.verify_spec import VerifySpec
+from sbx_omnigent.vm_budget.record import BudgetError
 
 #: Stage kinds that check a writer's branch, and so run again after a
 #: verify-gate fix changes it (see :meth:`VerifyGate.rechecks_after`).
@@ -89,7 +91,7 @@ class VerifyGate:
         for attempt in range(1, max_rounds + 1):
             try:
                 outcome = self._run(winner, spec)
-            except verify.VerifyError as exc:
+            except (verify.VerifyError, BudgetError) as exc:
                 # Infrastructure, not a verdict: it says nothing about
                 # the branch, so never loop a writer back over it.
                 raise PipelineRunError(
@@ -150,6 +152,9 @@ class VerifyGate:
         :param winner: The node whose branch to verify.
         :param spec: The configured gate.
         :returns: The :class:`~sbx_omnigent.verify.VerifyOutcome`.
+        :raises BudgetError: If the gate's sandbox can never fit in the
+            host's VM budget, or the budget cannot be read. It waits
+            for room otherwise.
         """
         node_id = f'{winner}-verify'
         run_id = self.ctx.run_id
@@ -160,10 +165,23 @@ class VerifyGate:
             f'[verify] {winner}: running the gate in a disposable '
             f'sandbox (this installs a toolchain and builds from clean).'
         )
+        name = verify.sandbox_name(self.ctx.config.name, run_id, node_id)
+        with vm_room.held(self.ctx.vm_budget, name, spec.memory):
+            return self._verify(name, workspace, spec)
+
+    def _verify(
+        self, name: str, workspace: str, spec: VerifySpec
+    ) -> verify.VerifyOutcome:
+        """
+        Run the gate in its own sandbox, made and removed here.
+
+        :param name: The sandbox's name.
+        :param workspace: The clean clone to verify.
+        :param spec: The configured gate.
+        :returns: The outcome.
+        """
         return verify.run_verification(
-            name=verify.sandbox_name(
-                self.ctx.config.name, run_id, node_id
-            ),
+            name=name,
             workspace=workspace,
             # spec.setup, NOT config.setup: the latter is prose
             # addressed to an agent and is not runnable (see

@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 
 import click
 
+from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.session_registry import SessionRegistry
 from sbx_omnigent.swarm_session import SwarmSessionError
@@ -60,8 +61,10 @@ class SessionDisposal:
             self.ctx.sessions.dispose(session)
         except SwarmSessionError:
             return False
+        worktree = self._registry.worktrees.get(session)
         self._registry.released.add(session)
         self._registry.forget(session)
+        vm_room.give_back(self.ctx.vm_budget, worktree)
         click.echo(f'[cleanup] {why}')
         return True
 
@@ -98,6 +101,7 @@ class SessionDisposal:
         with self.ctx.lock:
             doomed = set(sessions)
             live = [s for s in sessions if s not in self._registry.released]
+            mounted = {s: self._registry.worktrees.get(s) for s in live}
             # Freed already by the turn that owned them; forget the
             # bookkeeping now that nothing will ask about them again.
             self._registry.released.difference_update(doomed)
@@ -121,6 +125,9 @@ class SessionDisposal:
             ]
             if failed:
                 self._registry.undisposed.extend(failed)
+        for session in live:
+            if session not in failed:
+                vm_room.give_back(self.ctx.vm_budget, mounted[session])
         if failed:
             click.echo(
                 f'[cleanup] {len(failed)} microVM(s) refused to '
