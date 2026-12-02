@@ -43,8 +43,8 @@ from typing import ClassVar, TypedDict, Unpack
 import click
 
 from sbx_omnigent import sbx_cli
-from sbx_omnigent._compat import AGY_BRIDGE_MODULE
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
+from sbx_omnigent.omnigent_paths import AGY_BRIDGE_MODULE
 
 #: Default name of the trusted auth-agy sandbox (Stage 0).
 TRUSTED_BOX_DEFAULT = 'agy-auth-trusted'

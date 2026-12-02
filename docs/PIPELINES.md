@@ -231,6 +231,58 @@ omni-sbx-validate --tier project pipeline.yaml        # a project file alone
 - **Exit status:** 0 when every file passes, 1 when any is refused, 2 on a
   usage error. Each file gets a line: `ok` on standard output, or `refused` and
   the reason on standard error.
+- **Omnigent is needed only by agents.** Two checks use Omnigent's own rules:
+  that an agent's harness can run the model it pins, and that a Codex agent's
+  effort is one Codex is launched with. Omnigent is loaded only for those. A
+  project file holds no agents, so `--tier project` runs anywhere. A file whose
+  agents need those rules, checked where Omnigent is not installed, is refused
+  with a message saying so, never passed with the check skipped.
+
+**In a project repo: pre-commit and CI.** Omnigent is not published, so a
+project repo checks its file with `--tier project`, through uv. Add a local hook
+to the project's `.pre-commit-config.yaml`, pinned to a launcher commit by its
+full SHA, which unlike a tag cannot be moved:
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: omni-sbx-validate
+        name: pipeline file holds only project settings
+        # The launcher commit whose checks to run, by full SHA.
+        entry: uvx --from git+https://github.com/st0w/sbx-omnigent-launcher@<commit-sha> omni-sbx-validate --tier project
+        language: unsupported
+        files: ^path/to/pipeline\.yaml$
+```
+
+- **`files:` names the project's pipeline file.** Every file the hook is given
+  must extend a base; a file that extends nothing is refused under
+  `--tier project`.
+- **uv must be installed** wherever the hook runs. `uvx` installs the launcher
+  at that commit into its own environment, with its dependencies resolved
+  within the ranges the launcher declares, and caches it.
+- **Moving the pin:** a new launcher check reaches the project when the SHA in
+  `entry:` is moved to a newer commit.
+
+In the project's CI, run the same hook, so the check cannot be skipped by
+committing with `--no-verify`. Pin each action to a full commit SHA, as the
+launcher's own `.github/workflows/ci.yml` does:
+
+```yaml
+jobs:
+  pipeline-file:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<sha>  # v7.0.1
+      - uses: astral-sh/setup-uv@<sha>  # v10.4.0
+      - run: uvx pre-commit@4.7.0 run omni-sbx-validate --all-files
+```
+
+The launcher's CI runs the same check on `examples/shared-base/pipeline.yaml`,
+on a runner without Omnigent, so a launcher change that would make checking a
+project file need Omnigent fails there first.
 
 ### `agents:`
 

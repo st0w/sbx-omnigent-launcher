@@ -1178,6 +1178,7 @@ sbx-omnigent-launcher/
 │   ├── tdd-race/             #   pipeline: TDD writer → competing coders → judge
 │   ├── full-cadre/           #   pipeline: every role — plan+TDD+2 coders+sec+bugs+judge
 │   ├── per-module/           #   pipeline: full cadre once per module (campaign)
+│   ├── shared-base/          #   project file extending pipelines/full-cadre.yaml
 │   ├── basic/                #   coordinator: coder + one reviewer
 │   └── team/                 #   coordinator: planner + coder + two reviewers
 ├── pipelines/                # live shared bases that projects extend (not examples)

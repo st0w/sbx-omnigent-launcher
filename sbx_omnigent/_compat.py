@@ -26,6 +26,12 @@ from omnigent.util.reasoning_effort import (
     CODEX_EFFORTS as _OMNIGENT_CODEX_EFFORTS,
 )
 
+from sbx_omnigent.omnigent_paths import (
+    AGY_BRIDGE_MODULE,
+    agy_bridge_module_name,
+    load_agy_bridge,
+)
+
 __all__ = [
     'AGY_BRIDGE_MODULE',
     'CODEX_EFFORTS',
@@ -36,9 +42,6 @@ __all__ = [
     'repo_workspace',
 ]
 
-#: The agy (Antigravity) native bridge. Public because the in-VM patch
-#: script imports it by name, inside a VM this process cannot probe.
-AGY_BRIDGE_MODULE = 'omnigent.harnesses.antigravity_native.bridge'
 
 #: ``RepoWorkspace`` -- the per-repo record Omnigent's newer
 #: ``start_host`` takes a sequence of. It moved OUT of the server
@@ -168,30 +171,6 @@ def repo_workspace(
     if not isinstance(record, RepoWorkspaceLike):
         raise TypeError(f'RepoWorkspace built {record!r}')
     return record
-
-
-def load_agy_bridge() -> ModuleType | None:
-    """
-    Import the agy native-bridge module.
-
-    :returns: The bridge module, or ``None`` when this Omnigent has
-        no agy bridge at all (it is an optional harness, so absence
-        is not an error).
-    """
-    try:
-        return importlib.import_module(AGY_BRIDGE_MODULE)
-    except ImportError:
-        return None
-
-
-def agy_bridge_module_name() -> str | None:
-    """
-    The importable module path of the agy bridge on this install.
-
-    :returns: :data:`AGY_BRIDGE_MODULE` when it imports, else ``None``.
-    """
-    module = load_agy_bridge()
-    return None if module is None else module.__name__
 
 
 #: Reasoning-effort levels codex accepts, used to gate what may be
