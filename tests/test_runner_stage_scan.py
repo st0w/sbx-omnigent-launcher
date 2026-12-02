@@ -117,7 +117,6 @@ class _ScanTest(unittest.TestCase):
             driver=self.driver,
             disposal=self.disposal,
             capture=self.capture,
-            node_slots=threading.Semaphore(4),
             redrive_writer=lambda stage, findings, **_kw: (
                 self.redriven.append((stage, findings))
             ),

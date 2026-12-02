@@ -32,7 +32,6 @@ Node kinds (derived from a stage):
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import threading
 from collections.abc import Callable, Sequence
@@ -68,7 +67,6 @@ from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.limits import (
     _DEFAULT_MAX_ROUNDS,
     _DEFAULT_TURN_TIMEOUT_S,
-    _MAX_PARALLEL_NODES,
 )
 from sbx_omnigent.runner.parallel import ParallelNodes
 from sbx_omnigent.runner.parsing.verdicts import (
@@ -206,11 +204,6 @@ class PipelineRunner:
         #: iteration". Re-entrant because the guarded paths nest:
         #: creating a session saves state, and so does stage completion.
         self._lock = threading.RLock()
-        #: Caps microVMs driven at once ACROSS the whole run, not per
-        #: call. Parallelism nests — a parallel block of review stages
-        #: each running two reviewers is four guests — and a per-call
-        #: cap would bound each level while their product ran away.
-        self._node_slots = threading.Semaphore(_MAX_PARALLEL_NODES)
         self._stage_by_id: dict[str, PipelineStage] = {}
         for stage in _iter_stages(config.stages):
             if stage.run or stage.parallel:
@@ -419,7 +412,6 @@ class PipelineRunner:
             turns=self._review_turns,
             disputes=self._disputes,
             writer=self._writer,
-            node_slots=self._node_slots,
             parallel=self._parallel,
         )
         self._scan = ScanStage(
@@ -429,7 +421,6 @@ class PipelineRunner:
             driver=self._driver,
             disposal=self._disposal,
             capture=self._capture,
-            node_slots=self._node_slots,
             redrive_writer=self._redrive_writer,
             run_review=self._review.run,
         )
@@ -797,27 +788,11 @@ class PipelineRunner:
         if self._skip_as_completed(stage):
             return
         kind = stage_kind(stage)
-        # The cap counts nodes being DRIVEN, so it is charged to
-        # whatever drives one — never to a container. A review stage
-        # drives no turn of its own; each reviewer turn takes its own
-        # slot (ReviewStage._turn). Charging the stage as well would
-        # spend the cap on threads doing no work, and two review stages
-        # running together would leave only half of it for the four
-        # reviewers. It also keeps the cap deadlock-free at any nesting
-        # depth: only leaves acquire, and a leaf never waits on
-        # another leaf's slot. A scan is charged the same way: it runs
-        # the review stages in its needs again after a fix, and each of
-        # their turns takes a slot, so the scan takes one only for its
-        # own turn (ScanStage._round).
-        slot: contextlib.AbstractContextManager[object] = (
-            contextlib.nullcontext() if kind in ('review', 'scan')
-            else self._node_slots
-        )
-        # Spans the release below so a node that DOES hand its guest
-        # back (a reader, a judge) has done so before the next node is
-        # let in. A writer's guest deliberately outlives its slot: a
-        # review block may re-drive it, and re-booting costs more than
-        # an idle VM.
+        # No cap on how many nodes run at once: the host's VM budget
+        # decides, since every VM waits for room on it (see
+        # :mod:`sbx_omnigent.runner.vm_room`). A per-run cap of four
+        # could not see the other runs on the host, so it bounded
+        # nothing a second run did.
         run = {
             'writer': self._writer.run,
             'judge': self._judge.run,
@@ -826,14 +801,13 @@ class PipelineRunner:
             'scan': self._scan.run,
             'review': self._review.run,
         }.get(kind, self._reader.run)
-        with slot:
-            run(stage)
-            with self._lock:
-                self._completed.add(stage.id)
-            # BEFORE the session release, so the sample sees the
-            # worktree while the node is still whole. Off unless asked.
-            self._sample_disk(f'stage-complete:{stage.id}')
-            self._release.after_stage(stage, kind)
+        run(stage)
+        with self._lock:
+            self._completed.add(stage.id)
+        # BEFORE the session release, so the sample sees the worktree
+        # while the node is still whole. Off unless asked.
+        self._sample_disk(f'stage-complete:{stage.id}')
+        self._release.after_stage(stage, kind)
         # Checkpoint AS the run advances: a crash then costs only the
         # node that failed, not the approved plan behind it.
         self._save_state()

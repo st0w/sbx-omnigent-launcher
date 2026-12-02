@@ -93,7 +93,6 @@ class _ReviewTest(unittest.TestCase):
             self.ctx, book=self.book, driver=self.driver,
             disposal=self.disposal, verdicts=self.verdicts,
             turns=self.turns, disputes=self.disputes, writer=self.writer,
-            node_slots=threading.Semaphore(4),
             parallel=lambda label, nodes: _in_turn(nodes),
         )
 

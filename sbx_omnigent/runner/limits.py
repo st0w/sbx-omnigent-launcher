@@ -179,33 +179,3 @@ _WRITER_RETRY_BACKOFF_S = 90.0
 #: lost its review to the host's load. Each retry waits the role's
 #: backoff first, which is also time for the load to drain.
 _LAUNCH_ATTEMPTS = 3
-
-#: Most nodes of ONE stage driven at the same time.
-#:
-#: Independent nodes of a stage — the competing writers of a
-#: ``parallel:`` block, the reviewers of a review stage — used to run
-#: strictly one after another, so an increment serialized six reviewer
-#: turns and two implementation turns that never needed ordering.
-#:
-#: The old reason for serializing was memory, and it did not survive
-#: measurement: guests touched 0.9-1.3 GB each during a Rust build
-#: against a 6 GB cap, on a 16 GB host.
-#:
-#: Kept as a cap rather than removed: a pipeline may declare more
-#: parallel nodes than a host can hold, and the failure mode there is
-#: a thrashing host rather than a clean error.
-#:
-#: It counts nodes BEING DRIVEN — the turns actually burning CPU and
-#: memory — not microVMs in existence. A completed writer's guest is
-#: deliberately kept up in case a review block re-drives it, so live
-#: guests legitimately outnumber the cap; what must stay bounded is
-#: how many are working at once.
-#:
-#: It is charged only to the units that drive a turn: a node's stage,
-#: and each reviewer turn. Never to a container — a ``parallel:``
-#: block of review stages drives nothing itself, and charging it too
-#: would both waste the cap on threads doing no work and, nested
-#: deeply enough, starve the leaves that do. Because only leaves
-#: acquire, and a leaf never waits on another leaf's slot, the cap
-#: cannot deadlock at any nesting depth.
-_MAX_PARALLEL_NODES = 4

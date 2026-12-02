@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import threading
 import time
 
 import click
@@ -58,7 +57,6 @@ class ReviewStage:
         contract.
     :param writer: Commits late writes before a round, and is re-driven
         with the blockers' findings.
-    :param node_slots: Caps the microVMs driven at once across the run.
     :param parallel: Runs a round's reviewers side by side.
     """
 
@@ -73,7 +71,6 @@ class ReviewStage:
         turns: ReviewTurns,
         disputes: Disputes,
         writer: WriterStage,
-        node_slots: threading.Semaphore,
         parallel: Parallel,
     ) -> None:
         self.ctx = ctx
@@ -84,7 +81,6 @@ class ReviewStage:
         self._turns = turns
         self._disputes = disputes
         self._writer = writer
-        self._node_slots = node_slots
         self._parallel = parallel
 
     def _turn(
@@ -121,14 +117,31 @@ class ReviewStage:
             shared with reviewers running concurrently, so it is
             appended under the lock.
         """
-        # A reviewer drives its own turn, so it is what the cap counts.
-        # Held boot to disposal: a reviewer is freed the moment it
-        # votes, so its slot and its guest end together. Blocks rather
-        # than failing — a stage declaring more reviewers than the host
-        # can hold should run them in waves, not refuse to run.
-        with self._node_slots:
-            self._guest(stage, reviewer, target_wt, round_no,
-                               outputs, verdicts, created)
+        label = f'{stage.id}-{reviewer}'
+        session, out = self._drive(
+            stage, reviewer, target_wt, label, created
+        )
+        verdict, text = self._verdicts.resolve(session, out, label)
+        outputs[reviewer] = text
+        verdicts[reviewer] = verdict
+        # BEFORE the disposal below: disposing a session deletes its
+        # transcript, so this is the last moment the report exists
+        # anywhere.
+        self._book.record_review(
+            stage.id, reviewer, round_no, verdict, session, text
+        )
+        # As soon as it votes, not once the stage ends. A reviewer that
+        # has voted is holding a full guest away from one still
+        # working, and reviewers are told to EXECUTE what they review,
+        # so the others need that memory. Observed live while reviewers
+        # still ran in series: one voted APPROVED and its idle 6 GB
+        # guest stayed up for 1h50m while the remaining reviewer's
+        # build thrashed at load 18 with every linker at 0% CPU.
+        self._disposal.free(
+            session,
+            f'{label}: voted — freeing its microVM now so the '
+            f'reviewers still working are not starved.',
+        )
 
     def _drive(
         self,
@@ -213,45 +226,8 @@ class ReviewStage:
                 session, f'{label}: freeing the guest that died.'
             )
             # AFTER the guest is freed, so an outage is not waited out
-            # while a dead VM holds its slot.
+            # while a dead VM holds its room on the VM budget.
             time.sleep(_REVIEW_RETRY_BACKOFF_S)
-
-    def _guest(
-        self,
-        stage: PipelineStage,
-        reviewer: str,
-        target_wt: str,
-        round_no: int,
-        outputs: dict[str, str],
-        verdicts: dict[str, str | None],
-        created: list[str],
-    ) -> None:
-        """The turn itself, once a guest slot is in hand."""
-        label = f'{stage.id}-{reviewer}'
-        session, out = self._drive(
-            stage, reviewer, target_wt, label, created
-        )
-        verdict, text = self._verdicts.resolve(session, out, label)
-        outputs[reviewer] = text
-        verdicts[reviewer] = verdict
-        # BEFORE the disposal below: disposing a session deletes its
-        # transcript, so this is the last moment the report exists
-        # anywhere.
-        self._book.record_review(
-            stage.id, reviewer, round_no, verdict, session, text
-        )
-        # As soon as it votes, not once the stage ends. A reviewer that
-        # has voted is holding a full guest away from one still
-        # working, and reviewers are told to EXECUTE what they review,
-        # so the others need that memory. Observed live while reviewers
-        # still ran in series: one voted APPROVED and its idle 6 GB
-        # guest stayed up for 1h50m while the remaining reviewer's
-        # build thrashed at load 18 with every linker at 0% CPU.
-        self._disposal.free(
-            session,
-            f'{label}: voted — freeing its microVM now so the '
-            f'reviewers still working are not starved.',
-        )
 
     def run(self, stage: PipelineStage) -> None:
         """

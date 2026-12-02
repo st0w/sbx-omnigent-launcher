@@ -2858,22 +2858,14 @@ class TestAStageFreesItsOwnSessionsOnly(_Base):
                 kinds = [k for k, lb in sc.events if lb == label]
                 self.assertEqual(kinds, ['create', 'dispose'])
 
-    def test_the_cap_pays_for_work_not_for_containers(self) -> None:
+    def test_all_four_reviewers_drive_at_once(self) -> None:
         """
-        The node cap must be charged to turns, not to threads.
-
-        A ``parallel:`` block of review stages drives nothing itself.
-        While the cap was charged per parallel child, the two review
-        containers each held a slot they did no work with, leaving only
-        cap-minus-two for the four reviewers underneath — half the
-        intended concurrency, and at a low enough cap or a deep enough
-        nesting, none at all.
+        A ``parallel:`` block of review stages drives every reviewer
+        at the same time.
 
         Forced rather than hoped for: all four reviewers must meet at a
         barrier before any may return, which is reachable only if all
-        four hold a slot at once. The cap is pinned to exactly four, so
-        a single slot spent on a container leaves the barrier
-        unsatisfiable and the run never finishes.
+        four drive at once.
         """
         cfg = self._cfg(_TWO_REVIEWS)
         sc = FakeSC(dict(_TWO_REVIEW_REPLIES))
@@ -2889,29 +2881,27 @@ class TestAStageFreesItsOwnSessionsOnly(_Base):
             return send(session, message, **kw)
 
         sc.send_and_wait = rendezvous
-        with mock.patch.object(R, '_MAX_PARALLEL_NODES', 4):
-            runner = R.PipelineRunner(
-                cfg, session_client=sc, worktree_manager=FakeWT(),
-                run_id='r1',
-                agent_ids={n: f'ag-{n}' for n in cfg.agents},
-                swap_age_s=lambda: 0.0,
-            )
-            done, failed = threading.Event(), []
+        runner = R.PipelineRunner(
+            cfg, session_client=sc, worktree_manager=FakeWT(),
+            run_id='r1',
+            agent_ids={n: f'ag-{n}' for n in cfg.agents},
+            swap_age_s=lambda: 0.0,
+        )
+        done, failed = threading.Event(), []
 
-            def go():
-                try:
-                    runner.run()
-                except BaseException as exc:
-                    failed.append(exc)
-                finally:
-                    done.set()
+        def go():
+            try:
+                runner.run()
+            except BaseException as exc:
+                failed.append(exc)
+            finally:
+                done.set()
 
-            worker = threading.Thread(target=go, daemon=True)
-            worker.start()
-            self.assertTrue(
-                done.wait(40),
-                'the run never finished — the cap starved the reviewers',
-            )
+        worker = threading.Thread(target=go, daemon=True)
+        worker.start()
+        self.assertTrue(
+            done.wait(40), 'the run never finished: a reviewer waited',
+        )
         self.assertEqual(failed, [])
         self.assertEqual(
             sorted(reached),
@@ -8061,15 +8051,6 @@ class TestASecurityScanStage(_ScanBase):
         self.assertIn('BLOCKING', first)
         self.assertIn('High problem', first)
         self.assertIn('APPROVED', wt.artifacts['reviews/scan-sec-r2.md'])
-
-    def test_it_holds_no_slot_while_the_review_runs_again(self) -> None:
-        # One slot: a scan that kept it while re-running the bugs review
-        # would wait forever for the review's turn.
-        with mock.patch.object(R, '_MAX_PARALLEL_NODES', 1):
-            result, _sc, _wt, _reader, _p = self._go(
-                [_scan_jsonl('HIGH'), '']
-            )
-        self.assertEqual(result.status, 'completed')
 
     def test_a_scan_that_keeps_blocking_stops_the_run(self) -> None:
         result, _sc, _wt, _reader, _p = self._go([_scan_jsonl('HIGH')])

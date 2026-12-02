@@ -187,6 +187,9 @@ sandbox:
 - A session no runner set room aside for (one started from the UI)
   waits at most a minute, then fails its launch, rather than outlast
   Omnigent's own wait for a launch.
+- A runner sets no limit of its own on how many of its nodes run at once:
+  every node of a `parallel:` block starts together, and the budget decides
+  how many VMs come up.
 - The runner's own sandboxes wait the same way: the verify gate's
   (charged `verify.memory`), an image build's (charged
   `image.memory`), and the egress check's (always `1g`). A gate or a

@@ -353,7 +353,10 @@ Stage keys:
   security scan of that writer's branch with the `claude-security` plugin. See
   [A security scan before publishing](#a-security-scan-before-publishing).
 - **`parallel: [ <stage>, ... ]`** — concurrent isolated sub-nodes (competing
-  writers). A parallel stage sets nothing but its `id` and `parallel:`.
+  writers). A parallel stage sets nothing but its `id` and `parallel:`. Every
+  sub-node starts at once; the host's VM budget alone decides how many VMs
+  run, and a node whose VM does not fit waits for room (see the host-wide VM
+  budget in `docs/CLOUD.md`).
 
 **Omit `stages:` entirely** and the runner synthesizes the classic swarm:
 `build` (the first coder/tdd-writer agent, or one named `build`/`coder`) →
