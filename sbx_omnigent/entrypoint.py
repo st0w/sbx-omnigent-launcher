@@ -59,6 +59,7 @@ from sbx_omnigent.server_pipeline import (
     extract_pipeline_flag,
     warn_retired_pipeline_flag,
 )
+from sbx_omnigent.vm_budget import server as vm_budget
 
 #: sbx sandboxes persist (create/stop with no platform lifetime cap),
 #: so keep the launch token comfortably long-lived; it must outlive
@@ -737,6 +738,9 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
     _AGY_HARVESTER.ensure(agy_enabled)
     if worktree_root is not None:
         _publish_egress_policy(worktree_root, egress_allow)
+    ledger = vm_budget.start(
+        worktree_root, sbx.get('vm_memory_reserve'), memory
+    )
 
     def factory() -> SbxLauncher:
         return SbxLauncher(
@@ -755,6 +759,7 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
             agy_gcp_location=agy_gcp_location,
             claude_version=claude_version,
             agy_update=agy_update,
+            vm_budget=ledger,
         )
 
     return ManagedSandboxConfig(

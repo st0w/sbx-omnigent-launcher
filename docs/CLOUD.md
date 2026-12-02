@@ -158,6 +158,39 @@ means behavior changes silently when you move machines.
 
 Both keys are server-side: **changing them requires a server restart.**
 
+## The host-wide VM budget
+
+Every VM on the host is charged its own memory against one budget: the
+host's memory less `sandbox.sbx.vm_memory_reserve` (default `8g`). That
+covers the server's agent sessions and every pipeline runner's VMs, so
+campaigns of several projects can run at once without asking for more
+memory than the host has. A VM is charged its memory *limit*, not what
+it uses, so the budget never overcommits however much a guest grows.
+
+```yaml
+sandbox:
+  sbx:
+    memory: '6g'               # what each session VM is charged
+    vm_memory_reserve: '8g'    # kept for the host, the server, sbx
+    worktree_root: /path/to/worktrees
+```
+
+- The server works the budget out at startup and publishes it in
+  `<worktree_root>/.sbx-omnigent-vms/`, beside a lease for every VM.
+  The folder must be owned by the server's user and writable by no one
+  else.
+- A VM with no room waits. An agent session's VM waits at most a
+  minute, then fails its launch, so a session no runner set room aside
+  for fails rather than outlast Omnigent's own wait for a launch.
+- A lease ends by itself: when sbx stops listing its VM, or when the
+  process that took it exits. A runner that crashes frees what it
+  held.
+- Sandboxes made outside the launcher (for example the agy trusted box)
+  are not charged. Size the reserve to cover them.
+
+At a 6 GiB session VM, a 64 GiB host with the default reserve holds
+nine VMs at once.
+
 ## Reaching the UI without exposing it
 
 The human approves plans and answers the planner in the Omnigent UI, so you

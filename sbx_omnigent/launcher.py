@@ -16,7 +16,6 @@ provisioning to a single ``sbx create`` call.
 
 from __future__ import annotations
 
-import inspect
 import logging
 import os
 import shlex
@@ -43,14 +42,19 @@ from omnigent.onboarding.sandboxes.types import SandboxCapabilities
 
 from sbx_omnigent import agy, claude, codex, gce_metadata, run_image, sbx_cli
 from sbx_omnigent import swarm as swarm_mod
-from sbx_omnigent._compat import repo_workspace
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
 from sbx_omnigent.harness_egress import harness_egress
+from sbx_omnigent.repo_request import (
+    base_repo_kwargs,
+    normalize_repo_request,
+)
+from sbx_omnigent.vm_budget.session import session_admission
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from sbx_omnigent._compat import RepoWorkspaceLike
+    from sbx_omnigent.vm_budget.ledger import Ledger
 
 _logger = logging.getLogger(__name__)
 
@@ -139,120 +143,6 @@ _LAST_CREATE_DONE = [0.0]
 #: does not.
 DEFAULT_PROVISION_STAGGER_S = 2.0
 
-
-
-def _normalize_repo_request(
-    repos: Sequence[RepoWorkspaceLike],
-    repo_url: str | None,
-    repo_branch: str | None,
-    repo_name: str | None,
-) -> tuple[str | None, str | None, str | None]:
-    """
-    Collapse either ``start_host`` call shape to one repository.
-
-    Omnigent replaced ``start_host``'s ``repo_url`` / ``repo_branch``
-    / ``repo_name`` keywords with a single ``repos`` sequence. Both
-    are accepted so one launcher build serves either release; the
-    whole of :meth:`SbxLauncher.start_host` below sees only the
-    triple, and the mount sentinel is found through either shape.
-
-    :param repos: The multi-repo sequence, empty when unused.
-    :param repo_url: Legacy workspace — the mount sentinel, a clone
-        URL, or ``None`` for an empty workspace.
-    :param repo_branch: Legacy branch, or the sentinel's mode.
-    :param repo_name: Legacy clone directory name.
-    :returns: ``(url, branch, name)``, each ``None`` for an empty
-        workspace.
-    :raises click.ClickException: If both shapes are supplied at
-        once, or if more than one repository is requested.
-    """
-    if repos and repo_url is not None:
-        raise click.ClickException(
-            'start_host takes either `repos` or `repo_url`, not both — '
-            'this launcher accepts each shape so it can serve Omnigent '
-            'releases on both sides of the multi-repo change, but a '
-            'caller sending both leaves it no way to know which wins.'
-        )
-    if len(repos) > 1:
-        # Refused, never truncated: this provider does not declare the
-        # `multi_repo` capability, so the server rejects a multi-repo
-        # request before it reaches here. A direct caller that gets
-        # past that must hear about it — cloning the first repo and
-        # dropping the rest hands the agent a workspace it cannot do
-        # the job in, and nothing downstream would report why.
-        raise click.ClickException(
-            f'the sbx provider clones one repository per session, got '
-            f'{len(repos)}. It does not declare the `multi_repo` '
-            f'capability, so the server should never ask for more.'
-        )
-    if repos:
-        only = repos[0]
-        return only.url, only.branch, only.repo_name
-    return repo_url, repo_branch, repo_name
-
-
-def base_start_host_takes_repos() -> bool:
-    """
-    Whether the installed ``start_host`` takes ``repos=``.
-
-    Omnigent replaced ``start_host``'s ``repo_url``/``repo_branch``/
-    ``repo_name`` keywords with a single ``repos`` sequence, so a
-    subclass that delegates upward must send the shape the INSTALLED
-    base declares. Read off the signature rather than guessed from a
-    version string: the signature is the thing that actually has to
-    match, and probing it costs one introspection per VM launch.
-
-    :returns: ``True`` for the multi-repo signature, ``False`` for
-        the legacy per-field one.
-    """
-    parameters = inspect.signature(
-        ExecModelHostLauncher.start_host
-    ).parameters
-    return 'repos' in parameters
-
-
-def _base_repo_kwargs(
-    repos: Sequence[RepoWorkspaceLike],
-    repo_url: str | None,
-    repo_branch: str | None,
-    repo_name: str | None,
-) -> dict[str, object]:
-    """
-    Build the repository arguments the INSTALLED base class takes.
-
-    The delegated (clone-in-VM) path calls up into Omnigent's own
-    bootstrap, so it must pass the shape that Omnigent's
-    ``start_host`` actually declares — which differs across the
-    multi-repo change. Probed, not assumed: see
-    :func:`base_start_host_takes_repos`.
-
-    :param repos: The sequence as received, empty when the caller
-        used the legacy keywords.
-    :param repo_url: Normalized clone URL, or ``None``.
-    :param repo_branch: Normalized branch, or ``None``.
-    :param repo_name: Normalized clone directory name, or ``None``.
-    :returns: Keyword arguments to splat into ``super().start_host``.
-    """
-    if not base_start_host_takes_repos():
-        return {
-            'repo_url': repo_url,
-            'repo_branch': repo_branch,
-            'repo_name': repo_name,
-        }
-    if repos:
-        # Pass the caller's own records up untouched — the common
-        # case on a current Omnigent, and nothing here improves them.
-        return {'repos': repos}
-    if repo_url is None:
-        return {'repos': ()}
-    # A legacy caller met a current base. Omnigent derives the clone
-    # directory from the URL's last segment; mirror that rather than
-    # letting a `None` reach the base and clone into a path named
-    # after it.
-    name = repo_name or repo_url.rstrip('/').rsplit('/', 1)[-1].removesuffix(
-        '.git'
-    )
-    return {'repos': (repo_workspace(repo_url, repo_branch, name),)}
 
 
 def _retain_host_process(proc: subprocess.Popen) -> None:
@@ -354,6 +244,8 @@ class SbxLauncher(ExecModelHostLauncher):
         Off by default: the image pins agy because Omnigent's bridge
         drives agy's screen, and a newer agy can draw it differently.
         See :func:`agy.build_update_script`.
+    :param vm_budget: The host's VM budget every ``sbx create`` is
+        admitted against, or ``None`` for none.
 
     Credentials are NOT handled here. ``sbx``'s host-side proxy injects
     them into the agent's outbound API calls from its own secret store
@@ -440,6 +332,7 @@ class SbxLauncher(ExecModelHostLauncher):
         agy_gcp_location: str = 'us',
         claude_version: str | None = None,
         agy_update: bool = False,
+        vm_budget: Ledger | None = None,
     ) -> None:
         self._image = image
         self._profile = profile
@@ -459,6 +352,7 @@ class SbxLauncher(ExecModelHostLauncher):
             else claude.validate_claude_version(claude_version)
         )
         self._agy_update = agy_update
+        self._vm_budget = vm_budget
 
     def prepare(self) -> None:
         """
@@ -544,10 +438,10 @@ class SbxLauncher(ExecModelHostLauncher):
         signature: newer releases pass ``repos`` (a sequence of
         repository records), older ones the ``repo_url`` /
         ``repo_branch`` / ``repo_name`` triple. They are collapsed to
-        one repository by :func:`_normalize_repo_request` before any
-        routing decision, so the sentinel is found through either,
-        and the delegated path calls up in whichever shape the
-        installed base declares.
+        one repository before any routing decision (see
+        :mod:`sbx_omnigent.repo_request`), so the sentinel is found
+        through either, and the delegated path calls up in whichever
+        shape the installed base declares.
 
         :param sandbox_id: The id reserved by :meth:`provision`.
         :param token: Launch token the host authenticates with.
@@ -575,7 +469,7 @@ class SbxLauncher(ExecModelHostLauncher):
             outside ``worktree_root``, a failed sandbox command, or
             both call shapes supplied at once.
         """
-        repo_url, repo_branch, repo_name = _normalize_repo_request(
+        repo_url, repo_branch, repo_name = normalize_repo_request(
             repos, repo_url, repo_branch, repo_name
         )
         if repo_url is None or not repo_url.startswith(_MOUNT_SENTINEL_PREFIX):
@@ -589,9 +483,10 @@ class SbxLauncher(ExecModelHostLauncher):
             # indistinguishable from a Claude one. Only the swarm mount
             # path tags agy VMs.
             # The repository keywords are chosen at run time from the
-            # installed base's signature (see _base_repo_kwargs), so no
-            # one static signature describes this call: typed against
-            # either Omnigent, the other one's keywords do not exist.
+            # installed base's signature (see base_repo_kwargs), so
+            # no one static signature describes this call: typed
+            # against either Omnigent, the other one's keywords do not
+            # exist.
             base_start_host: Callable[..., str] = super().start_host
             return base_start_host(
                 sandbox_id,
@@ -601,7 +496,7 @@ class SbxLauncher(ExecModelHostLauncher):
                 server_url=server_url,
                 host_config=host_config,
                 on_stage=on_stage,
-                **_base_repo_kwargs(
+                **base_repo_kwargs(
                     repos, repo_url, repo_branch, repo_name
                 ),
             )
@@ -629,7 +524,9 @@ class SbxLauncher(ExecModelHostLauncher):
             mode,
             worktree,
         )
-        self._create_sandbox(sandbox_id, workspaces, image=session_image)
+        self._create_sandbox(
+            sandbox_id, workspaces, image=session_image, worktree=worktree
+        )
         self._apply_egress(
             sandbox_id,
             server_url,
@@ -838,7 +735,12 @@ class SbxLauncher(ExecModelHostLauncher):
         return command
 
     def _create_sandbox(
-        self, name: str, workspaces: list[str], *, image: str | None = None
+        self,
+        name: str,
+        workspaces: list[str],
+        *,
+        image: str | None = None,
+        worktree: str | None = None,
     ) -> None:
         """
         Materialize a sandbox mounting *workspaces*.
@@ -853,12 +755,17 @@ class SbxLauncher(ExecModelHostLauncher):
             :meth:`_create_sandbox_command`).
         :param image: The template to boot; the configured one when
             ``None``.
-        :raises click.ClickException: If ``sbx create`` fails.
+        :param worktree: The run worktree the session mounts, whose
+            runner's claim on the VM budget it takes over.
+        :raises click.ClickException: If ``sbx create`` fails, or the
+            VM budget has no room for it.
         """
         command = self._create_sandbox_command(
             name, workspaces, image or self._image
         )
-        with _CREATE_LOCK:
+        with session_admission(self._vm_budget, name, worktree), (
+            _CREATE_LOCK
+        ):
             self._await_create_stagger()
             try:
                 self._run_local(
