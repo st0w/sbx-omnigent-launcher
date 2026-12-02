@@ -71,6 +71,7 @@ class TestResumeCommand(unittest.TestCase):
             'WorktreeManager': mock.Mock(return_value=manager),
             'reclaim_for_resume': mock.Mock(),
             '_resume_worktree_count': mock.Mock(return_value=0),
+            'preflight_disk': mock.Mock(),
             'preflight_codex_auth': mock.Mock(),
             'preflight_codex_login': mock.Mock(),
             'ensure_pipeline_image': mock.Mock(),

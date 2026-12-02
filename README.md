@@ -1064,6 +1064,30 @@ suppresses both reclaims, so every module accumulates; the preflight multiplies
 by the module count when you pass it, instead of letting you discover that at
 module four. Override the whole check with `--skip-disk-check`.
 
+### Runs side by side
+
+Free space alone says little once two runs share a host: a run that has just
+started has used almost none of what it will need, so a second run would count
+the first one's future use as free, and the two together could fill the disk.
+So each run **sets its estimate aside** when it passes the check (microVMs and
+worktrees, not the headroom), and a run that starts later counts every other
+run's reservation as taken. The refusal names them:
+
+```
+not enough free disk to run this pipeline: 60.0 GB free, 46.5 GB of it set
+aside by 1 other run(s) still running: proj/m7 (46.5 GB), about 16.0 GB
+needed: ...
+```
+
+The headroom is kept once, however many runs there are. A reservation is
+counted in full even after its run has used part of it, which errs toward
+refusing. It ends when its run ends, crashed or not; whatever the run left
+behind (a `--keep` run's VMs and worktrees, a resumable run's clones) is already
+missing from free space. `--skip-disk-check` skips only the run's own check: it
+still sets its estimate aside, so runs started after it count it. Reservations
+are kept in the VM budget's folder under `sandbox.sbx.worktree_root`, so the
+server must have published the budget, which every run already needs.
+
 If a laptop is the constraint rather than the pipeline, [`docs/CLOUD.md`](./docs/CLOUD.md)
 covers moving the whole stack to a dedicated machine — including the two config keys
 (`sandbox.sbx.cpus` and `sandbox.sbx.memory`) that size the microVMs themselves.

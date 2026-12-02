@@ -254,6 +254,7 @@ class TestTheExitStatus(unittest.TestCase):
             'preflight_sbx': mock.Mock(),
             'resolve_publish_token': mock.Mock(),
             'read_operator_egress': mock.Mock(return_value=None),
+            'preflight_disk': mock.Mock(),
             'preflight_codex_auth': mock.Mock(),
             'preflight_codex_login': mock.Mock(),
             'ensure_pipeline_image': mock.Mock(),
