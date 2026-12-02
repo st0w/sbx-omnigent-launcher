@@ -41,9 +41,23 @@ splits cleanly:
   completion, and publishes. Fails loud if the agents aren't registered yet (with
   the exact `--pipeline` command to run).
 
-Same file to both. If you edit `pipeline.yaml`'s agents (prompts, harness,
-skills), restart the server so it re-registers; model/effort/task changes and
-DAG/stage edits are picked up by the runner without a restart.
+Same file to both. The server reads it once, when it starts; the runner reads it
+at the start of every run.
+
+- **Needs a server restart:** an agent's prompt (`template`, `prompt`,
+  `prompt_file`), its `skills` or `harness`, adding or removing an agent,
+  `context` / `context_file`, the pipeline `name`, and anything in `image:`.
+- **Read by each run, no restart:** an agent's `model` and `effort`, the brief
+  (`task`, `acceptance`, `subtasks`), the `setup` prose, `stages`, `verify`,
+  `egress` and every other setting.
+
+**A run refuses agents the server registered from an older file.** When the
+server registers the agents, it records a fingerprint of each bundle in
+`sbx.worktree_root`. Before any VM starts, the runner fingerprints the bundles
+the file describes now and refuses to run if any differ, naming the agents and
+saying to restart the server. Before this check, a prompt edited after the
+server started reached no run, and nothing said so. An `image:` changed after
+the server started is refused the same way (see "A prebuilt toolchain image").
 
 ## Anatomy of a pipeline.yaml
 

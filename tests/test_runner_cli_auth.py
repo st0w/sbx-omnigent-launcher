@@ -236,6 +236,7 @@ class TestCommand(_WithLogin):
             preflight_codex_auth=mock.DEFAULT,
             preflight_codex_login=mock.DEFAULT,
             ensure_pipeline_image=mock.DEFAULT,
+            refuse_stale_agents=mock.DEFAULT,
             _drive=mock.DEFAULT,
             agy=mock.DEFAULT,
         )

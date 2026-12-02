@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -140,3 +141,63 @@ def materialize_agents(
             ) from exc
         mapping[agent.name] = spec_name
     return mapping
+
+
+def bundle_digests(config: PipelineConfig) -> dict[str, str]:
+    """
+    A fingerprint of each agent's bundle, as the server registers it.
+
+    The server registers bundles once, at startup, so a prompt edited
+    after that is not the prompt a run gets. The server publishes these
+    fingerprints when it registers the bundles, and the runner compares
+    them with its own before a run starts. Each covers everything
+    :func:`materialize_agents` writes: the prompt with the pipeline
+    context baked in, the harness, and every file under ``skills:``.
+    Model and effort are not in a bundle (the runner pins them per
+    session), so changing them changes no fingerprint.
+
+    :param config: The parsed pipeline.
+    :returns: ``{agent_name: sha256 hex}``.
+    :raises PipelineError: If a skills file cannot be read.
+    """
+    return {
+        agent.name: _bundle_digest(config, agent)
+        for agent in config.agents.values()
+    }
+
+
+def _bundle_digest(config: PipelineConfig, agent: PipelineAgent) -> str:
+    """
+    One agent's fingerprint: see :func:`bundle_digests`.
+
+    Each file is hashed as its path and its bytes, each preceded by its
+    length, so no two different bundles hash alike.
+
+    :param config: The parsed pipeline.
+    :param agent: The agent.
+    :returns: The sha256 hex digest.
+    :raises PipelineError: If a skills file cannot be read.
+    """
+    spec_name = namespaced_agent_name(config.name, agent.name)
+    files = [(
+        'config.yaml',
+        _bundle_config_yaml(spec_name, agent, config.context).encode(),
+    )]
+    if agent.skills_dir is not None:
+        try:
+            files.extend(
+                (f'skills/{path.relative_to(agent.skills_dir).as_posix()}',
+                 path.read_bytes())
+                for path in sorted(agent.skills_dir.rglob('*'))
+                if path.is_file()
+            )
+        except OSError as exc:
+            raise PipelineError(
+                f'cannot read the skills of agent {agent.name!r}: {exc}'
+            ) from exc
+    digest = hashlib.sha256()
+    for name, data in files:
+        for part in (name.encode(), data):
+            digest.update(len(part).to_bytes(8, 'big'))
+            digest.update(part)
+    return digest.hexdigest()
