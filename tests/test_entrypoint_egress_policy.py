@@ -18,6 +18,7 @@ from unittest import mock
 from sbx_omnigent import egress
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW
 from sbx_omnigent.entrypoint import _build_sbx_config
+from tests.support.vm_host import pretend_host_memory
 
 _SERVER_URL = 'http://host.docker.internal:6767'
 
@@ -26,6 +27,7 @@ class TestTheServerPublishesItsAllowlist(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp(prefix='entry-egress-')
         self.root = os.path.join(self.tmp, 'wt')
+        pretend_host_memory(self)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)

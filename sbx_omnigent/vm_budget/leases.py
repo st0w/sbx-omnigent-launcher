@@ -1,0 +1,167 @@
+"""
+The leases in the budget's folder: one per VM, held or on its way.
+
+A lease charges one VM's memory against the budget. It is one of:
+
+- a **claim**: room a runner set aside for an agent session it is about
+  to ask the server for. It names the worktree the session mounts, not
+  a sandbox, since the server names the sandbox. Claims for one
+  worktree are interchangeable: a review stage's reviewers all mount
+  the same worktree read-only, and any of their VMs may take any of
+  their claims.
+- a **VM** being created: a sandbox name whose ``sbx create`` has not
+  returned yet.
+- a **VM** created.
+
+What has ended is found, not reported: a claim ends with its process,
+a created VM ends when sbx no longer lists it, and one being created
+ends when neither holds. No process has to clean up after itself, so a
+crash frees what the crashed process held.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import tempfile
+from collections.abc import Callable
+from typing import Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+)
+
+from sbx_omnigent.vm_budget.owner import Owner
+from sbx_omnigent.vm_budget.record import BudgetError, read_regular
+
+#: A lease's file name: its kind and a name safe in a path.
+_FILE = re.compile(r'(claim|vm)-([A-Za-z0-9][A-Za-z0-9_.-]{0,127})\.json')
+
+#: A sandbox name a lease can carry in its file name.
+_SANDBOX = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
+
+
+class Lease(BaseModel):
+    """
+    One VM's charge against the budget.
+
+    :param version: The lease's format; bumped when its shape changes.
+    :param memory: Bytes charged.
+    :param owner: The process that took it.
+    :param sandbox: The VM's sandbox name; ``None`` for a claim.
+    :param worktree: The worktree its session mounts, when known.
+    :param created: Whether ``sbx create`` returned for its sandbox.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    version: Literal[1] = 1
+    memory: StrictInt = Field(gt=0)
+    owner: Owner
+    sandbox: StrictStr | None = None
+    worktree: StrictStr | None = None
+    created: StrictBool = False
+
+
+def live(
+    lease: Lease, listed: frozenset[str], alive: Callable[[Owner], bool]
+) -> bool:
+    """
+    Whether a lease still holds memory.
+
+    :param lease: The lease.
+    :param listed: The sandboxes sbx lists.
+    :param alive: Whether a process still runs.
+    :returns: Whether it must still be charged.
+    """
+    if lease.sandbox is None:
+        return alive(lease.owner)
+    if lease.sandbox in listed:
+        return True
+    return not lease.created and alive(lease.owner)
+
+
+def vm_file(sandbox: str) -> str:
+    """
+    The file name of a VM's lease.
+
+    :param sandbox: The sandbox name.
+    :returns: Its lease's file name.
+    :raises BudgetError: If the name cannot be a file name.
+    """
+    if not _SANDBOX.fullmatch(sandbox):
+        raise BudgetError(f'sandbox name {sandbox!r} cannot be leased')
+    return f'vm-{sandbox}.json'
+
+
+def claim_file() -> str:
+    """:returns: A new claim's file name, unique to it."""
+    return f'claim-{secrets.token_hex(8)}.json'
+
+
+def read_all(folder: str) -> dict[str, Lease]:
+    """
+    Every lease in the folder.
+
+    :param folder: The budget's folder.
+    :returns: Each lease by its file name.
+    :raises BudgetError: If a lease cannot be read. It is never
+        skipped: a lease left out would let a VM start the host has
+        no room for.
+    """
+    leases: dict[str, Lease] = {}
+    for entry in os.scandir(folder):
+        if not _FILE.fullmatch(entry.name):
+            continue
+        path = os.path.join(folder, entry.name)
+        try:
+            leases[entry.name] = Lease.model_validate_json(
+                read_regular(path)
+            )
+        except FileNotFoundError:
+            continue  # ended between the listing and the read
+        except ValueError as exc:
+            raise BudgetError(
+                f'{path} is not a lease this launcher can read. Remove '
+                f'it once no VM it names is running.'
+            ) from exc
+    return leases
+
+
+def write(folder: str, name: str, lease: Lease) -> None:
+    """
+    Write a lease, replacing any of that name.
+
+    :param folder: The budget's folder.
+    :param name: Its file name.
+    :param lease: The lease.
+    :raises OSError: If it cannot be written.
+    """
+    fd, staged = tempfile.mkstemp(dir=folder, prefix='.staged-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            fh.write(lease.model_dump_json())
+        os.replace(staged, os.path.join(folder, name))
+    except BaseException:
+        if os.path.exists(staged):
+            os.unlink(staged)
+        raise
+
+
+def remove(folder: str, name: str) -> None:
+    """
+    Remove a lease, if it is still there.
+
+    :param folder: The budget's folder.
+    :param name: Its file name.
+    """
+    try:
+        os.unlink(os.path.join(folder, name))
+    except FileNotFoundError:
+        pass

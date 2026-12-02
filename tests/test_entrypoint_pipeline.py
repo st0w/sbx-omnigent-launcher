@@ -16,6 +16,7 @@ from unittest import mock
 
 from sbx_omnigent import entrypoint as E
 from sbx_omnigent import server_pipeline as SP
+from tests.support.vm_host import pretend_host_memory
 
 
 class TestExtractPipelineFlag(unittest.TestCase):
@@ -65,6 +66,7 @@ class TestTheRetiredFlag(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='ep-flag-'))
         self.addCleanup(shutil.rmtree, self.root, True)
+        pretend_host_memory(self)
 
     def start(self, *argv: str) -> tuple[mock.Mock, str]:
         stderr = io.StringIO()

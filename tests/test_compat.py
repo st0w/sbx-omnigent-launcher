@@ -22,7 +22,7 @@ from omnigent.models import model_override
 from omnigent.onboarding.sandboxes.base import ExecModelHostLauncher
 from omnigent.util import reasoning_effort
 
-from sbx_omnigent import _compat, launcher
+from sbx_omnigent import _compat, repo_request
 
 
 class TestResolvesAgainstInstalledOmnigent(unittest.TestCase):
@@ -174,10 +174,10 @@ class TestStartHostShapeProbe(unittest.TestCase):
             'repos'
             in inspect.signature(ExecModelHostLauncher.start_host).parameters
         )
-        self.assertEqual(launcher.base_start_host_takes_repos(), expected)
+        self.assertEqual(repo_request.base_start_host_takes_repos(), expected)
 
     def test_probe_is_a_bool(self) -> None:
-        self.assertIsInstance(launcher.base_start_host_takes_repos(), bool)
+        self.assertIsInstance(repo_request.base_start_host_takes_repos(), bool)
 
 
 class TestRepoWorkspace(unittest.TestCase):

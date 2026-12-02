@@ -274,7 +274,8 @@ class TestStartHostDispatch(unittest.TestCase):
         ):
             ws = self._run(repo_url=_sentinel(self.swarm), repo_branch='rw')
         cs.assert_called_once_with(
-            'box', [self.real], image=self.launcher._image
+            'box', [self.real], image=self.launcher._image,
+            worktree=self.real,
         )
         lh.assert_called_once()
         self.assertEqual(ws, self.real)
@@ -291,7 +292,7 @@ class TestStartHostDispatch(unittest.TestCase):
             ws = self._run(repo_url=_sentinel(self.swarm), repo_branch='ro')
         cs.assert_called_once_with(
             'box', ['/scratch', f'{self.real}:ro'],
-            image=self.launcher._image,
+            image=self.launcher._image, worktree=self.real,
         )
         self.assertEqual(ws, self.real)
 
@@ -347,7 +348,7 @@ class TestStartHostDispatch(unittest.TestCase):
             )
         cs.assert_called_once_with(
             'box', ['/scratch', f'{self.real}:ro'],
-            image=self.launcher._image,
+            image=self.launcher._image, worktree=self.real,
         )
 
     def test_without_a_model_nothing_is_put_in_the_slot(self) -> None:
@@ -713,7 +714,8 @@ class TestStartHostRepoSequenceShape(unittest.TestCase):
         ):
             ws = self._run(repos=(repo,))
         cs.assert_called_once_with(
-            'box', [self.real], image=self.launcher._image
+            'box', [self.real], image=self.launcher._image,
+            worktree=self.real,
         )
         lh.assert_called_once()
         self.assertEqual(ws, self.real)
@@ -731,7 +733,7 @@ class TestStartHostRepoSequenceShape(unittest.TestCase):
             ws = self._run(repos=(repo,))
         cs.assert_called_once_with(
             'box', ['/scratch', f'{self.real}:ro'],
-            image=self.launcher._image,
+            image=self.launcher._image, worktree=self.real,
         )
         self.assertEqual(ws, self.real)
 
@@ -828,7 +830,7 @@ class TestDelegationBindsToUpstreamSignature(unittest.TestCase):
                 launcher, '_make_scratch', return_value='/scratch'
             ),
             mock.patch(
-                'sbx_omnigent.launcher.base_start_host_takes_repos',
+                'sbx_omnigent.repo_request.base_start_host_takes_repos',
                 return_value=True,
             ),
             mock.patch(
@@ -898,7 +900,7 @@ class TestBaseDelegationShape(unittest.TestCase):
                 self.launcher, '_make_scratch', return_value='/scratch'
             ),
             mock.patch(
-                'sbx_omnigent.launcher.base_start_host_takes_repos',
+                'sbx_omnigent.repo_request.base_start_host_takes_repos',
                 return_value=takes_repos,
             ),
             mock.patch(

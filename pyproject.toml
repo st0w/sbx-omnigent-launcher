@@ -69,6 +69,7 @@ packages = [
     "sbx_omnigent.runner.records",
     "sbx_omnigent.runner.render",
     "sbx_omnigent.runner.stages",
+    "sbx_omnigent.vm_budget",
 ]
 
 [tool.setuptools.package-data]
