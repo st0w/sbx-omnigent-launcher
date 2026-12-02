@@ -47,7 +47,7 @@ from omnigent.server.managed_hosts import (
     _parse_host_config,
 )
 
-from sbx_omnigent import agy, claude, egress, image
+from sbx_omnigent import agy, claude, egress
 from sbx_omnigent._compat import load_agy_bridge
 from sbx_omnigent.defaults import (
     DEFAULT_EGRESS_ALLOW,
@@ -56,10 +56,8 @@ from sbx_omnigent.defaults import (
 )
 from sbx_omnigent.launcher import DEFAULT_PROVISION_STAGGER_S, SbxLauncher
 from sbx_omnigent.server_pipeline import (
-    ensure_pipeline_image,
     extract_pipeline_flag,
-    pipeline_agent_image,
-    register_pipeline_agents,
+    warn_retired_pipeline_flag,
 )
 
 #: sbx sandboxes persist (create/stop with no platform lifetime cap),
@@ -661,24 +659,6 @@ def _watch_first_refresh(
 _AGY_HARVESTER = _ServerHarvester()
 
 
-def _publish_agent_image(worktree_root: str, agent_image: str) -> None:
-    """
-    Publish the image agents boot, for the pipeline runner to check.
-
-    :param worktree_root: ``sbx.worktree_root``.
-    :param agent_image: The image every agent sandbox boots.
-    :raises ValueError: If it cannot be written, which fails startup:
-        a runner that cannot read it refuses to run a pipeline image.
-    """
-    try:
-        image.publish_agent_image(worktree_root, agent_image)
-    except OSError as exc:
-        raise ValueError(
-            f'could not publish the agent image to '
-            f"'sandbox.sbx.worktree_root' ({worktree_root}): {exc}"
-        ) from exc
-
-
 def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
     """
     Build a :class:`ManagedSandboxConfig` for ``provider: sbx``.
@@ -709,7 +689,6 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
         raise ValueError(
             "server config 'sandbox.sbx.image' must be a non-empty string"
         )
-    agent_image = pipeline_agent_image(configured_image)
 
     profile = sbx.get('profile')
     if profile is not None and not isinstance(profile, str):
@@ -755,15 +734,13 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
 
     host_config = _parse_host_config(raw)
     warn_on_inert_providers(host_config)
-    ensure_pipeline_image(egress_allow, worktree_root)
     _AGY_HARVESTER.ensure(agy_enabled)
     if worktree_root is not None:
         _publish_egress_policy(worktree_root, egress_allow)
-        _publish_agent_image(worktree_root, agent_image)
 
     def factory() -> SbxLauncher:
         return SbxLauncher(
-            image=agent_image,
+            image=configured_image,
             profile=profile,
             cpus=cpus,
             memory=memory,
@@ -980,10 +957,10 @@ def main() -> None:
     behaves exactly like ``omni server ...`` with ``provider: sbx``
     available and the swarm agents auto-registered.
 
-    An optional ``--pipeline PATH`` (server only) materializes +
-    registers a declarative pipeline's agents before startup, then is
-    stripped so the stock CLI never sees it. All setup runs before
-    ``cli()`` so the server picks it up at app creation.
+    The retired ``--pipeline PATH`` is stripped, with a warning, so the
+    stock CLI never sees it (see :mod:`sbx_omnigent.server_pipeline`).
+    All setup runs before ``cli()`` so the server picks it up at app
+    creation.
 
     When starting the server, also advise (never change) on any broad
     global sbx allow rules that would undermine per-VM allowlists.
@@ -992,11 +969,7 @@ def main() -> None:
     register_bundled_agents()
     argv, pipeline_path = extract_pipeline_flag(sys.argv[1:])
     if pipeline_path is not None:
-        if 'server' not in argv:
-            raise SystemExit('--pipeline is only valid with `server`')
-        register_pipeline_agents(
-            pipeline_path, register_dirs=_append_builtin_agent_dirs
-        )
+        warn_retired_pipeline_flag(pipeline_path)
     sys.argv = [sys.argv[0], *argv]
     if 'server' in sys.argv[1:]:
         warn_on_global_allow_rules()

@@ -25,7 +25,6 @@ import os
 import secrets
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import IO
 
@@ -46,104 +45,14 @@ _NAME_MAX = 56
 #: How much of a failed setup's output the error carries.
 _OUTPUT_TAIL = 6000
 
-#: Where the server publishes the image its agents boot, in its
-#: ``sbx.worktree_root``, for the runner to compare with its own.
-AGENT_IMAGE_FILE = '.sbx-omnigent-image.json'
-
-#: Bumped when the file's shape changes.
-_AGENT_IMAGE_VERSION = 1
-
-#: Held, exclusively, by whichever process is building the image: the
-#: server or a runner. The other waits on it rather than building twice,
-#: and a session booting the image waits on it rather than failing.
+#: Held, exclusively, by whichever runner is building the image.
+#: Another runner of the same pipeline waits on it rather than building
+#: the image twice.
 BUILD_LOCK_FILE = '.sbx-omnigent-image.lock'
-
-#: Why the last build failed, so a waiting session can say so.
-BUILD_FAILURE_FILE = '.sbx-omnigent-image-failure.json'
-
-#: What every pipeline image's name starts with (see
-#: :func:`sbx_omnigent.pipeline.image_spec.image_tag`).
-_PIPELINE_IMAGE_PREFIX = 'localhost/omni-sbx-'
-
-#: How long a session waits for a build in progress: the setup's
-#: default timeout plus the save.
-WAIT_TIMEOUT_S = 3600.0 + SAVE_TIMEOUT_S
 
 
 class ImageError(Exception):
     """The pipeline image could not be checked for or built."""
-
-
-def publish_agent_image(worktree_root: str, agent_image: str) -> None:
-    """
-    Write the image the server's agents boot, for the runner to read.
-
-    The runner builds the pipeline image, and the server boots agents
-    from whatever it was started with; they are separate processes. A
-    pipeline whose recipe changed after the server started would
-    otherwise run its agents on the old image and its gate on the new
-    one. Written to a temporary file and renamed into place, so a
-    runner never reads it half-written. Readable by the owner only.
-
-    :param worktree_root: The server's ``sbx.worktree_root``; created
-        if it does not exist yet.
-    :param agent_image: The image every agent sandbox boots.
-    :raises OSError: If the file cannot be written.
-    """
-    os.makedirs(worktree_root, exist_ok=True)
-    fd, staged = tempfile.mkstemp(
-        dir=worktree_root, prefix=f'{AGENT_IMAGE_FILE}.'
-    )
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-            json.dump(
-                {
-                    'version': _AGENT_IMAGE_VERSION,
-                    'agent_image': agent_image,
-                },
-                fh,
-            )
-        os.replace(staged, os.path.join(worktree_root, AGENT_IMAGE_FILE))
-    except BaseException:
-        if os.path.exists(staged):
-            os.unlink(staged)
-        raise
-
-
-def read_agent_image(worktree_root: str) -> str:
-    """
-    Read the image the server said its agents boot.
-
-    :param worktree_root: The runner's ``--worktree-root``.
-    :returns: The image reference.
-    :raises ImageError: If the file is missing or malformed.
-    """
-    path = os.path.join(worktree_root, AGENT_IMAGE_FILE)
-    try:
-        with open(path, encoding='utf-8') as fh:
-            raw = json.load(fh)
-    except FileNotFoundError:
-        raise ImageError(
-            f'the server has not published the image its agents boot to '
-            f'{path}. Restart the server (omni-sbx server --pipeline '
-            f"<this pipeline file>) so it writes one, and check that "
-            f"'sandbox.sbx.worktree_root' in its config is the same "
-            f'directory as --worktree-root.'
-        ) from None
-    except (OSError, ValueError) as exc:
-        raise ImageError(f'cannot read {path}: {exc}') from exc
-    agent_image = raw.get('agent_image') if isinstance(raw, dict) else None
-    if (
-        not isinstance(raw, dict)
-        or raw.get('version') != _AGENT_IMAGE_VERSION
-        or not isinstance(agent_image, str)
-        or not agent_image
-    ):
-        raise ImageError(
-            f'{path} is not an agent image this runner can read; restart '
-            f'the server so it writes a current one.'
-        )
-    return agent_image
 
 
 def try_build_lock(worktree_root: str) -> IO[str] | None:
@@ -174,17 +83,6 @@ def acquire_build_lock(worktree_root: str) -> IO[str]:
     handle = _open_lock(worktree_root)
     fcntl.flock(handle, fcntl.LOCK_EX)
     return handle
-
-
-def is_pipeline_image(ref: str) -> bool:
-    """
-    Whether *ref* names a pipeline image this module builds.
-
-    :param ref: A template reference.
-    :returns: ``True`` for
-        ``localhost/omni-sbx-<pipeline>:<fingerprint>``.
-    """
-    return ref.startswith(_PIPELINE_IMAGE_PREFIX)
 
 
 def release_build_lock(handle: IO[str]) -> None:
@@ -221,15 +119,13 @@ def ensure_image(
     Build *tag* unless it exists, one builder at a time.
 
     Waits for the build lock (or uses *held*, already taken), then
-    checks again: whoever held it may have just built the image. A
-    failed build is recorded for :func:`wait_for_image` to report, and a
-    successful one clears that record.
+    checks again: whoever held it may have just built the image.
 
     :param tag: The template name.
     :param spec: The pipeline's ``image:`` block.
     :param name: The build sandbox's name, from :func:`build_box_name`.
     :param egress: Hosts the build may reach.
-    :param worktree_root: Where the lock and failure record live.
+    :param worktree_root: Where the lock lives.
     :param held: The lock, when the caller already holds it; released
         here either way.
     :returns: ``True`` when this call built it, ``False`` when it was
@@ -239,89 +135,11 @@ def ensure_image(
     handle = held if held is not None else acquire_build_lock(worktree_root)
     try:
         if image_built(tag):
-            _clear_failure(worktree_root)
             return False
-        try:
-            build_image(tag=tag, spec=spec, name=name, egress=egress)
-        except ImageError as exc:
-            _record_failure(worktree_root, tag, str(exc))
-            raise
-        _clear_failure(worktree_root)
+        build_image(tag=tag, spec=spec, name=name, egress=egress)
         return True
     finally:
         release_build_lock(handle)
-
-
-def wait_for_image(
-    tag: str,
-    worktree_root: str,
-    *,
-    timeout_s: float,
-    poll_s: float = 5.0,
-) -> None:
-    """
-    Return once *tag* exists, waiting out a build in progress.
-
-    :param tag: The template a session is about to boot.
-    :param worktree_root: Where the lock and failure record live.
-    :param timeout_s: How long to wait for a build in progress.
-    :param poll_s: Seconds between looks at the lock.
-    :raises ImageError: If the build failed, no build is running and
-        the image is missing, or the build is still running at
-        *timeout_s*.
-    """
-    deadline = time.monotonic() + timeout_s
-    while True:
-        if image_built(tag):
-            return
-        handle = try_build_lock(worktree_root)
-        if handle is not None:
-            release_build_lock(handle)
-            if image_built(tag):
-                return
-            failure = _read_failure(worktree_root, tag)
-            if failure is not None:
-                raise ImageError(
-                    f'the pipeline image {tag} failed to build: {failure}'
-                )
-            raise ImageError(
-                f'the pipeline image {tag} is not built, and nothing is '
-                f'building it. Restart the server (omni-sbx server '
-                f'--pipeline <file>) so it builds it.'
-            )
-        if time.monotonic() >= deadline:
-            raise ImageError(
-                f'the pipeline image {tag} is still building after '
-                f'{timeout_s:.0f}s.'
-            )
-        time.sleep(poll_s)
-
-
-def _record_failure(worktree_root: str, tag: str, reason: str) -> None:
-    path = os.path.join(worktree_root, BUILD_FAILURE_FILE)
-    with open(path, 'w', encoding='utf-8') as fh:
-        json.dump({'tag': tag, 'reason': reason}, fh)
-
-
-def _clear_failure(worktree_root: str) -> None:
-    try:
-        os.unlink(os.path.join(worktree_root, BUILD_FAILURE_FILE))
-    except FileNotFoundError:
-        pass
-
-
-def _read_failure(worktree_root: str, tag: str) -> str | None:
-    try:
-        with open(
-            os.path.join(worktree_root, BUILD_FAILURE_FILE), encoding='utf-8'
-        ) as fh:
-            raw = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, dict) or raw.get('tag') != tag:
-        return None
-    reason = raw.get('reason')
-    return reason if isinstance(reason, str) else None
 
 
 def build_box_name(pipeline_name: str) -> str:

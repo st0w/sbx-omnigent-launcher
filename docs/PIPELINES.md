@@ -6,7 +6,7 @@ one command. No coordinator chat, no agent ids to copy, no long CLI kickoff.
 It's the Polly-style "define it in YAML, run it" experience for sbx swarms.
 
 ```
-omni-sbx server -c config.yaml --pipeline pipeline.yaml   # registers the agents
+omni-sbx server -c config.yaml                            # once; serves every pipeline
 python -m sbx_omnigent.runner -c pipeline.yaml \          # fires the run
   --canonical-root /srv/swarm/canonical \
   --worktree-root  /srv/swarm/worktrees
@@ -26,34 +26,30 @@ two competing coders, judged and merged).
 
 ## Why two commands
 
-- **`omni-sbx server --pipeline pipeline.yaml`**: at startup, the server reads
-  the file for its `image:`. Every agent VM it launches boots that image, and it
-  builds the image when it is missing. It also registers the file's agents as
-  `pl-<pipeline>-<agent>`, which runs no longer use. The server stays up.
+- **`omni-sbx server`**: the Omnigent server with the sbx provider. One server
+  serves every pipeline, side by side; it needs no pipeline file.
 - **The runner** (`python -m sbx_omnigent.runner` / `omni-sbx-pipeline`):
-  installs the pipeline's agents, provisions the worktrees and microVMs, drives
-  the DAG to completion, and publishes.
+  installs the pipeline's agents, builds its image when missing, provisions the
+  worktrees and microVMs, drives the DAG to completion, and publishes.
 
 **The runner installs the agents at the start of every run,** through
 Omnigent's `POST /v1/agents`, as the account it signed in as. Each is installed
 under `pipeline-<pipeline>-<agent>`, from the file as it is then: its prompt
 with the pipeline `context` added, its harness and its skills. Reinstalling
 replaces an agent's bundle, and a session already running keeps the one it
-started with. The `pipeline-` prefix is not the server's `pl-`: Omnigent keeps
-every agent a server registered, and refuses to install one under a server
-agent's name. The server's agent store must keep user agents, or the first
-install is refused, saying so.
+started with. The `pipeline-` prefix is not `pl-`: a server started with the
+retired `--pipeline` flag registered `pl-<pipeline>-<agent>` agents, Omnigent
+keeps them, and it refuses to install an agent under a server agent's name. The
+server's agent store must keep user agents, or the first install is refused,
+saying so.
 
-Same file to both. The server reads it once, when it starts; the runner reads it
-at the start of every run.
+**The runner records the run's image in the run's folder** (`image.json`,
+beside `state.json`, out of every VM's reach), and each of the run's agent VMs
+boots it. So every setting reaches the next run or resume, with no server
+restart, `image:` included.
 
-- **Needs a server restart:** anything in `image:`, and the pipeline `name`,
-  which names the image. A run whose image differs from the server's is refused
-  before anything is built (see "A prebuilt toolchain image").
-- **Read by each run, no restart:** everything else, agents included: their
-  prompts, templates, skills, harnesses, models and efforts, adding or removing
-  one, and `context` / `context_file`; the brief (`task`, `acceptance`,
-  `subtasks`), the `setup` prose, `stages`, `verify` and `egress`.
+**`--pipeline` is retired.** The server ignores it, with a warning, so a server
+command that still passes it keeps working; remove it from the command.
 
 ## Anatomy of a pipeline.yaml
 
@@ -1307,8 +1303,8 @@ setup. Nothing is downloaded. Inside the VM the plugin is
 A plugin that isn't installed on the host, is installed outside
 `~/.claude/plugins/`, or holds a symlink is refused, by name, when the image is
 named. Each plugin's version and files are part of the image's fingerprint, so
-updating a plugin on the host builds a new image; restart the server so it uses
-it. Claude Code's `.in_use` markers are left out, so a running session doesn't
+updating a plugin on the host builds a new image, which the next run uses.
+Claude Code's `.in_use` markers are left out, so a running session doesn't
 change the image.
 
 **What goes where.** `image.setup` is everything that doesn't depend on the
@@ -1329,33 +1325,31 @@ not, it's built: a sandbox is created from `from` with nothing mounted, given th
 per-VM network allowlist, runs `setup` under `set -e`, and is then stopped and
 saved as the template. The sandbox is removed whether or not the build succeeds.
 
-**Who builds it, and who waits.** A server started with `--pipeline` starts the
-build in the background, and is usable straight away. Every agent VM boots the
-image, so a session launched before the build finishes waits for it, then boots.
-A message sent to such a session gives up after about four minutes, so resend it
-once the build is done. A runner that finds the image missing waits for a build
-already in progress rather than starting a second one; with no build running, it
-builds the image itself. One build at a time is enforced by
-`.sbx-omnigent-image.lock` in `sbx.worktree_root`. A failed build is printed by
-whichever process ran it, the server keeps running, and a session or run waiting
-for it fails with the end of the setup's output. Stopping the server during a
-build abandons it, and the next start builds again; remove the leftover
-`image-build-*` sandbox with `sbx rm`. Changing `from` or `setup` names a new image, so the next run
-builds again. `cpus`, `memory` and `timeout` affect only the build, so changing
-them doesn't.
+**Who builds it, and who waits.** The runner builds a missing image before the
+run's first turn. A runner that finds a build already in progress (another run
+of the same pipeline) waits for it rather than starting a second one. One build
+at a time is enforced by `.sbx-omnigent-image.lock` in `sbx.worktree_root`. A
+failed build stops the run with the end of the setup's output. Stopping the
+runner during a build abandons it, and the next run builds again; remove the
+leftover `image-build-*` sandbox with `sbx rm`. Changing `from` or `setup` names
+a new image, so the next run builds again. `cpus`, `memory` and `timeout` affect
+only the build, so changing them doesn't.
 
 The first build costs the setup's own time plus saving the template: a spike
 saved a 3 GB sandbox in about 2½ minutes. Nothing about the image depends on
 the branch, so a campaign builds it at most once.
 
-**The server must use the same image.** The server boots agents and the runner
-builds the image, and they are separate processes. Start the server with
-`--pipeline` pointing at the same file, and its agents boot the pipeline's image
-(with `--pull never`, since the template exists only on this machine). At
-start-up the server publishes the image its agents boot to
-`.sbx-omnigent-image.json` at the top of `sbx.worktree_root`. The runner
-refuses to start if that file is missing or names another image. That happens
-when `image:` changed after the server started: restart the server.
+**Each run's VMs boot its own image.** Once the image exists, the runner records
+it in the run's folder as `image.json`, beside `state.json`, each time it starts
+or resumes the run. The launcher reads it for every session whose worktree is
+one of that run's nodes and boots that image (with `--pull never`, since the
+template exists only on this machine). VMs mount only their own node, so none
+can reach the record. The launcher accepts only a local pipeline image
+(`localhost/omni-sbx-<name>:<fingerprint>`): a record naming anything else, a
+link, or a record it cannot read fails the launch before any VM is created. A
+session with no record (a coordinator swarm) or a record of no image boots
+`sandbox.sbx.image`. Runs of different pipelines therefore boot their own
+images on one server.
 
 `from` must carry the Omnigent host your server expects, so it should be the
 image `sandbox.sbx.image` names. The server prints a note at start-up when they

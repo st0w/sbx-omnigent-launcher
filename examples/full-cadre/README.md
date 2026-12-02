@@ -101,7 +101,7 @@ downstream runs until you do (up to 1 hour). While you plan, the writer VMs
 
 ```bash
 # 1. Start the server WITH the pipeline (registers all 8 agents).
-omni-sbx server -c <your-config.yaml> --pipeline examples/full-cadre/pipeline.yaml
+omni-sbx server -c <your-config.yaml>
 
 # 2. Fire the run. `omni-sbx-pipeline` is the console script; the module form
 #    below always works even if the script isn't on your PATH yet.

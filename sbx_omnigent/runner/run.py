@@ -40,7 +40,8 @@ from pathlib import Path
 
 import click
 
-from sbx_omnigent import agy, disk_metrics, orphans
+from sbx_omnigent import agy, disk_metrics, orphans, run_image
+from sbx_omnigent.pipeline.image_spec import image_tag
 from sbx_omnigent.pipeline.model import (
     PipelineConfig,
     PipelineStage,
@@ -466,6 +467,16 @@ class PipelineRunner:
             if not self._resume:
                 self._wt.create_run(
                     self._run_id, self._config.repo, reuse=False
+                )
+            # Before any session: each VM boots the image recorded here.
+            if not self._wt.write_run_artifact(
+                self._run_id,
+                run_image.RECORD,
+                run_image.render(image_tag(self._config)),
+            ):
+                raise PipelineRunError(
+                    "could not record the run's image in its folder, so "
+                    'its agent VMs could not boot it'
                 )
             result = (
                 self._drive_to_completion()
