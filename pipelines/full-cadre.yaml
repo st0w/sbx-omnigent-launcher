@@ -1,0 +1,314 @@
+# A shared base for the full-cadre pipeline: its agents, its stages, and the
+# image every agent VM and the gate boot from. A project's own pipeline file
+# extends this one and adds what is that project's: its repo, brief,
+# toolchain, gate and hosts. See "A shared base: `extends:`" in
+# docs/PIPELINES.md.
+#
+# This is a LIVE configuration, not an example: projects extend it from the
+# deployed launcher, so a change here changes their next run. A project file
+# may not override anything here, and this file may not hold a project's
+# settings; the launcher refuses either when it loads. Check it with:
+#   omni-sbx-validate --tier base pipelines/full-cadre.yaml
+#
+# Planning with a plan check + TDD + a two-model contract check + two COMPETING
+# coders (Claude vs Codex), each vetted by a security + bug reviewer consensus
+# gate; a judge picks the winner, a refactor agent polishes it, a bug review
+# and a claude-security scan vet the refactor, and triage files what is left.
+#
+#   plan ─▶ tests ─▶ checks ─┬─▶ impl-a (Claude) ─▶ review-a [sec+bugs] ─┐
+#  (Claude) (Claude) (Claude  └─▶ impl-b (Codex)  ─▶ review-b [sec+bugs] ─┴─▶ pick ─▶ refactor ─▶ review-r ─▶ scan ─▶ triage ─▶ publish
+#  [plan-   + Codex)            each review loops findings back to its OWN impl on a block  (Gemini)  (winner)   [bugs]  (claude-security)
+#   check,
+#   Codex]
+#
+# `plan-check` runs INSIDE the plan stage's approval: when you reply APPROVED,
+# it runs a command for each claim the plan makes about existing code, before
+# the plan is final. A false claim, or two sections that contradict each
+# other, goes back into your planning session and approval reopens. The cards
+# in the session say what to reply: APPROVED re-checks, APPROVED AS IS accepts
+# without another check.
+#
+# `checks` reads the frozen suite beside the brief and the plan before either
+# coder starts. A contract no implementation could meet (two tests that cannot
+# both pass, a test that contradicts the brief, a brief that contradicts
+# itself) stops the module there, before two implement stages are spent on it.
+# Weaker problems go to the findings ledger and the run continues.
+#
+# ... -> review-r -> scan -> triage -> publish. `scan` runs the
+# claude-security plugin over the module's changes once the bug review of the
+# refactor passes; a Critical or High finding goes back to `refactor`, then
+# review-r and the scan run again. Each round's report, and a summary of what
+# became of every finding, are committed beside the plan in
+# docs/plans/<name>-<module>-security/. `triage` reads every non-blocking
+# finding the reviewers raised, against the code that is about to ship, and
+# says which are still true. Only those become issues; the rest collapse into
+# one summary carrying the reason for each. It answers an earlier module
+# whose 19 filed findings held 2 real defects; the other 17 cost a human an
+# afternoon to disprove one at a time.
+#
+# Up to ~12 microVMs (plan + tests + 2 impls + 4 impl-reviewers + judge +
+# refactor + 1 refactor-reviewer). The two checkers, `scan` and `triage` add
+# seats but not concurrent guests: the checkers are freed before any writer
+# starts, `scan` holds one VM only while it scans and frees it after each
+# round, and `triage` runs last, by which point every reviewer and the judge
+# have been freed, so the peak is unchanged.
+#
+# One Antigravity (agy) agent: the judge, because Gemini is the only family
+# that is not also a candidate, and a judge drawn from a candidate's family
+# scores that candidate higher. It runs Gemini 4 Argon, which is why
+# agy_enabled, agy_update and agy_gcp_project must stay in your server
+# config.
+
+version: 1
+turn_timeout: 7200
+publish:                        # ship the refactored winner (not the raw impl);
+  branch: refactor              # each project file turns publishing on (mode:)
+
+# The toolchain, built ONCE into a local sbx template that every agent VM and
+# the gate boot from (launcher docs: "A prebuilt toolchain image"). This file
+# names what every project's image starts from; each project file adds the
+# `setup` that installs its own toolchain. The runner builds the image at the
+# first start after `from` or a project's `setup` changes, and later runs
+# reuse it. `from` must be the server's sandbox.sbx.image.
+image:
+  from: ghcr.io/omnigent-ai/omnigent-host:v0.23.0
+  cpus: 16
+  memory: '16g'
+  # Copied from this host's own install (`claude plugin install` it there
+  # first); nothing is downloaded. Updating it on the host rebuilds the image.
+  claude_plugins:
+    - claude-security@claude-plugins-official
+
+agents:
+  plan:                         # read-only design; interactive (blocks on your APPROVED)
+    # Fable rather than claude-opus-5, and ONLY here. `plan` runs once per
+    # chunk, every later node inherits its output, and you approve it
+    # before anything downstream moves — so a bad turn costs one turn, not
+    # a campaign.
+    #
+    # Fable 5.2 is confirmed: on 2026-11-13 a session pinned to
+    # claude-fable-5-2 launched on it and the API answered as it (Claude
+    # Code's own session log). Before the launcher put a pinned model in
+    # the VM's /model picker, Omnigent dropped any pin the picker did not
+    # list to the default (Sonnet), which is how a Mythos agent once ran
+    # on Sonnet. The runner's read-back now warns ([launch]) when the pane
+    # shows another model. Mythos is the same model as Fable with looser
+    # safeguards, so there is no reason to use it here.
+    template: planner
+    model: claude-fable-5-2
+    effort: xhigh
+  plan_checker:                 # runs a command per plan claim, inside your approval
+    # GPT-6 Astra, not a Claude model: the planner is Claude Fable, and a
+    # checker from the author's own family is the likeliest to share its
+    # misreading of the code (the same reason the judge and `triage` stay
+    # off the candidates' families). Not Gemini: Argon's weekly quota goes
+    # to the judge. Astra is the strongest reasoning model outside Claude
+    # (Artificial Analysis 57); `xhigh` because the launcher caps Codex
+    # efforts there. Once per module, at approval.
+    #
+    # A turn that dies on HTTP 400 "flagged for possible cybersecurity
+    # risk" is Astra's cyber classifier, as on `bugs`; a plan about
+    # credential handling can trip it. Read the pane first.
+    template: plan-checker
+    harness: codex-native
+    model: gpt-6-astra
+    effort: xhigh
+  tdd:                          # writes a FAILING test suite from the plan (tests only)
+    # claude-opus-5-5 at `xhigh`. `tdd` runs once per chunk and its
+    # assertions become FROZEN for every node after it — one module halted
+    # on two of them — so it is the cheapest seat in the pipeline at which to
+    # buy accuracy. Gemini 4 Argon held this seat and was dropped because of
+    # its contract mistakes.
+    #
+    # With Claude writing the suite, `checker_fable` now checks a suite from
+    # its own family. That is accepted; `checker_astra` is still from another
+    # family.
+    template: tdd-writer
+    model: claude-opus-5-5
+    effort: xhigh
+  # The contract checkers. Read-only, once per module, between `tests` and
+  # the coders, and run side by side in one `parallel:` block (see
+  # `checks` under stages). Two models from different families, because
+  # one model's blind spot is often the other's catch. `checker_fable`
+  # shares the suite writer's family (see `tdd`). Verified live on
+  # 2026-10-31: both caught a planted contradiction on their own, and each
+  # ran on the model named here at the effort named here.
+  checker_fable:                # can the frozen suite, brief and plan all be met?
+    # The strongest reasoning seat available. Anthropic's step up from
+    # Opus 5.5 for demanding reasoning; ahead of Opus 5 on Humanity's Last
+    # Exam without tools (60.9% against 56.6%). One turn per module, so
+    # `max` costs little.
+    template: contract-checker
+    model: claude-fable-5-2
+    effort: max
+  checker_astra:
+    # GPT-6 Astra: the strongest Codex model on reasoning (Artificial
+    # Analysis 57; GPT-6.1 Sol 52). `xhigh` because the launcher caps Codex
+    # efforts there; Codex's own `max`/`ultra` are not accepted yet. Live,
+    # Astra also listed the repo's EXISTING tests as "already passing"; the
+    # checker's instructions now say only tests the tests stage added or
+    # changed count.
+    template: contract-checker
+    harness: codex-native
+    model: gpt-6-astra
+    effort: xhigh
+  impl_claude:                  # competing coder A — own isolated branch off the tests
+    template: coder
+    model: claude-opus-5-5
+    effort: high
+  impl_codex:                   # competing coder B — own isolated branch off the tests
+    # gpt-6-astra at `high`. A coder's job inside the VM — apt, the project's
+    # toolchain, a Postgres test cluster, fix-until-green against the coverage floor —
+    # is Terminal-Bench's workload, and that is where Astra's lead over Sol
+    # is largest in independent testing: 59% against 40% (Artificial
+    # Analysis, Terminal-Bench 4.0).
+    #
+    # `high`, not `xhigh`, for both coders. On routine coding `xhigh` takes
+    # much longer and uses many more tokens without a significant gain in
+    # quality, and sometimes does worse. `high` is being tested for the
+    # coders; the complex seats (planning, the checkers, `tdd`, `refactor`)
+    # stay on `xhigh` for now.
+    template: coder
+    harness: codex-native
+    model: gpt-6-astra
+    effort: high
+  sec:                          # security auditor (read-only); ends with VERDICT:
+    template: security-reviewer
+    #model: claude-opus-5
+    #model: claude-fable-5-2
+    model: claude-mythos-5-2
+    effort: high
+  bugs:                         # correctness/bug auditor (read-only); ends with VERDICT:
+    # gpt-6-astra at `high`. Astra's review advantage over Sol is largest
+    # on hard cross-file reviews — 57.1% of labeled bugs caught against
+    # 47.6% (CodeRabbit, 2026-09) — which is the shape of the real defects
+    # earlier modules shipped. `high`, not `medium`: this is the busiest
+    # Codex seat, voting in every round of every review stage, but the cost
+    # is the Codex usage window on a subscription, not money, so the worst
+    # case is waiting for the window to reset (the runner names the limit
+    # when a turn hits one).
+    # Not `xhigh`, which on the busiest seat is the likeliest to run the
+    # window out. Earlier `medium` rested on Terminal-Bench 4.0 (Astra at
+    # medium 49%, Sol at high 21%), which measures terminal work, not review.
+    #
+    # Codex-family on purpose: `sec` stays Claude, so each review panel
+    # keeps one reviewer from each family.
+    #
+    # A turn that dies on HTTP 400 "flagged for possible cybersecurity
+    # risk" is Astra's cyber classifier, not the code under review. Code
+    # that handles credentials can trip it; read the pane first.
+    template: bug-reviewer
+    harness: codex-native
+    model: gpt-6-astra
+    effort: high
+  judge:                        # picks the winning branch to publish; ends with SELECT:
+    template: judge
+    harness: antigravity-native
+    # Gemini 4 Argon. The image's agy (1.1.16) silently serves 3.8 Flash
+    # for it, so this needs `sandbox.sbx.agy_update: true` (and
+    # `agy_gcp_project`) in the server config; confirmed by a pipeline run
+    # on 2026-10-27. Argon has its own weekly quota; the judge runs once
+    # per module. Gemini 4 Carbon, which outscores Argon, is not available
+    # to this project yet: agy 1.4.12 rejects the id (checked 2026-10-31).
+    model: gemini-4-argon-high
+    # agy has NO separate effort knob — the effort IS the model id, which is why
+    # `agy models` lists gemini-3.6-flash-{low,medium,high} as three entries.
+    # A BARE `gemini-3.6-flash` is rejected at launch: agy requires an effort
+    # and Omnigent never passes `--effort`. Do NOT add an `effort:` key here;
+    # it would be validated and then discarded.
+  refactor:                     # cleans up the winner (behavior-preserving; tests stay green)
+    template: refactoring
+    model: claude-opus-5-5
+    effort: xhigh
+  scanner:                      # runs the claude-security plugin for the `scan` stage
+    # The plugin does the scanning: inventory, threat model, research, then a
+    # panel that votes on each candidate finding. This agent only starts it
+    # and waits, so it gets a short prompt of its own rather than the
+    # security-reviewer template, whose job (review, then a VERDICT line) is
+    # not this one. Mythos, like `sec`, as the strongest security model.
+    prompt: |
+      You run the claude-security plugin's scan in this clone of the branch
+      about to ship. Run the command you are given exactly as written, and
+      let it finish. Do not review or change the code yourself, do not edit
+      any file other than what the plugin writes, and do not commit. When the
+      plugin has written its report, reply with one line naming its folder.
+    model: claude-mythos-5-2
+    effort: high
+  triage:                       # checks each non-blocking finding against the shipping code
+    # NOT claude-opus-5, deliberately. `sec` is an opus reviewer and it raised
+    # 18 of one module's 19 filed findings; a verifier from the same family would
+    # largely be marking its own homework. Codex is the other family already
+    # in this pipeline, so this costs no new harness. `high` rather than
+    # `xhigh`: this checks stated claims against files, it designs nothing.
+    #
+    # gpt-6-astra, not gpt-5.6-sol: Codex 0.163.0 (the v0.19.1 image) marks
+    # Sol for upgrade to gpt-6-sol, and a model with a pending upgrade opens
+    # Codex's migration picker at launch unless Omnigent manages to
+    # acknowledge it first. Astra has no upgrade and ran clean on 2026-10-25.
+    template: verifier
+    harness: codex-native
+    model: gpt-6-astra
+    effort: high
+
+stages:
+  - { id: plan,  run: plan }                                    # design (interactive)
+  # Runs INSIDE the plan stage, when you approve, so nothing lists it in
+  # `needs`; by the time the DAG reaches this line it has already run.
+  - { id: plan-check, run: plan_checker, checks: plan, needs: [plan] }
+  - { id: tests, run: tdd, write: true, needs: [plan], tests_only: true }  # ENFORCED: test code only
+  # Both checkers in ONE `parallel:` block, not two top-level stages. The
+  # runner waits for every node in a block before it stops the run, so both
+  # finish: two disputes both reach you (one in the error, one printed as
+  # "also failed"), and a checker that did not dispute still records its
+  # findings. Flat, the first checker's dispute would stop the run before
+  # the second had looked. On --resume only a checker that disputed reruns.
+  - id: checks
+    parallel:
+      - { id: check-fable, run: checker_fable, checks: tests, needs: [tests] }
+      - { id: check-astra, run: checker_astra, checks: tests, needs: [tests] }
+  # Each coder lists BOTH checks in `needs`: that is what makes it wait for
+  # them, and loading refuses a check that no writer waits for.
+  - id: implement                                               # two ISOLATED writers
+    parallel:
+      - { id: impl-a, run: impl_claude, write: true, from: tests, needs: [plan, check-fable, check-astra] }
+      - { id: impl-b, run: impl_codex, write: true, from: tests, needs: [plan, check-fable, check-astra] }
+  # ONE parent with `parallel:`, not two top-level stages. Flat, the runner
+  # executes stages in order, so review-b cannot start until review-a has
+  # settled — and a review-a that exhausts its round cap raises _Blocked and
+  # ends the campaign with impl-b never reviewed at all. The judge is then
+  # picking between a candidate that was vetted and one that was not.
+  - id: review
+    parallel:
+      - id: review-a                                            # vet impl-a
+        run: [sec, bugs]
+        needs: [impl-a]
+        gate: consensus                                         # both must APPROVE
+        on_block: impl-a                                        # a block re-drives impl-a
+      - id: review-b                                            # vet impl-b
+        run: [sec, bugs]
+        needs: [impl-b]
+        gate: consensus
+        on_block: impl-b
+  - { id: pick, run: judge, needs: [impl-a, impl-b], selects: branch }
+  # After the judge: refactor the winner (seeds from the judge's branch), then
+  # a bug review and a security scan before publish.
+  - { id: refactor, run: refactor, write: true, from: pick, needs: [pick] }
+  # Bugs only: the scan below is the security check of what ships.
+  - id: review-r                                                # vet the refactor
+    run: [bugs]
+    needs: [refactor]
+    gate: consensus
+    on_block: refactor                                         # a block re-drives refactor
+  # The claude-security plugin over this module's changes, at medium effort.
+  # Critical or High re-drives `refactor`; review-r then runs again, then the
+  # scan. Medium and Low go to triage like any reviewer finding, filed with a
+  # security-<severity> label.
+  - { id: scan, run: scanner, scans: refactor, needs: [review-r], on_block: refactor, scan_effort: medium }
+  # LAST, and after the scan rather than beside it: a blocking review or scan
+  # re-drives the refactor, which changes the very code a finding would be
+  # checked against. Verifying before that settles would be checking a tree
+  # that never shipped.
+  #
+  # `needs: [scan]` orders it; `from: refactor` seeds it, because review-r
+  # and the scan have no branch of their own to cut from.
+  - { id: triage, run: triage, verifies: findings, from: refactor, needs: [scan] }

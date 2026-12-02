@@ -157,6 +157,8 @@ publish: pr                             # the base names the branch
   mapping (`image:`, `publish:`) merges key by key. Any other value (a list
   such as `stages:`, a string, a number) replaces the base's. A key set to null
   leaves the base's value as it is.
+- **`extends:` names the base relative to the file that writes it,** or by
+  its absolute path.
 - **A relative path resolves against the file that wrote it.** A base agent's
   `prompt_file` or `skills` is read from the base's folder; the project's
   `task_file` from the project's.
@@ -186,6 +188,12 @@ every setting it may not hold:
   `local`) in the project file keeps the base's branch.
 - **A file that extends nothing** is a whole pipeline on its own and may hold
   every setting, as before.
+
+**The launcher ships one base,** `pipelines/full-cadre.yaml`: every role, from
+planning through the security scan. It is a live configuration, not an example:
+a project file that extends it from the deployed launcher runs whatever it says
+on its next start. A project file names it by its full path, such as
+`/path/to/sbx-omnigent-launcher/pipelines/full-cadre.yaml`.
 
 **Checking a file: `omni-sbx-validate`.** It runs the loader's own checks, so it
 refuses exactly what a run would:

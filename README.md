@@ -1180,6 +1180,8 @@ sbx-omnigent-launcher/
 │   ├── per-module/           #   pipeline: full cadre once per module (campaign)
 │   ├── basic/                #   coordinator: coder + one reviewer
 │   └── team/                 #   coordinator: planner + coder + two reviewers
+├── pipelines/                # live shared bases that projects extend (not examples)
+│   └── full-cadre.yaml       #   every role, for a project file to extend
 ├── scripts/                  # stage0 probe helper
 ├── tools/                    # keychain-token.c + build script:
 │                             #   signed keychain reader so the publish
