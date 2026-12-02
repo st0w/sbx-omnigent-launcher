@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -29,6 +29,21 @@ def namespaced_agent_name(pipeline_name: str, agent_name: str) -> str:
     :returns: e.g. ``'pl-mixed-models-build'``.
     """
     return f'pl-{_sanitize(pipeline_name)}-{_sanitize(agent_name)}'
+
+
+def installed_agent_name(pipeline_name: str, agent_name: str) -> str:
+    """
+    The name the runner installs a pipeline role under.
+
+    Not :func:`namespaced_agent_name`'s ``pl-`` prefix: Omnigent keeps
+    every agent a server registered at startup, under that prefix, and
+    refuses to install an agent of its own under a server agent's name.
+
+    :param pipeline_name: Sanitized pipeline name.
+    :param agent_name: Author-facing agent key.
+    :returns: e.g. ``'pipeline-discover-plan'``.
+    """
+    return f'pipeline-{_sanitize(pipeline_name)}-{_sanitize(agent_name)}'
 
 
 def _prompt_with_context(prompt: str, context: str | None) -> str:
@@ -101,19 +116,26 @@ def _bundle_config_yaml(
 
 
 def materialize_agents(
-    config: PipelineConfig, dest_root: str | Path
+    config: PipelineConfig,
+    dest_root: str | Path,
+    *,
+    name_of: Callable[[str, str], str] = namespaced_agent_name,
 ) -> dict[str, str]:
     """
     Write each agent to a namespaced bundle dir under *dest_root*.
 
     Each dir gets a ``config.yaml`` (prompt + harness + os_env); when
     the agent declares ``skills:``, a copied ``skills/`` subtree. The
-    server registers these dirs at startup (Stage 1 wiring), yielding
-    stable ``builtin_agent_id(name)`` ids the runner binds.
+    runner installs these bundles at the start of each run (see
+    :mod:`sbx_omnigent.runner.agents`); a server started with
+    ``--pipeline`` also registers them at startup.
 
     :param config: The parsed pipeline.
     :param dest_root: Directory to write bundle dirs into (created if
         absent). Existing per-agent dirs are replaced.
+    :param name_of: Names each bundle from the pipeline and agent
+        names: :func:`namespaced_agent_name` for the server's startup
+        registration, :func:`installed_agent_name` for the runner's.
     :returns: ``{agent_name: namespaced_spec_name}`` for id resolution.
     :raises PipelineError: On a filesystem error writing a bundle.
     """
@@ -121,7 +143,7 @@ def materialize_agents(
     root.mkdir(parents=True, exist_ok=True)
     mapping: dict[str, str] = {}
     for agent in config.agents.values():
-        spec_name = namespaced_agent_name(config.name, agent.name)
+        spec_name = name_of(config.name, agent.name)
         bundle_dir = root / spec_name
         try:
             if bundle_dir.exists():
@@ -141,63 +163,3 @@ def materialize_agents(
             ) from exc
         mapping[agent.name] = spec_name
     return mapping
-
-
-def bundle_digests(config: PipelineConfig) -> dict[str, str]:
-    """
-    A fingerprint of each agent's bundle, as the server registers it.
-
-    The server registers bundles once, at startup, so a prompt edited
-    after that is not the prompt a run gets. The server publishes these
-    fingerprints when it registers the bundles, and the runner compares
-    them with its own before a run starts. Each covers everything
-    :func:`materialize_agents` writes: the prompt with the pipeline
-    context baked in, the harness, and every file under ``skills:``.
-    Model and effort are not in a bundle (the runner pins them per
-    session), so changing them changes no fingerprint.
-
-    :param config: The parsed pipeline.
-    :returns: ``{agent_name: sha256 hex}``.
-    :raises PipelineError: If a skills file cannot be read.
-    """
-    return {
-        agent.name: _bundle_digest(config, agent)
-        for agent in config.agents.values()
-    }
-
-
-def _bundle_digest(config: PipelineConfig, agent: PipelineAgent) -> str:
-    """
-    One agent's fingerprint: see :func:`bundle_digests`.
-
-    Each file is hashed as its path and its bytes, each preceded by its
-    length, so no two different bundles hash alike.
-
-    :param config: The parsed pipeline.
-    :param agent: The agent.
-    :returns: The sha256 hex digest.
-    :raises PipelineError: If a skills file cannot be read.
-    """
-    spec_name = namespaced_agent_name(config.name, agent.name)
-    files = [(
-        'config.yaml',
-        _bundle_config_yaml(spec_name, agent, config.context).encode(),
-    )]
-    if agent.skills_dir is not None:
-        try:
-            files.extend(
-                (f'skills/{path.relative_to(agent.skills_dir).as_posix()}',
-                 path.read_bytes())
-                for path in sorted(agent.skills_dir.rglob('*'))
-                if path.is_file()
-            )
-        except OSError as exc:
-            raise PipelineError(
-                f'cannot read the skills of agent {agent.name!r}: {exc}'
-            ) from exc
-    digest = hashlib.sha256()
-    for name, data in files:
-        for part in (name.encode(), data):
-            digest.update(len(part).to_bytes(8, 'big'))
-            digest.update(part)
-    return digest.hexdigest()

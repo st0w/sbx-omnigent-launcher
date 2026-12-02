@@ -91,7 +91,9 @@ class TestSessionClient(_WithLogin):
         self, login: LoginHome | None, share_with: str | None = None
     ) -> SwarmSessionClient:
         return server_client.session_client(
-            _SERVER, login=login, share_with=share_with,
+            _SERVER,
+            transport=server_client.server_transport(_SERVER, login=login),
+            share_with=share_with,
             auto_approve=True,
         )
 
@@ -208,21 +210,25 @@ class TestCommand(_WithLogin):
         self.assertIn('--login-home', result.output)
         self.patched['preflight_sbx'].assert_not_called()
 
-    def test_the_login_home_reaches_the_session_client(self) -> None:
-        make_client = mock.Mock(side_effect=click.Abort)
+    def test_the_login_home_reaches_the_sign_in(self) -> None:
+        sign_in = mock.Mock(side_effect=click.Abort)
         self.invoke(
-            '--login-home', str(self.home), session_client=make_client,
+            '--login-home', str(self.home), server_transport=sign_in,
         )
-        login = make_client.call_args.kwargs['login']
+        login = sign_in.call_args.kwargs['login']
         self.assertEqual(login, LoginHome(self.home))
 
-    def test_resume_and_the_run_use_the_one_client(self) -> None:
+    def test_resume_the_run_and_the_install_use_one_connection(
+        self,
+    ) -> None:
         client = mock.Mock(name='client')
         make_client = mock.Mock(return_value=client)
+        transport = mock.Mock(name='transport')
         result = self.invoke(
             '--login-home', str(self.home), '--share-with', 'alice',
             '--resume',
             '--skip-disk-check', '--skip-agy-check',
+            server_transport=mock.Mock(return_value=transport),
             session_client=make_client,
             load_pipeline=mock.Mock(
                 **{'return_value.name': 'p'}
@@ -236,19 +242,24 @@ class TestCommand(_WithLogin):
             preflight_codex_auth=mock.DEFAULT,
             preflight_codex_login=mock.DEFAULT,
             ensure_pipeline_image=mock.DEFAULT,
-            refuse_stale_agents=mock.DEFAULT,
+            AgentInstaller=mock.DEFAULT,
+            install_agents=mock.Mock(return_value={'build': 'ag_b'}),
             _drive=mock.DEFAULT,
             agy=mock.DEFAULT,
         )
         self.assertEqual(result.exit_code, 0, result.output)
         make_client.assert_called_once_with(
-            _SERVER, login=LoginHome(self.home), share_with='alice',
+            _SERVER, transport=transport, share_with='alice',
             auto_approve=True,
         )
         drive = self.patched['_drive'].call_args.kwargs
         reclaim = self.patched['reclaim_for_resume'].call_args.kwargs
         self.assertIs(reclaim['client'], client)
         self.assertIs(drive['client'], client)
+        self.patched['AgentInstaller'].assert_called_once_with(
+            _SERVER, transport
+        )
+        self.assertEqual(drive['agent_ids'], {'build': 'ag_b'})
 
 
 if __name__ == '__main__':

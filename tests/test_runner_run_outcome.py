@@ -221,8 +221,7 @@ class TestTheExitStatus(unittest.TestCase):
             'preflight_codex_auth': mock.Mock(),
             'preflight_codex_login': mock.Mock(),
             'ensure_pipeline_image': mock.Mock(),
-            'refuse_stale_agents': mock.Mock(),
-            'resolve_agent_ids': mock.Mock(return_value={}),
+            'install_agents': mock.Mock(return_value={}),
             'PipelineRunner': mock.Mock(return_value=runner),
             'agy': mock.Mock(),
         }

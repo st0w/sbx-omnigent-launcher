@@ -240,8 +240,8 @@ Prompt customization has **two levels**: per-agent (`prompt`/`skills`, above) an
 **pipeline-wide** — a top-level **`context:`** field is baked into *every* agent's
 system prompt (project facts all roles share: stack, conventions, what not to
 touch). It lives in the stable system-prompt prefix, so it's cheap for multi-turn
-agents and identical for single-turn ones; editing it needs a server restart
-(like any prompt change). Details in
+agents and identical for single-turn ones; an edit reaches the next run, which
+installs the agents afresh. Details in
 [`docs/PIPELINES.md`](./docs/PIPELINES.md#shared-agent-context).
 
 `task:`, `acceptance:`, and `context:` each also accept a **`<key>_file:`** variant
@@ -328,9 +328,9 @@ python -m sbx_omnigent.runner -c my-pipeline.yaml \              # fire the run
   --canonical-root /srv/swarm/canonical --worktree-root /srv/swarm/worktrees
 ```
 
-Editing an agent's prompt/harness/skills needs a **server restart** (agents
-register at startup); model/effort/task/DAG edits are picked up by the runner with
-no restart. Key runner flags: `--keep` (leave VMs up), `--run-id`,
+The runner installs the pipeline's agents at the start of every run, so prompt,
+harness, skills, model, effort, task and DAG edits all reach the next run with no
+server restart; only `image:` and the pipeline `name` need one. Key runner flags: `--keep` (leave VMs up), `--run-id`,
 `--publish-repo`, `--publish-token-file` / `--publish-token-command`,
 `--no-interactive-plan`, `--no-auto-harvest`, `--resume`,
 `--turn-timeout`, `--server`, `--login-home`,
@@ -385,7 +385,7 @@ Two things make that possible, both automatic:
 
 Fix whatever broke first: a resume re-runs the failed stage, so it needs the
 cause gone. Runner-side fixes are picked up automatically (the runner reloads
-its code); agent prompt/harness edits need a server restart, as always.
+its code), and the resume installs the agents from the file as it is now.
 
 Resume refuses rather than guesses — no state file (a run predating this, or one
 whose directory was removed) or a state from a different build both stop with a

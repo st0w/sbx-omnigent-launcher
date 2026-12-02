@@ -128,8 +128,8 @@ class PipelineRunner:
     :param worktree_manager: Branch-model worktree manager (its
         ``worktree_root`` MUST be inside the server's worktree_root).
     :param run_id: Unique run id (dir + branch component).
-    :param agent_ids: ``{agent_name: registered_id}`` (see
-        :func:`~sbx_omnigent.runner.agents.resolve_agent_ids`).
+    :param agent_ids: ``{agent_name: agent_id}`` (see
+        :func:`~sbx_omnigent.runner.agents.install_agents`).
     :param publish_repo: Push target for publish; defaults to the
         pipeline's ``repo``.
     :param max_review_rounds: Review loop-back cap before blocking.

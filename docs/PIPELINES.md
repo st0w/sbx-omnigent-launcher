@@ -26,38 +26,34 @@ two competing coders, judged and merged).
 
 ## Why two commands
 
-Registering an agent that can run in a managed microVM **and** carry a pinned
-model requires the agent to exist when the server starts — Omnigent has no
-"register an agent on a running server" API for managed agents. So the flow
-splits cleanly:
+- **`omni-sbx server --pipeline pipeline.yaml`**: at startup, the server reads
+  the file for its `image:`. Every agent VM it launches boots that image, and it
+  builds the image when it is missing. It also registers the file's agents as
+  `pl-<pipeline>-<agent>`, which runs no longer use. The server stays up.
+- **The runner** (`python -m sbx_omnigent.runner` / `omni-sbx-pipeline`):
+  installs the pipeline's agents, provisions the worktrees and microVMs, drives
+  the DAG to completion, and publishes.
 
-- **`omni-sbx server --pipeline pipeline.yaml`** — at startup, materializes each
-  declared agent into a namespaced bundle (under `~/.sbx-swarm/pipeline-agents/`)
-  and registers it. Namespacing (`pl-<pipeline>-<agent>`) means a pipeline's
-  inline `coder` can never clobber a shipped `agents/` bundle of the same name.
-  The server stays up.
-- **the runner** (`python -m sbx_omnigent.runner` / `omni-sbx-pipeline`) — binds
-  the registered agents, provisions the worktrees + microVMs, drives the DAG to
-  completion, and publishes. Fails loud if the agents aren't registered yet (with
-  the exact `--pipeline` command to run).
+**The runner installs the agents at the start of every run,** through
+Omnigent's `POST /v1/agents`, as the account it signed in as. Each is installed
+under `pipeline-<pipeline>-<agent>`, from the file as it is then: its prompt
+with the pipeline `context` added, its harness and its skills. Reinstalling
+replaces an agent's bundle, and a session already running keeps the one it
+started with. The `pipeline-` prefix is not the server's `pl-`: Omnigent keeps
+every agent a server registered, and refuses to install one under a server
+agent's name. The server's agent store must keep user agents, or the first
+install is refused, saying so.
 
 Same file to both. The server reads it once, when it starts; the runner reads it
 at the start of every run.
 
-- **Needs a server restart:** an agent's prompt (`template`, `prompt`,
-  `prompt_file`), its `skills` or `harness`, adding or removing an agent,
-  `context` / `context_file`, the pipeline `name`, and anything in `image:`.
-- **Read by each run, no restart:** an agent's `model` and `effort`, the brief
-  (`task`, `acceptance`, `subtasks`), the `setup` prose, `stages`, `verify`,
-  `egress` and every other setting.
-
-**A run refuses agents the server registered from an older file.** When the
-server registers the agents, it records a fingerprint of each bundle in
-`sbx.worktree_root`. Before any VM starts, the runner fingerprints the bundles
-the file describes now and refuses to run if any differ, naming the agents and
-saying to restart the server. Before this check, a prompt edited after the
-server started reached no run, and nothing said so. An `image:` changed after
-the server started is refused the same way (see "A prebuilt toolchain image").
+- **Needs a server restart:** anything in `image:`, and the pipeline `name`,
+  which names the image. A run whose image differs from the server's is refused
+  before anything is built (see "A prebuilt toolchain image").
+- **Read by each run, no restart:** everything else, agents included: their
+  prompts, templates, skills, harnesses, models and efforts, adding or removing
+  one, and `context` / `context_file`; the brief (`task`, `acceptance`,
+  `subtasks`), the `setup` prose, `stages`, `verify` and `egress`.
 
 ## Anatomy of a pipeline.yaml
 
@@ -482,10 +478,10 @@ turn — and cache-friendly, while being identical for single-turn nodes. It
 composes with per-agent `skills:`/`prompt` (role- or agent-specific additions
 layered on top).
 
-Since it's baked into the bundle, **editing `context:` needs a server restart**
-to re-register the agents (like any prompt/skills change) — negligible for stable
-project info. For context that varies per run, put it in `task:`/`acceptance:`
-instead (those are relayed per-turn, no restart).
+Since it's baked into the bundle, an edit to `context:` reaches the agents when
+the next run (or resume) installs them; no server restart. A session already
+running keeps the context it started with. For context that varies per run, put
+it in `task:`/`acceptance:` instead (those are relayed per-turn).
 
 **Keep it small: a claude-native agent's instructions have a size limit.**
 Omnigent starts Claude Code inside tmux and passes the agent's instructions (its
