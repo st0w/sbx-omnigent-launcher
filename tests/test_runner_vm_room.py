@@ -14,11 +14,13 @@ from unittest import mock
 from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.errors import PipelineRunError, RunInterrupted
+from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.swarm_session import SwarmSessionError
 from sbx_omnigent.vm_budget import leases, record
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import Ledger
+from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
 
@@ -119,6 +121,75 @@ class TestHeld(_Budgeted):
         self.assertTrue(self.held()['vm-gate.json'].created)
 
 
+class TestALongWait(_Budgeted):
+    """A VM that waits long for room frees the run's idle writers."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = 0.0
+        self.listed = {'a', 'b'}
+        for name in self.listed:  # Both rooms, held by another run.
+            leases.write(self.folder, leases.vm_file(name), Lease(
+                memory=4 * GIB, owner=Owner(pid=1, start=1),
+                sandbox=name, created=True,
+            ))
+        self.ledger = Ledger(
+            str(self.root), listed=lambda: frozenset(self.listed),
+            say=self.said.append, sleep=self.sleep, clock=lambda: self.now,
+        )
+        self.freed_at: list[float] = []
+        self.frees_on = 2
+        self.ends_at: float | None = None
+        echo = mock.patch('click.echo')
+        self.echo = echo.start()
+        self.addCleanup(echo.stop)
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        if self.ends_at is not None and self.now >= self.ends_at:
+            self.listed.discard('a')  # another run's VM ends
+
+    def free_idle(self) -> list[str]:
+        self.freed_at.append(self.now)
+        if len(self.freed_at) < self.frees_on:
+            return []
+        self.listed.discard('a')
+        return ['impl-a']
+
+    def test_nothing_is_freed_before_it_has_waited_long(self) -> None:
+        self.ends_at = vm_room.STALL_S - 5
+        with vm_room.claimed(self.ledger, W, 'build', self.free_idle):
+            pass
+        self.assertEqual(self.freed_at, [])
+
+    def test_idle_writers_are_freed_each_time_it_waits_that_long(
+        self,
+    ) -> None:
+        with vm_room.claimed(self.ledger, W, 'build', self.free_idle):
+            pass
+        self.assertEqual(
+            self.freed_at, [vm_room.STALL_S, 2 * vm_room.STALL_S]
+        )
+        self.assertEqual(len(self.claims()), 1)
+        self.assertIn(
+            'build has waited 1200s for room, so this run freed the '
+            'idle VMs of impl-a.', self.echo.call_args.args[0],
+        )
+
+    def test_a_sandbox_the_run_makes_frees_them_too(self) -> None:
+        self.frees_on = 1
+        with vm_room.held(self.ledger, 'gate', '4g', self.free_idle):
+            pass
+        self.assertEqual(self.freed_at, [vm_room.STALL_S])
+
+    def test_without_a_way_to_free_them_it_only_waits(self) -> None:
+        self.ends_at = 3 * vm_room.STALL_S
+        with vm_room.claimed(self.ledger, W, 'build'):
+            pass
+        self.assertEqual(self.freed_at, [])
+        self.assertEqual(len(self.claims()), 1)
+
+
 class TestTheRunnersSessions(_Budgeted):
     """Every session the runner asks for has room set aside first."""
 
@@ -154,7 +225,7 @@ class TestTheRunnersSessions(_Budgeted):
         runner = self.runner()
         claim = self.ledger.claim
 
-        def claim_then_interrupt(worktree: str) -> None:
+        def claim_then_interrupt(worktree: str, **_kw: object) -> None:
             claim(worktree)
             runner._interrupted.set()  # Ctrl-C while it waited
 
@@ -178,6 +249,18 @@ class TestTheRunnersSessions(_Budgeted):
         session = runner._driver.create('build', W, 'rw', 'build')
         runner._disposal.dispose([session])
         self.assertEqual(self.claims(), [])
+
+    def test_a_long_wait_frees_the_writers_the_run_keeps_idle(self) -> None:
+        runner = self.runner()
+        session = runner._driver.create('build', W, 'rw', 'build')
+        runner._nodes['build'] = NodeResult(
+            'build', 'writer', worktree=W, session=session
+        )
+        runner._idle.keep('build')
+        assert runner._ctx.free_idle_vms is not None
+        with mock.patch.object(runner._writer, 'reconcile_late_writes'):
+            self.assertEqual(runner._ctx.free_idle_vms(), ['build'])
+        self.sc.dispose.assert_called_once_with('sid-1')
 
     def test_a_session_that_would_not_dispose_keeps_its_claim(self) -> None:
         runner = self.runner()

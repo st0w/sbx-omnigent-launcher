@@ -135,7 +135,9 @@ class SessionDriver:
         credential = credential_kind_for(agent.harness)
         # Room on the host's VM budget first: the server's launcher
         # takes this claim over without waiting (see vm_room).
-        with vm_room.claimed(self.ctx.vm_budget, worktree, label):
+        with vm_room.claimed(
+            self.ctx.vm_budget, worktree, label, self.ctx.free_idle_vms
+        ):
             self.refuse_if_interrupted(label)
             session = self.ctx.sessions.create(
                 agent_id=self._agent_ids[agent_name],

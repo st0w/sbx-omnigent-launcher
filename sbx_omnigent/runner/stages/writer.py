@@ -21,6 +21,7 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.disputes import Disputes
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.failure_notes import lost_not_failed
+from sbx_omnigent.runner.idle_writers import IdleWriters
 from sbx_omnigent.runner.limits import (
     _LAUNCH_ATTEMPTS,
     _WRITER_RETRY_BACKOFF_S,
@@ -65,6 +66,8 @@ class WriterStage:
     :param disputes: Stops a writer that disputed its contract.
     :param policy: The writer rules checked after each turn.
     :param turns: What the writer is told.
+    :param idle: Keeps a writer from being freed while it is driven
+        again.
     :param resume: Whether this is a ``--resume``, whose clones replace
         the ones an earlier attempt left.
     """
@@ -81,6 +84,7 @@ class WriterStage:
         disputes: Disputes,
         policy: WriterPolicy,
         turns: WriterTurns,
+        idle: IdleWriters,
         resume: bool,
     ) -> None:
         self.ctx = ctx
@@ -92,6 +96,7 @@ class WriterStage:
         self._disputes = disputes
         self._policy = policy
         self._turns = turns
+        self._idle = idle
         self._resume = resume
         #: Node ids pre-warmed during planning, disposed at campaign
         #: start: their un-namespaced VMs are replaced per chunk.
@@ -375,7 +380,9 @@ class WriterStage:
         Give a restored writer a live session before driving it again.
 
         A node restored on RESUME deliberately carries no session — the
-        VM it named belongs to a process that has exited. But its
+        VM it named belongs to a process that has exited. Nor does a
+        writer whose idle VM was freed so another VM could have its
+        room (see :mod:`sbx_omnigent.runner.idle_writers`). But its
         worktree and its committed branch survive, so a review that
         blocks on it (or the verification gate) must still be able to
         loop back. Attach a NEW session to the EXISTING worktree rather
@@ -392,7 +399,7 @@ class WriterStage:
         if node.session is not None or node.worktree is None:
             return
         click.echo(
-            f'[resume] {stage.id}: re-attaching a session to its '
+            f'[session] {stage.id}: booting a new session on its '
             f'existing worktree so the loop-back can run.'
         )
         node.session = self._driver.create(
@@ -415,6 +422,30 @@ class WriterStage:
         :param message: The commit message, if not the default.
         :param instruction: A turn the caller wrote, sent as is instead
             of the fix turn.
+        :raises PipelineRunError: If the writer never finished its turn.
+        """
+        # Held from the session check to the commit: a run waiting for
+        # room may free idle writers, and must not free this one.
+        with self._idle.driving(stage_id):
+            self._redrive(
+                stage_id, findings, message=message, instruction=instruction
+            )
+
+    def _redrive(
+        self,
+        stage_id: str,
+        findings: str,
+        *,
+        message: str | None,
+        instruction: str | None,
+    ) -> None:
+        """
+        :meth:`redrive`, once the writer is held from being freed.
+
+        :param stage_id: The writer stage to drive again.
+        :param findings: What it must fix, for the fix turn.
+        :param message: The commit message, if not the default.
+        :param instruction: A turn the caller wrote, or ``None``.
         :raises PipelineRunError: If the writer never finished its turn.
         """
         stage = self.ctx.stage_by_id[stage_id]

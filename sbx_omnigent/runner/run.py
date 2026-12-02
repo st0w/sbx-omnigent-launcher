@@ -63,6 +63,7 @@ from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.forfeits import Forfeits
 from sbx_omnigent.runner.gate import VerifyGate
 from sbx_omnigent.runner.harness_record import HarnessRecord
+from sbx_omnigent.runner.idle_writers import IdleWriters
 from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.limits import (
     _DEFAULT_MAX_ROUNDS,
@@ -218,6 +219,7 @@ class PipelineRunner:
             lock=self._lock,
             max_rounds=max_review_rounds,
             vm_budget=vm_budget,
+            free_idle_vms=lambda: self._idle.free(),
         )
         self._book = ReviewBook(
             self._ctx, progress=self._progress, save_state=self._save_state
@@ -257,6 +259,14 @@ class PipelineRunner:
             keep=keep,
             save_state=self._save_state,
         )
+        self._idle = IdleWriters(
+            self._ctx,
+            registry=self._registry,
+            disposal=self._disposal,
+            reconcile=lambda node_id: self._writer.reconcile_late_writes(
+                node_id
+            ),
+        )
         self._forfeits = Forfeits(self._ctx)
         self._provisioner = Provisioner(
             self._ctx, driver=self._driver, forfeits=self._forfeits,
@@ -286,6 +296,7 @@ class PipelineRunner:
             disputes=self._disputes,
             policy=self._policy,
             turns=self._turns,
+            idle=self._idle,
             resume=resume,
         )
         self._release = SessionRelease(
@@ -294,6 +305,7 @@ class PipelineRunner:
             registry=self._registry,
             disposal=self._disposal,
             writer=self._writer,
+            idle=self._idle,
             keep=keep,
         )
         self._checks = CheckStage(

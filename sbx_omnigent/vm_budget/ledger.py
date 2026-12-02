@@ -93,7 +93,12 @@ class Ledger:
         """
         return record.read(self._root)
 
-    def claim(self, worktree: str) -> None:
+    def claim(
+        self,
+        worktree: str,
+        *,
+        waiting: Callable[[float], None] | None = None,
+    ) -> None:
         """
         Set room aside for a session the runner is about to ask for.
 
@@ -101,13 +106,16 @@ class Ledger:
         until its VM can start.
 
         :param worktree: The worktree the session mounts.
+        :param waiting: Told how long it has waited, after each check
+            that found no room.
         :raises BudgetError: If one session VM is more than the whole
             budget, or the budget cannot be read.
         """
         memory = self.budget().session_vm
         lease = Lease(memory=memory, owner=self._owner(), worktree=worktree)
         self._admit(
-            leases.claim_file(), lease, f'a VM for {worktree}', None
+            leases.claim_file(), lease, f'a VM for {worktree}', None,
+            waiting,
         )
 
     def release_claim(self, worktree: str) -> bool:
@@ -172,7 +180,11 @@ class Ledger:
 
     @contextlib.contextmanager
     def held(
-        self, sandbox: str, *, memory: str | None
+        self,
+        sandbox: str,
+        *,
+        memory: str | None,
+        waiting: Callable[[float], None] | None = None,
     ) -> Iterator[None]:
         """
         Hold a lease for a VM this process creates and removes itself.
@@ -185,6 +197,8 @@ class Ledger:
         :param sandbox: The sandbox name.
         :param memory: Its ``--memory`` value, or ``None`` when it is
             created without one (charged sbx's default).
+        :param waiting: Told how long it has waited, after each check
+            that found no room.
         :raises BudgetError: If it can never fit, its size cannot be
             read, or the budget cannot be read.
         """
@@ -196,7 +210,7 @@ class Ledger:
                 f'cannot size sandbox {sandbox}: {exc}'
             ) from exc
         lease = Lease(memory=charge, owner=self._owner(), sandbox=sandbox)
-        self._admit(name, lease, f'sandbox {sandbox}', None)
+        self._admit(name, lease, f'sandbox {sandbox}', None, waiting)
         try:
             yield
         finally:
@@ -223,15 +237,25 @@ class Ledger:
         return False
 
     def _admit(
-        self, name: str, lease: Lease, what: str, wait_s: float | None
+        self,
+        name: str,
+        lease: Lease,
+        what: str,
+        wait_s: float | None,
+        waiting: Callable[[float], None] | None = None,
     ) -> None:
         """
         Write *lease* once there is room for it.
+
+        *waiting* is called with the lock released, so it may free
+        room through this ledger.
 
         :param name: Its file name.
         :param lease: The lease.
         :param what: The VM, for messages.
         :param wait_s: Longest wait, or ``None`` for no limit.
+        :param waiting: Told how long it has waited, after each check
+            that found no room.
         :raises BudgetFull: If the wait ran out.
         :raises BudgetError: If it can never fit.
         """
@@ -268,6 +292,8 @@ class Ledger:
                     f'{sizes.gib(lease.memory)}, and {held[1]} VM(s) hold '
                     f'{sizes.gib(held[0])} of {sizes.gib(budget.budget)}'
                 )
+            if waiting is not None:
+                waiting(now - start)
             self._sleep(_POLL_S)
 
     def _held(

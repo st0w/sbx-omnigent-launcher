@@ -115,15 +115,13 @@ def read_all(folder: str) -> dict[str, Lease]:
         skipped: a lease left out would let a VM start the host has
         no room for.
     """
+    with os.scandir(folder) as entries:
+        names = [e.name for e in entries if _FILE.fullmatch(e.name)]
     leases: dict[str, Lease] = {}
-    for entry in os.scandir(folder):
-        if not _FILE.fullmatch(entry.name):
-            continue
-        path = os.path.join(folder, entry.name)
+    for name in names:
+        path = os.path.join(folder, name)
         try:
-            leases[entry.name] = Lease.model_validate_json(
-                read_regular(path)
-            )
+            leases[name] = Lease.model_validate_json(read_regular(path))
         except FileNotFoundError:
             continue  # ended between the listing and the read
         except ValueError as exc:

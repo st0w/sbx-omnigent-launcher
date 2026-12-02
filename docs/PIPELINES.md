@@ -1666,6 +1666,16 @@ that cannot be named statically, so in those shapes no writer is released.
 `--keep` still keeps everything, and the disk preflight uses the same rule, so
 the estimate and the behavior cannot drift apart.
 
+**A writer kept for a loop-back is freed when room runs short.** While it waits,
+it holds a whole VM's room on the host's VM budget. When any VM of the run has
+waited ten minutes for room, the run frees the writers it keeps idle, and again
+after each further ten minutes. Without that, two runs that each hold idle
+writers can wait for each other's room forever. A writer being driven is never
+freed. Work it wrote after its turn is committed first, and a loop-back to it
+boots a new session on the same worktree, as after a `--resume`: its branch and
+files are intact, but the new session starts without the old conversation.
+`--keep` frees nothing, so a `--keep` run can still wait on another run.
+
 **Every report is written down first.** Disposing a session *deletes* it, so a
 reviewer does not outlive its own vote — and an `APPROVED` verdict used to be
 reduced to a single token with the report dropped on the spot, which is the
