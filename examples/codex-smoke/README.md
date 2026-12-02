@@ -90,7 +90,7 @@ Then set `repo:` in [`pipeline.yaml`](./pipeline.yaml) to that directory.
 
 ```bash
 # 1. Start the server WITH the pipeline (registers build + reviewer).
-omni-sbx server -c <your-config.yaml> --pipeline examples/codex-smoke/pipeline.yaml
+omni-sbx server -c <your-config.yaml>
 
 # 2. Fire the run.
 python -m sbx_omnigent.runner -c examples/codex-smoke/pipeline.yaml \

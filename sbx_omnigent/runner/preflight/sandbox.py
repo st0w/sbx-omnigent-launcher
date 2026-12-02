@@ -19,35 +19,24 @@ def ensure_pipeline_image(
 
     Built once per recipe: the template's name is a fingerprint of the
     recipe, so an unchanged one is reused and a changed one is a new
-    build. First the server must be booting its agents from that same
-    image; otherwise the agents and the gate would run on different
-    toolchains, and that is refused before anything is built.
+    build. The run's agent VMs boot it because the runner records it in
+    the run's folder (:mod:`sbx_omnigent.run_image`), so a run of
+    another pipeline on the same server boots its own.
 
     :param config: The parsed pipeline; no ``image:`` does nothing.
     :param worktree_root: The runner's ``--worktree-root``, where the
-        server published the image its agents boot.
+        build lock lives.
     :param egress_allow: Hosts the build may reach: the gate's list.
-    :raises click.ClickException: If the server boots another image,
-        or the image cannot be checked for or built.
+    :raises click.ClickException: If the image cannot be checked for or
+        built.
     """
     tag = image_tag(config)
     if tag is None or config.image is None:
         return
-    try:
-        served = image.read_agent_image(worktree_root)
-    except image.ImageError as exc:
-        raise click.ClickException(str(exc)) from exc
-    if served != tag:
-        raise click.ClickException(
-            f"the server's agents boot {served}, but this pipeline's "
-            f'image is {tag}. The image: block changed after the server '
-            f'started, or the server was not started with this file. '
-            f'Restart the server with --pipeline pointing at this file.'
-        )
     held = image.try_build_lock(worktree_root)
     if held is None:
-        # The server (or another runner) is building it: wait for that
-        # build rather than starting a second one.
+        # Another runner is building it: wait for that build rather
+        # than starting a second one.
         click.echo(f'[image] {tag} is being built elsewhere; waiting for it.')
         held = image.acquire_build_lock(worktree_root)
     try:

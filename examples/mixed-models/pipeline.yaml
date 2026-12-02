@@ -1,9 +1,9 @@
 # Mixed-models pipeline — a heterogeneous review swarm as ONE declarative file.
 #
 # Recast of the classic coordinator+coder+reviewers swarm as a pipeline: no
-# coordinator agent, no pasted agent ids, no long CLI kickoff. `omni-sbx server
-# --pipeline this-file` registers the agents; `omni-sbx-pipeline -c this-file`
-# fires the run. Set `repo:` and `task:` to your own before running.
+# coordinator agent, no pasted agent ids, no long CLI kickoff. With an
+# `omni-sbx server` running, `omni-sbx-pipeline -c this-file` installs the
+# agents and fires the run. Set `repo:` and `task:` to your own before running.
 #
 # Each role runs its own model; per-agent effort is enforced for the Claude
 # harnesses (agy's effort is the tier in its model id — see docs/PIPELINES.md).

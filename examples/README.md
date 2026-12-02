@@ -5,7 +5,7 @@ examples come in both flavors:
 
 - **Declarative pipelines (recommended)** — describe the whole swarm in one
   `pipeline.yaml` (who's on it, each agent's model/skills, how work flows), then
-  fire it with `omni-sbx server --pipeline …` + the runner. No coordinator chat,
+  fire it with the runner against a running `omni-sbx server`. No coordinator chat,
   no agent ids, no long CLI kickoff. See [`../docs/PIPELINES.md`](../docs/PIPELINES.md).
 - **Coordinator-driven swarms** — chat with a `swarm-coordinator` agent that runs
   the review loop for you (the original flow).

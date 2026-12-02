@@ -70,10 +70,10 @@ Three pieces:
    `omnigent.server.managed_hosts.parse_sandbox_config` so `provider: sbx` is
    handled here and every other provider is delegated to the original; (b)
    auto-registers the bundled swarm agents by appending the packaged `agents/`
-   dirs to `OMNIGENT_BUILTIN_AGENT_DIRS` (opt-out with `OMNI_SBX_NO_SWARM_AGENTS=1`);
-   and (c) when passed **`--pipeline pipeline.yaml`**, materializes and registers
-   that pipeline's per-agent bundles before the server starts
-   (`server_pipeline.py`). Then it calls
+   dirs to `OMNIGENT_BUILTIN_AGENT_DIRS` (opt-out with `OMNI_SBX_NO_SWARM_AGENTS=1`).
+   One server serves every pipeline: each run installs its own agents and
+   boots its own image, and the retired `--pipeline` flag is ignored with a
+   warning (`server_pipeline.py`). Then it calls
    Omnigent's normal CLI. You run `omni-sbx server ...` in place of `omni server
    ...`.
 
@@ -154,7 +154,7 @@ startup, then the runner fires it.
 
 ```bash
 # Start the server WITH the pipeline (registers its agents), same flags as `omni server`:
-omni-sbx server -c <your-config.yaml> --pipeline examples/quickstart/pipeline.yaml
+omni-sbx server -c <your-config.yaml>
 
 # Fire the run (--keep leaves the VMs + worktrees up for inspection):
 python -m sbx_omnigent.runner -c examples/quickstart/pipeline.yaml \
@@ -323,7 +323,7 @@ publishing at GitHub with `--publish-repo <url>`. A mismatch is refused at start
 rather than after the build. Fire with the runner:
 
 ```bash
-omni-sbx server -c <config.yaml> --pipeline my-pipeline.yaml     # register agents (startup)
+omni-sbx server -c <config.yaml>                                 # once; serves every pipeline
 python -m sbx_omnigent.runner -c my-pipeline.yaml \              # fire the run
   --canonical-root /srv/swarm/canonical --worktree-root /srv/swarm/worktrees
 ```
@@ -679,7 +679,7 @@ All keys live under `sandbox:` in your server config.
 | --- | --- | --- |
 | `provider` | yes | Must be `sbx`. |
 | `server_url` | yes | URL the microVM dials back to. Local server → `http://host.docker.internal:<port>`. |
-| `sbx.image` | no | Boot image. Default `ghcr.io/omnigent-ai/omnigent-host:latest`. **Pin to match your server version.** A server started with `--pipeline` for a pipeline with `image:` boots that pipeline's image instead (see [docs/PIPELINES.md](docs/PIPELINES.md#a-prebuilt-toolchain-image)). |
+| `sbx.image` | no | Boot image. Default `ghcr.io/omnigent-ai/omnigent-host:latest`. **Pin to match your server version.** A run of a pipeline with `image:` boots that pipeline's image instead (see [docs/PIPELINES.md](docs/PIPELINES.md#a-prebuilt-toolchain-image)). |
 | `sbx.profile` | no | `sbx` governance profile (least privilege). Manage with `sbx policy`. |
 | `sbx.cpus` | no | CPU cap per sandbox (positive int). |
 | `sbx.memory` | no | Memory cap per sandbox, e.g. `8g`. |
@@ -1192,7 +1192,7 @@ sbx-omnigent-launcher/
     ├── __init__.py
     ├── launcher.py           # SbxLauncher: sbx transport + worktree mounting
     ├── entrypoint.py         # provider wrap + agent auto-register + `omni-sbx`
-    ├── server_pipeline.py    # what `omni-sbx server --pipeline` does at startup
+    ├── server_pipeline.py    # the retired `omni-sbx server --pipeline` flag
     ├── pipeline/             # pipeline.yaml parser, templates, agent materialization
     ├── runner/               # the pipeline runner and `omni-sbx-pipeline`:
     │                         #   run.py (PipelineRunner, the DAG executor),

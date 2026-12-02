@@ -56,7 +56,7 @@ or pass `--no-interactive-plan` to run it unattended (single-turn plan, no gate)
 
 ```bash
 # 1. Start the server WITH the pipeline (registers plan/tdd/impl_claude/impl_agy/judge).
-omni-sbx server -c <your-config.yaml> --pipeline examples/tdd-race/pipeline.yaml
+omni-sbx server -c <your-config.yaml>
 
 # 2. Fire the run. `omni-sbx-pipeline` is the console script; the module form
 #    below always works even if the script isn't on your PATH yet.

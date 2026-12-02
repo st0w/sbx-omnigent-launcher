@@ -21,8 +21,8 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import image
 from sbx_omnigent import launcher as launcher_mod
+from sbx_omnigent import run_image
 from sbx_omnigent._compat import RepoWorkspaceLike, repo_workspace
 from sbx_omnigent.launcher import _MOUNT_SENTINEL_PREFIX, SbxLauncher
 
@@ -136,7 +136,7 @@ class TestCreateSandboxCommand(unittest.TestCase):
 
     def test_coder_single_rw_workspace(self) -> None:
         cmd = SbxLauncher(image='img:1')._create_sandbox_command(
-            'box', ['/srv/worktrees/a']
+            'box', ['/srv/worktrees/a'], 'img:1'
         )
         self.assertEqual(
             cmd,
@@ -154,9 +154,10 @@ class TestCreateSandboxCommand(unittest.TestCase):
         )
 
     def test_a_local_template_is_not_pulled(self) -> None:
-        cmd = SbxLauncher(
-            image='localhost/omni-sbx-p:0123456789abcdef'
-        )._create_sandbox_command('box', ['/w'])
+        local = 'localhost/omni-sbx-p:0123456789abcdef'
+        cmd = SbxLauncher(image='img:1')._create_sandbox_command(
+            'box', ['/w'], local
+        )
         self.assertEqual(
             cmd[4:8],
             ['--template', 'localhost/omni-sbx-p:0123456789abcdef',
@@ -165,7 +166,7 @@ class TestCreateSandboxCommand(unittest.TestCase):
 
     def test_reviewer_ro_suffix_is_literal_arg(self) -> None:
         cmd = SbxLauncher(image='img:1')._create_sandbox_command(
-            'box', ['/scratch', '/srv/worktrees/a:ro']
+            'box', ['/scratch', '/srv/worktrees/a:ro'], 'img:1'
         )
         # The ``:ro`` rides as its own literal argv entry — never a
         # shell token that word-splitting or a zsh modifier could eat.
@@ -175,7 +176,7 @@ class TestCreateSandboxCommand(unittest.TestCase):
     def test_optional_flags_appended(self) -> None:
         cmd = SbxLauncher(
             image='img:1', profile='p', cpus=4, memory='8g'
-        )._create_sandbox_command('box', ['/w'])
+        )._create_sandbox_command('box', ['/w'], 'img:1')
         self.assertEqual(
             cmd[-6:],
             ['--profile', 'p', '--cpus', '4', '--memory', '8g'],
@@ -272,7 +273,9 @@ class TestStartHostDispatch(unittest.TestCase):
             mock.patch.object(self.launcher, '_seed_claude_settings'),
         ):
             ws = self._run(repo_url=_sentinel(self.swarm), repo_branch='rw')
-        cs.assert_called_once_with('box', [self.real])
+        cs.assert_called_once_with(
+            'box', [self.real], image=self.launcher._image
+        )
         lh.assert_called_once()
         self.assertEqual(ws, self.real)
 
@@ -286,7 +289,10 @@ class TestStartHostDispatch(unittest.TestCase):
             mock.patch.object(self.launcher, '_seed_claude_settings'),
         ):
             ws = self._run(repo_url=_sentinel(self.swarm), repo_branch='ro')
-        cs.assert_called_once_with('box', ['/scratch', f'{self.real}:ro'])
+        cs.assert_called_once_with(
+            'box', ['/scratch', f'{self.real}:ro'],
+            image=self.launcher._image,
+        )
         self.assertEqual(ws, self.real)
 
     def test_a_seeded_sentinel_is_refused(self) -> None:
@@ -339,7 +345,10 @@ class TestStartHostDispatch(unittest.TestCase):
                 repo_url=_sentinel(self.swarm),
                 repo_branch='ro/claude-mythos-5-2',
             )
-        cs.assert_called_once_with('box', ['/scratch', f'{self.real}:ro'])
+        cs.assert_called_once_with(
+            'box', ['/scratch', f'{self.real}:ro'],
+            image=self.launcher._image,
+        )
 
     def test_without_a_model_nothing_is_put_in_the_slot(self) -> None:
         self.assertIsNone(self._seeded_model('rw'))
@@ -354,40 +363,44 @@ class TestStartHostDispatch(unittest.TestCase):
         with self.assertRaises(click.ClickException):
             self._seeded_model('rw/claude..x')
 
-    def _start_with(self, image_ref: str, wait_error=None):
-        launcher = SbxLauncher(worktree_root=self.root, image=image_ref)
-        self.launcher = launcher
+    def _booted(self, worktree: str) -> str:
+        """:returns: The image the session at *worktree* boots."""
         with (
-            mock.patch.object(launcher, '_create_sandbox') as cs,
-            mock.patch.object(launcher, '_launch_host'),
-            mock.patch.object(launcher, '_seed_claude_settings'),
-            mock.patch(
-                'sbx_omnigent.launcher.image.wait_for_image',
-                side_effect=wait_error,
-            ) as wait,
+            mock.patch.object(self.launcher, '_create_sandbox') as cs,
+            mock.patch.object(self.launcher, '_launch_host'),
+            mock.patch.object(self.launcher, '_seed_claude_settings'),
         ):
-            self._run(repo_url=_sentinel(self.swarm), repo_branch='rw')
-        return cs, wait
+            self._run(repo_url=_sentinel(worktree), repo_branch='rw')
+        return cs.call_args.kwargs['image']
 
-    def test_a_pipeline_image_is_waited_for_before_the_vm(self) -> None:
-        cs, wait = self._start_with('localhost/omni-sbx-p:0123456789abcdef')
+    def _node(self) -> tuple[str, str]:
+        """:returns: A run's folder, and one node's worktree in it."""
+        run = os.path.join(self.root, 'runs', 'p', 'r1')
+        node = os.path.join(run, 'nodes', 'build')
+        os.makedirs(node)
+        return run, node
+
+    def test_a_swarm_boots_the_configured_image(self) -> None:
+        self.assertEqual(self._booted(self.swarm), self.launcher._image)
+
+    def test_a_run_node_boots_its_runs_image(self) -> None:
+        run, node = self._node()
+        with open(os.path.join(run, run_image.RECORD), 'w') as fh:
+            fh.write(run_image.render('localhost/omni-sbx-p:0123456789abcdef'))
         self.assertEqual(
-            wait.call_args.args,
-            ('localhost/omni-sbx-p:0123456789abcdef', self.root),
+            self._booted(node), 'localhost/omni-sbx-p:0123456789abcdef'
         )
-        cs.assert_called_once()
 
-    def test_a_registry_image_is_not(self) -> None:
-        _cs, wait = self._start_with('ghcr.io/x/host:1')
-        wait.assert_not_called()
-
-    def test_a_failed_build_fails_the_launch_with_its_reason(self) -> None:
-        with self.assertRaises(click.ClickException) as caught:
-            self._start_with(
-                'localhost/omni-sbx-p:0123456789abcdef',
-                wait_error=image.ImageError('image.setup failed (exit 2)'),
-            )
-        self.assertIn('image.setup failed', caught.exception.format_message())
+    def test_a_bad_record_fails_the_launch_before_any_vm(self) -> None:
+        run, node = self._node()
+        with open(os.path.join(run, run_image.RECORD), 'w') as fh:
+            fh.write('{"image": "ghcr.io/x/host:1"}')
+        with (
+            mock.patch.object(self.launcher, '_create_sandbox') as cs,
+            self.assertRaises(click.ClickException),
+        ):
+            self._run(repo_url=_sentinel(node), repo_branch='rw')
+        cs.assert_not_called()
 
     def test_non_sentinel_repo_url_delegates(self) -> None:
         with (
@@ -699,7 +712,9 @@ class TestStartHostRepoSequenceShape(unittest.TestCase):
             mock.patch.object(self.launcher, '_seed_claude_settings'),
         ):
             ws = self._run(repos=(repo,))
-        cs.assert_called_once_with('box', [self.real])
+        cs.assert_called_once_with(
+            'box', [self.real], image=self.launcher._image
+        )
         lh.assert_called_once()
         self.assertEqual(ws, self.real)
 
@@ -714,7 +729,10 @@ class TestStartHostRepoSequenceShape(unittest.TestCase):
             mock.patch.object(self.launcher, '_seed_claude_settings'),
         ):
             ws = self._run(repos=(repo,))
-        cs.assert_called_once_with('box', ['/scratch', f'{self.real}:ro'])
+        cs.assert_called_once_with(
+            'box', ['/scratch', f'{self.real}:ro'],
+            image=self.launcher._image,
+        )
         self.assertEqual(ws, self.real)
 
     def test_non_sentinel_delegates(self) -> None:

@@ -19,6 +19,7 @@ from unittest import mock
 import click
 from click.testing import CliRunner, Result
 
+from sbx_omnigent import run_image
 from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner import cli
@@ -67,6 +68,41 @@ class _RunnerTest(unittest.TestCase):
 
     def written(self) -> dict:
         return json.loads(Path(self.path).read_text(encoding='utf-8'))
+
+
+class TestTheRunsImageIsRecorded(_RunnerTest):
+    """Each of the run's agent VMs boots the image recorded in its
+    folder, on a fresh start and on a resume alike."""
+
+    def start(self, *, resume: bool = False) -> PipelineRunner:
+        runner = self.runner(resume=resume)
+        ended = RunResult(run_id='r1', status='completed')
+        with mock.patch.object(
+            runner, '_drive_to_completion', return_value=ended
+        ), mock.patch.object(runner, '_load_state'):
+            runner.run()
+        return runner
+
+    def test_it_is_recorded_before_the_run_drives(self) -> None:
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                self.start(resume=resume)
+                self.wt.write_run_artifact.assert_any_call(
+                    'r1', run_image.RECORD, run_image.render(None)
+                )
+
+    def test_a_record_that_cannot_be_written_stops_the_run(self) -> None:
+        runner = self.runner()
+        self.wt.write_run_artifact.return_value = False
+        with (
+            mock.patch.object(runner, '_drive_to_completion') as drive,
+            self.assertRaises(PipelineRunError) as caught,
+        ):
+            runner.run()
+        self.assertIn(
+            "could not record the run's image", str(caught.exception)
+        )
+        drive.assert_not_called()
 
 
 class TestTheRecordedOutcome(_RunnerTest):

@@ -219,45 +219,6 @@ class TestTheTimeoutTiers(unittest.TestCase):
         self.assertGreater(image.SAVE_TIMEOUT_S, sbx_cli.MANAGE_TIMEOUT_S)
 
 
-class TestTheServerPublishesItsAgentImage(unittest.TestCase):
-    """The runner builds the image; the server's agents boot it. Each
-    must know the other means the same one (#38)."""
-
-    def setUp(self) -> None:
-        self.root = tempfile.mkdtemp(prefix='img-pub-')
-        self.addCleanup(shutil.rmtree, self.root, True)
-
-    def test_what_is_published_is_read_back(self) -> None:
-        image.publish_agent_image(self.root, _TAG)
-        self.assertEqual(image.read_agent_image(self.root), _TAG)
-
-    def test_it_creates_the_directory(self) -> None:
-        root = os.path.join(self.root, 'new')
-        image.publish_agent_image(root, _TAG)
-        self.assertEqual(image.read_agent_image(root), _TAG)
-
-    def test_it_is_readable_by_the_owner_only(self) -> None:
-        image.publish_agent_image(self.root, _TAG)
-        mode = os.stat(os.path.join(self.root, image.AGENT_IMAGE_FILE))
-        self.assertEqual(mode.st_mode & 0o077, 0)
-
-    def test_a_missing_file_says_restart_the_server(self) -> None:
-        with self.assertRaises(image.ImageError) as caught:
-            image.read_agent_image(self.root)
-        self.assertIn('Restart the server', str(caught.exception))
-
-    def test_a_malformed_file_is_refused(self) -> None:
-        path = os.path.join(self.root, image.AGENT_IMAGE_FILE)
-        for text in ('nope', '[]', '{"version": 1}',
-                     '{"version": 1, "agent_image": ""}',
-                     '{"version": 2, "agent_image": "x:1"}'):
-            with self.subTest(text=text):
-                with open(path, 'w', encoding='utf-8') as fh:
-                    fh.write(text)
-                with self.assertRaises(image.ImageError):
-                    image.read_agent_image(self.root)
-
-
 class TestPluginsAreInstalledFromTheHost(unittest.TestCase):
     """``image.claude_plugins`` are copied from the host's install and
     installed from a local marketplace, after the setup, with no
@@ -390,22 +351,6 @@ class TestOneBuildAtATime(unittest.TestCase):
         self.assertFalse(self._ensure(builds))
         self.assertEqual(builds.builds, [])
 
-    def test_a_failure_is_recorded_for_whoever_waits(self) -> None:
-        builds = _Builds(error=image.ImageError('image.setup failed (exit 2)'))
-        with self.assertRaises(image.ImageError):
-            self._ensure(builds)
-        with builds.patch(), self.assertRaises(image.ImageError) as caught:
-            image.wait_for_image(_TAG, self.root, timeout_s=1, poll_s=0)
-        self.assertIn('image.setup failed', str(caught.exception))
-
-    def test_a_success_clears_an_earlier_failure(self) -> None:
-        with self.assertRaises(image.ImageError):
-            self._ensure(_Builds(error=image.ImageError('boom')))
-        builds = _Builds()
-        self._ensure(builds)
-        with builds.patch():
-            image.wait_for_image(_TAG, self.root, timeout_s=1, poll_s=0)
-
     def test_a_second_builder_waits_and_does_not_build_again(self) -> None:
         builds = _Builds()
         held = image.try_build_lock(self.root)
@@ -435,59 +380,6 @@ class TestOneBuildAtATime(unittest.TestCase):
         self.assertIsNotNone(again)
         assert again is not None
         image.release_build_lock(again)
-
-
-class TestASessionWaitsForTheImage(unittest.TestCase):
-    """A session booting the pipeline image waits for a build in
-    progress instead of failing, and fails with the build's reason."""
-
-    def setUp(self) -> None:
-        self.root = tempfile.mkdtemp(prefix='img-wait-')
-        self.addCleanup(shutil.rmtree, self.root, True)
-
-    def test_a_built_image_returns_at_once(self) -> None:
-        with _Builds(built=True).patch():
-            image.wait_for_image(_TAG, self.root, timeout_s=1, poll_s=0)
-
-    def test_it_waits_for_a_build_in_progress(self) -> None:
-        builds = _Builds()
-        held = image.try_build_lock(self.root)
-        assert held is not None
-
-        def finish() -> None:
-            builds.built = True
-            image.release_build_lock(held)
-
-        timer = threading.Timer(0.3, finish)
-        with builds.patch():
-            timer.start()
-            image.wait_for_image(_TAG, self.root, timeout_s=10, poll_s=0.05)
-        timer.join()
-        self.assertTrue(builds.built)
-
-    def test_no_image_and_no_build_says_restart_the_server(self) -> None:
-        with _Builds().patch(), self.assertRaises(image.ImageError) as caught:
-            image.wait_for_image(_TAG, self.root, timeout_s=1, poll_s=0)
-        self.assertIn('Restart the server', str(caught.exception))
-
-    def test_a_build_that_never_finishes_times_out(self) -> None:
-        held = image.try_build_lock(self.root)
-        assert held is not None
-        self.addCleanup(image.release_build_lock, held)
-        with _Builds().patch(), self.assertRaises(image.ImageError) as caught:
-            image.wait_for_image(_TAG, self.root, timeout_s=0.2, poll_s=0.05)
-        self.assertIn('still building', str(caught.exception))
-
-    def test_another_tags_failure_is_not_this_ones(self) -> None:
-        with self.assertRaises(image.ImageError):
-            with _Builds(error=image.ImageError('old recipe broke')).patch():
-                image.ensure_image(
-                    tag='localhost/omni-sbx-demo:ffffffffffffffff',
-                    spec=_SPEC, name='box', egress=(), worktree_root=self.root,
-                )
-        with _Builds().patch(), self.assertRaises(image.ImageError) as caught:
-            image.wait_for_image(_TAG, self.root, timeout_s=1, poll_s=0)
-        self.assertNotIn('old recipe broke', str(caught.exception))
 
 
 if __name__ == '__main__':

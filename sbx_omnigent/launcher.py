@@ -41,7 +41,7 @@ from omnigent.onboarding.sandboxes.base import (
 )
 from omnigent.onboarding.sandboxes.types import SandboxCapabilities
 
-from sbx_omnigent import agy, claude, codex, gce_metadata, image, sbx_cli
+from sbx_omnigent import agy, claude, codex, gce_metadata, run_image, sbx_cli
 from sbx_omnigent import swarm as swarm_mod
 from sbx_omnigent._compat import repo_workspace
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
@@ -578,7 +578,6 @@ class SbxLauncher(ExecModelHostLauncher):
         repo_url, repo_branch, repo_name = _normalize_repo_request(
             repos, repo_url, repo_branch, repo_name
         )
-        self._await_pipeline_image()
         if repo_url is None or not repo_url.startswith(_MOUNT_SENTINEL_PREFIX):
             # Non-sentinel: materialize the box with a throwaway scratch
             # mount (what provision used to do), then run the inherited
@@ -615,6 +614,7 @@ class SbxLauncher(ExecModelHostLauncher):
                 f'a Claude VM carries a model'
             )
         worktree = self._resolve_worktree_path(path)
+        session_image = run_image.for_session(worktree, self._image)
         if mode == 'rw':
             # Coder: the worktree IS the primary, read-write.
             workspaces = [worktree]
@@ -629,7 +629,7 @@ class SbxLauncher(ExecModelHostLauncher):
             mode,
             worktree,
         )
-        self._create_sandbox(sandbox_id, workspaces)
+        self._create_sandbox(sandbox_id, workspaces, image=session_image)
         self._apply_egress(
             sandbox_id,
             server_url,
@@ -683,31 +683,6 @@ class SbxLauncher(ExecModelHostLauncher):
             adc=credential == 'agy' and self._agy_update,
         )
         return worktree
-
-    def _await_pipeline_image(self) -> None:
-        """
-        Wait for a pipeline image the server is still building.
-
-        Every sandbox boots it with ``--pull never``, so before it
-        exists a launch fails, and a session whose launch failed keeps
-        failing. The server builds a missing image in the background at
-        start; this waits for that build (or a runner's) to finish.
-
-        :raises click.ClickException: If the build failed, nothing is
-            building the missing image, or the wait runs out.
-        """
-        if self._worktree_root is None or not image.is_pipeline_image(
-            self._image
-        ):
-            return
-        try:
-            image.wait_for_image(
-                self._image,
-                self._worktree_root,
-                timeout_s=image.WAIT_TIMEOUT_S,
-            )
-        except image.ImageError as exc:
-            raise click.ClickException(str(exc)) from exc
 
     @staticmethod
     def _split_mount_model(
@@ -827,7 +802,7 @@ class SbxLauncher(ExecModelHostLauncher):
         return tempfile.mkdtemp(prefix=f'sbx-{name}-')
 
     def _create_sandbox_command(
-        self, name: str, workspaces: list[str]
+        self, name: str, workspaces: list[str], image: str
     ) -> list[str]:
         """
         Build the ``sbx create shell`` argv for a set of workspaces.
@@ -839,6 +814,7 @@ class SbxLauncher(ExecModelHostLauncher):
         :param name: Sandbox name (``--name``).
         :param workspaces: Host PATH args in order; the first is the
             ``rw`` primary, later ones may carry a ``:ro`` suffix.
+        :param image: The template the sandbox boots.
         :returns: The full ``sbx create`` argv.
         """
         command = [
@@ -847,8 +823,8 @@ class SbxLauncher(ExecModelHostLauncher):
             'shell',
             *workspaces,
             '--template',
-            self._image,
-            *sbx_cli.pull_args(self._image),
+            image,
+            *sbx_cli.pull_args(image),
             '--name',
             name,
             '--quiet',
@@ -861,7 +837,9 @@ class SbxLauncher(ExecModelHostLauncher):
             command += ['--memory', self._memory]
         return command
 
-    def _create_sandbox(self, name: str, workspaces: list[str]) -> None:
+    def _create_sandbox(
+        self, name: str, workspaces: list[str], *, image: str | None = None
+    ) -> None:
         """
         Materialize a sandbox mounting *workspaces*.
 
@@ -873,9 +851,13 @@ class SbxLauncher(ExecModelHostLauncher):
         :param name: Sandbox name.
         :param workspaces: Host PATH args (see
             :meth:`_create_sandbox_command`).
+        :param image: The template to boot; the configured one when
+            ``None``.
         :raises click.ClickException: If ``sbx create`` fails.
         """
-        command = self._create_sandbox_command(name, workspaces)
+        command = self._create_sandbox_command(
+            name, workspaces, image or self._image
+        )
         with _CREATE_LOCK:
             self._await_create_stagger()
             try:

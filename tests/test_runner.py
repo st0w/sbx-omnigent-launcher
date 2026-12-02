@@ -33,6 +33,7 @@ from sbx_omnigent import (
     egress,
     harness_versions,
     pane,
+    run_image,
     sbx_cli,
     security_scan,
     verify,
@@ -420,7 +421,9 @@ class FakeWT:
         return True
 
     def write_run_artifact(self, run_id, relpath, content) -> bool:
-        if self.artifact_writes_fail:
+        # The run's image record is written first and is fatal; a test
+        # of a later artifact failing must get past it.
+        if self.artifact_writes_fail and relpath != run_image.RECORD:
             return False
         self.artifacts[relpath] = content
         return True
@@ -3442,7 +3445,7 @@ class TestTurnCapture(_Base):
         with self.assertRaises(R.PipelineRunError) as ctx:
             runner.run()
         self.assertIn('turn on', str(ctx.exception))   # the REAL error
-        self.assertEqual(wt.artifacts, {})
+        self.assertEqual(list(wt.artifacts), [run_image.RECORD])
 
 
 class TestLateWritesAreReconciled(_Base):
@@ -14131,11 +14134,11 @@ _WITH_IMAGE = _LINEAR + _IMAGE_BLOCK
 
 class TestThePipelineImageIsReadyBeforeTheRun(_Base):
     """The runner builds the pipeline's image once per recipe, before
-    any turn, and refuses a server whose agents would boot another
-    (#38)."""
+    any turn (#38)."""
 
     def setUp(self) -> None:
         super().setUp()
+        (self.root / 'w').mkdir()
         self.wt = str(self.root / 'w')
 
     def _ensure(self, text: str = _WITH_IMAGE, *, built: bool = True,
@@ -14154,7 +14157,6 @@ class TestThePipelineImageIsReadyBeforeTheRun(_Base):
     def _serve(self, cfg_text: str = _WITH_IMAGE) -> str:
         tag = image_spec.image_tag(self._cfg(cfg_text))
         assert tag is not None
-        sbx_image.publish_agent_image(self.wt, tag)
         return tag
 
     def test_a_pipeline_without_one_does_nothing(self) -> None:
@@ -14189,30 +14191,6 @@ class TestThePipelineImageIsReadyBeforeTheRun(_Base):
                 ),
             )
         self.assertIn('image.setup failed', caught.exception.format_message())
-
-    def test_a_server_with_another_image_is_refused(self) -> None:
-        sbx_image.publish_agent_image(self.wt, 'ghcr.io/x/host:v1')
-        with self.assertRaises(click.ClickException) as caught:
-            self._ensure()
-        message = caught.exception.format_message()
-        self.assertIn('ghcr.io/x/host:v1', message)
-        self.assertIn('--pipeline', message)
-
-    def test_a_server_that_published_nothing_is_refused(self) -> None:
-        with self.assertRaises(click.ClickException) as caught:
-            self._ensure()
-        self.assertIn('Restart the server', caught.exception.format_message())
-
-    def test_the_refusal_comes_before_any_build(self) -> None:
-        sbx_image.publish_agent_image(self.wt, 'ghcr.io/x/host:v1')
-        with mock.patch.object(sbx_image, 'build_image') as build, \
-                mock.patch.object(sbx_image, 'image_built') as is_built:
-            with self.assertRaises(click.ClickException):
-                ensure_pipeline_image(
-                    self._cfg(_WITH_IMAGE), self.wt, ()
-                )
-        is_built.assert_not_called()
-        build.assert_not_called()
 
     def test_a_build_in_progress_is_waited_for_not_repeated(self) -> None:
         self._serve()

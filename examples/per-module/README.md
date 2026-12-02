@@ -57,7 +57,7 @@ This is a long, expensive job — up to ~12 microVMs **per module**, and it
 pauses for your approval once per module — so drive it live:
 
 ```bash
-omni-sbx server --pipeline examples/per-module/pipeline.yaml
+omni-sbx server
 # then, from another shell, the runner (see ../../docs/PIPELINES.md):
 omni-sbx-pipeline examples/per-module/pipeline.yaml
 ```

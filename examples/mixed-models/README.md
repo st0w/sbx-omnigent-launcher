@@ -52,7 +52,7 @@ no human gate).
 
 ```bash
 # 1. Start the server WITH the pipeline (registers plan/build/sec/bugs).
-omni-sbx server -c <your-config.yaml> --pipeline examples/mixed-models/pipeline.yaml
+omni-sbx server -c <your-config.yaml>
 
 # 2. Fire the run. `omni-sbx-pipeline` is the console script; the module form
 #    below always works even if the script isn't on your PATH yet.
