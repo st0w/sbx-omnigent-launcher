@@ -50,6 +50,11 @@ class TestRunningNodes(_ParallelTest):
         both = threading.Barrier(2, timeout=5)
         self.parallel('review', [('a', both.wait), ('b', both.wait)])
 
+    def test_more_than_four_nodes_run_at_the_same_time(self) -> None:
+        # The VM budget decides how many VMs fit, not a count of nodes.
+        every = threading.Barrier(6, timeout=5)
+        self.parallel('review', [(n, every.wait) for n in 'abcdef'])
+
 
 class TestAFailedNode(_ParallelTest):
     def test_every_other_node_is_still_awaited(self) -> None:

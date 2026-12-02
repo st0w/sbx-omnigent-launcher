@@ -9,7 +9,6 @@ from collections.abc import Callable
 import click
 
 from sbx_omnigent.runner.captures import TurnCapture
-from sbx_omnigent.runner.limits import _MAX_PARALLEL_NODES
 
 #: Runs named callables side by side and waits for all of them; see
 #: :class:`ParallelNodes`.
@@ -44,6 +43,10 @@ class ParallelNodes:
         Falls through to a plain call for a single node, so a pipeline
         that declares no parallelism runs exactly as it did.
 
+        Every node starts at once. The host's VM budget decides how
+        many VMs run: a node whose VM does not fit waits for room
+        before it boots (see :mod:`sbx_omnigent.runner.vm_room`).
+
         EVERY node is awaited even after one fails. Returning early
         would leave the others driving turns in microVMs nothing is
         tracking any more — orphaned guests are the most expensive
@@ -66,7 +69,7 @@ class ParallelNodes:
         )
         failures: list[tuple[str, BaseException]] = []
         pool = concurrent.futures.ThreadPoolExecutor(
-            max_workers=min(len(nodes), _MAX_PARALLEL_NODES),
+            max_workers=len(nodes),
             thread_name_prefix=f'node-{label}',
         )
         interrupted = False

@@ -9,7 +9,6 @@ findings for triage to check.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
@@ -41,8 +40,6 @@ class ScanStage:
     :param driver: Creates the plugin's session and drives its turn.
     :param disposal: Frees that session once it reports.
     :param capture: Keeps the turn of a scan that wrote no report.
-    :param node_slots: Caps microVMs driven at once across the run; the
-        scan holds one only for its own turn.
     :param redrive_writer: Sends Critical and High findings to the
         writer the scan names.
     :param run_review: Runs a review stage again after that fix.
@@ -57,7 +54,6 @@ class ScanStage:
         driver: SessionDriver,
         disposal: SessionDisposal,
         capture: TurnCapture,
-        node_slots: threading.Semaphore,
         redrive_writer: RedriveWriter,
         run_review: Callable[[PipelineStage], None],
     ) -> None:
@@ -67,7 +63,6 @@ class ScanStage:
         self._driver = driver
         self._disposal = disposal
         self._capture = capture
-        self._node_slots = node_slots
         self._redrive_writer = redrive_writer
         self._run_review = run_review
 
@@ -138,8 +133,7 @@ class ScanStage:
             self.ctx.run_id, stage.id, from_node=stage.scans, replace=True
         )
         try:
-            with self._node_slots:
-                report = self._drive(stage, worktree, base)
+            report = self._drive(stage, worktree, base)
             if report is None:
                 raise PipelineRunError(
                     f'{stage.id}: the security scan wrote no report (no '

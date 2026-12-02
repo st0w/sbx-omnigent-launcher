@@ -277,7 +277,7 @@ class WriterStage:
                     f'fresh VM on the same worktree.'
                 )
                 # AFTER the guest is freed, so an outage is not waited
-                # out while a dead VM holds its slot.
+                # out while a dead VM holds its room on the VM budget.
                 time.sleep(_WRITER_RETRY_BACKOFF_S)
                 assert node.worktree is not None
                 node.session = self._driver.create(
