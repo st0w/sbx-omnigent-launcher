@@ -132,13 +132,16 @@ def read_all(folder: str) -> dict[str, Lease]:
     return leases
 
 
-def write(folder: str, name: str, lease: Lease) -> None:
+def write(folder: str, name: str, lease: BaseModel) -> None:
     """
     Write a lease, replacing any of that name.
 
+    A run's disk reservation is written the same way (see
+    :mod:`sbx_omnigent.vm_budget.disk`).
+
     :param folder: The budget's folder.
     :param name: Its file name.
-    :param lease: The lease.
+    :param lease: The lease, or a disk reservation.
     :raises OSError: If it cannot be written.
     """
     fd, staged = tempfile.mkstemp(dir=folder, prefix='.staged-')

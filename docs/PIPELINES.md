@@ -2165,7 +2165,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--keep` | Leave the microVMs + worktrees up for inspection instead of tearing down. |
 | `--no-interactive-plan` | Don't block the plan stage on human approval — use the planner's single-turn output as-is. |
 | `--no-auto-harvest` | Don't start an agy token harvester for this run; refuse instead when the swap secret is stale (use when one runs elsewhere). |
-| `--skip-disk-check` | Skip the preflight that refuses to start when free disk can't cover the run's microVMs. |
+| `--skip-disk-check` | Skip the preflight that refuses to start when free disk, less what other runs have set aside, can't cover the run's microVMs and worktrees. The run still sets its own estimate aside, so a run started after it counts it (see [Disk requirements](../README.md#disk-requirements)). |
 | `--skip-codex-check` | Skip the check that the server accepts the host Codex login, for a network that blocks WebSockets but reaches Codex over HTTPS (see [Codex notes](#codex-notes)). An expired access token is still refused. |
 | `--resume` | Continue the run with this `--run-id` instead of starting clean (see [Resuming a run](#resuming-a-run)). |
 | `--turn-timeout` | Seconds one agent turn may take, overriding the pipeline's `turn_timeout`. |

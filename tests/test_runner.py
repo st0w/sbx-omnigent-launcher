@@ -10934,11 +10934,11 @@ class TestDiskPreflight(_Base):
             )
         self.assertTrue(guard.call_args.kwargs['keep'])
 
-    def test_cli_skip_flag_bypasses_the_disk_guard(self) -> None:
+    def test_cli_skip_flag_turns_off_only_the_disk_check(self) -> None:
         cfg_path = self.root / 'pipeline.yaml'
         cfg_path.write_text(_LINEAR, encoding='utf-8')
         with mock.patch.object(
-            cli, 'preflight_disk', side_effect=AssertionError('ran')
+            cli, 'preflight_disk'
         ) as guard, mock.patch.object(cli, 'ensure_agy_harvester'), \
                 mock.patch.object(cli, 'preflight_sbx'), \
                 mock.patch.object(cli, '_drive'):
@@ -10952,7 +10952,7 @@ class TestDiskPreflight(_Base):
                 ],
             )
         self.assertEqual(res.exit_code, 0)
-        guard.assert_not_called()
+        self.assertFalse(guard.call_args.kwargs['check'])  # still reserves
 
 
 class TestChunkVmDisposal(_Base):

@@ -47,6 +47,7 @@ from sbx_omnigent.runner.server_client import (
 )
 from sbx_omnigent.runner.status import RunStatus, status_path
 from sbx_omnigent.swarm_session import SwarmSessionClient
+from sbx_omnigent.vm_budget.disk import DiskReservations
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.worktrees import WorktreeManager
 
@@ -271,10 +272,20 @@ def main(
         on_disk = _resume_worktree_count(
             runs, resumed, manager.read_run_state(resumed)
         )
-    if not skip_disk_check:
-        # A host that fills mid-run corrupts the VMs it is hosting, so
-        # refuse here rather than discover it as read-only filesystems.
-        preflight_disk(config, keep=keep, worktrees_on_disk=max(0, on_disk))
+    # A host that fills mid-run corrupts the VMs it is hosting, so
+    # refuse here rather than discover it as read-only filesystems.
+    # Skipping the check still sets the run's disk aside, so a run
+    # started beside it counts it. A refusal below ends the process,
+    # which frees the reservation; the run frees it when it ends.
+    disk_room = DiskReservations(worktree_root)
+    preflight_disk(
+        config,
+        keep=keep,
+        worktrees_on_disk=max(0, on_disk),
+        reservations=disk_room,
+        run=run_id or config.name,
+        check=not skip_disk_check,
+    )
     # Before ANY VM is provisioned: a Codex pipeline on a dead token
     # would otherwise fail every turn, minutes and several microVMs in.
     preflight_codex_auth(config)
@@ -329,6 +340,7 @@ def main(
         interrupted = False
     finally:
         agy.stop_harvester(harvester)
+        disk_room.release()
     if interrupted:
         # Teardown has run and the harvester is stopped. A worker of a
         # parallel stage can still be inside a turn's HTTP wait, and the

@@ -239,6 +239,7 @@ class TestCommand(_WithLogin):
             ),
             reclaim_for_resume=mock.DEFAULT,
             _resume_worktree_count=mock.Mock(return_value=0),
+            preflight_disk=mock.DEFAULT,
             preflight_codex_auth=mock.DEFAULT,
             preflight_codex_login=mock.DEFAULT,
             ensure_pipeline_image=mock.DEFAULT,

@@ -1,11 +1,11 @@
 """
 Admitting VMs against the budget, across every process on the host.
 
-Every admission reads the leases under one lock (``flock`` on a file
-in the budget's folder), so two processes, or two threads of the
-server, never both take the last room. The lock is held only to read
-and write leases, never while a VM is created, and never while a VM
-waits for room.
+Every admission reads the leases under the budget's one lock (see
+:mod:`sbx_omnigent.vm_budget.lock`), so two processes, or two threads
+of the server, never both take the last room. The lock is held only to
+read and write leases, never while a VM is created, and never while a
+VM waits for room.
 
 A runner waits for room before it asks the server for a session, and
 leaves a claim (see :mod:`sbx_omnigent.vm_budget.leases`). The server's
@@ -23,13 +23,11 @@ never ask sbx anything.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import logging
-import os
 import time
 from collections.abc import Callable, Iterator
 
-from sbx_omnigent.vm_budget import leases, owner, record, sizes
+from sbx_omnigent.vm_budget import leases, lock, owner, record, sizes
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.listing import listed_sandboxes
 from sbx_omnigent.vm_budget.owner import Owner
@@ -42,9 +40,6 @@ _POLL_S = 5.0
 
 #: How often a waiting VM says it is still waiting.
 _NOTE_EVERY_S = 300.0
-
-#: The lock file, in the budget's folder.
-_LOCK = 'lock'
 
 
 class BudgetFull(BudgetError):
@@ -126,7 +121,7 @@ class Ledger:
         :returns: Whether there was one to give back.
         """
         me = self._owner()
-        with self._locked() as folder:
+        with lock.locked(self._root) as folder:
             for name, lease in leases.read_all(folder).items():
                 if (
                     lease.sandbox is None
@@ -224,7 +219,7 @@ class Ledger:
         :param lease: The VM's lease.
         :returns: Whether a claim was taken.
         """
-        with self._locked() as folder:
+        with lock.locked(self._root) as folder:
             for claim, held in leases.read_all(folder).items():
                 if (
                     held.sandbox is None
@@ -268,7 +263,7 @@ class Ledger:
                     f'{what} needs {sizes.gib(lease.memory)}, more than '
                     f'the whole VM budget of {sizes.gib(budget.budget)}'
                 )
-            with self._locked() as folder:
+            with lock.locked(self._root) as folder:
                 held = self._held(folder, lease.memory, budget.budget)
                 if held is None:
                     leases.write(folder, name, lease)
@@ -333,7 +328,7 @@ class Ledger:
         :param lease: Its new lease, or ``None`` to remove it.
         """
         try:
-            with self._locked() as folder:
+            with lock.locked(self._root) as folder:
                 if lease is None:
                     leases.remove(folder, name)
                 else:
@@ -346,20 +341,3 @@ class Ledger:
         if self._me is None:
             self._me = owner.current()
         return self._me
-
-    @contextlib.contextmanager
-    def _locked(self) -> Iterator[str]:
-        """
-        Hold the budget's lock.
-
-        :returns: The budget's folder, checked safe.
-        :raises BudgetError: If the folder is missing or not safe.
-        """
-        folder = record.folder(self._root)
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
-        fd = os.open(os.path.join(folder, _LOCK), flags, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield folder
-        finally:
-            os.close(fd)

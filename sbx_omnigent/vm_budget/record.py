@@ -6,7 +6,8 @@ Only the server reads the sandbox config (``sandbox.sbx.memory`` and
 budget and writes it to :data:`RECORD` in :data:`FOLDER`, at the top of
 ``sbx.worktree_root``, which every runner's ``--worktree-root`` already
 equals (see :mod:`sbx_omnigent.egress`). The folder also holds every
-VM's lease (see :mod:`sbx_omnigent.vm_budget.ledger`). It is never
+VM's lease (see :mod:`sbx_omnigent.vm_budget.ledger`) and every run's
+disk reservation (see :mod:`sbx_omnigent.vm_budget.disk`). It is never
 mounted into a VM: only directories under ``nodes/`` of a run are.
 """
 
