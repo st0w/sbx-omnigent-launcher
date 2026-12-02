@@ -16,8 +16,8 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from sbx_omnigent import image
-from sbx_omnigent.pipeline.bundles import materialize_agents
+from sbx_omnigent import image, registered_agents
+from sbx_omnigent.pipeline.bundles import bundle_digests, materialize_agents
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.image_spec import image_tag
 from sbx_omnigent.pipeline.load import load_pipeline
@@ -35,6 +35,9 @@ _PIPELINE_IMAGE_ENV = 'OMNI_SBX_PIPELINE_IMAGE'
 #: its image when it is missing.
 _PIPELINE_PATH_ENV = 'OMNI_SBX_PIPELINE_PATH'
 _PIPELINE_IMAGE_BASE_ENV = 'OMNI_SBX_PIPELINE_IMAGE_BASE'
+#: What the server registered for the ``--pipeline`` file, held until
+#: the sandbox config parse knows where to publish it.
+_PIPELINE_AGENTS_ENV = 'OMNI_SBX_PIPELINE_AGENTS'
 
 
 def pipeline_agent_image(configured: str) -> str:
@@ -159,6 +162,46 @@ def ensure_pipeline_image(
     ).start()
 
 
+def prepare_pipeline(
+    egress_allow: tuple[str, ...], worktree_root: str | None
+) -> None:
+    """
+    Ready the ``--pipeline`` file's image and record its agents.
+
+    :param egress_allow: Hosts the image build may reach.
+    :param worktree_root: ``sbx.worktree_root``; ``None`` builds and
+        records nothing.
+    :raises ValueError: If the pipeline file cannot be read, or the
+        record cannot be written, which fails startup: a runner that
+        cannot read the record refuses to run.
+    """
+    ensure_pipeline_image(egress_allow, worktree_root)
+    publish_registered_agents(worktree_root)
+
+
+def publish_registered_agents(worktree_root: str | None) -> None:
+    """
+    Publish what :func:`register_pipeline_agents` registered.
+
+    Nothing is published when the server was started without
+    ``--pipeline``.
+
+    :param worktree_root: ``sbx.worktree_root``.
+    :raises ValueError: If the record cannot be written.
+    """
+    held = os.environ.get(_PIPELINE_AGENTS_ENV)
+    if held is None or worktree_root is None:
+        return
+    record = registered_agents.RegisteredAgents.model_validate_json(held)
+    try:
+        registered_agents.publish(worktree_root, record)
+    except OSError as exc:
+        raise ValueError(
+            f'could not record the registered pipeline agents in '
+            f"'sandbox.sbx.worktree_root' ({worktree_root}): {exc}"
+        ) from exc
+
+
 def extract_pipeline_flag(
     argv: list[str],
 ) -> tuple[list[str], str | None]:
@@ -217,8 +260,12 @@ def register_pipeline_agents(
         config = load_pipeline(pipeline_path)
         dest = _PIPELINE_AGENTS_ROOT / config.name
         mapping = materialize_agents(config, dest)
+        registered = registered_agents.RegisteredAgents(
+            pipeline=config.name, agents=bundle_digests(config)
+        )
     except PipelineError as exc:
         raise SystemExit(f'pipeline error: {exc}') from exc
+    os.environ[_PIPELINE_AGENTS_ENV] = registered.model_dump_json()
     tag = image_tag(config)
     if tag is not None and config.image is not None:
         os.environ[_PIPELINE_IMAGE_ENV] = tag

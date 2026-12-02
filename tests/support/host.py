@@ -22,6 +22,7 @@ from sbx_omnigent import (
     harness_versions,
     orphans,
 )
+from sbx_omnigent.runner import cli as runner_cli
 from tests.support.claude_plugins import PluginHome
 
 
@@ -35,6 +36,8 @@ class HostStandIns:
     :param runner_log: For :func:`guest_log.read_runner_log`.
     :param orphan_advice: For :func:`orphans.orphan_advice`.
     :param plugins: The home Claude Code plugins are read from.
+    :param stale_agents: For the runner's check of the agents the
+        server registered.
     """
 
     read_versions: mock.MagicMock
@@ -42,6 +45,7 @@ class HostStandIns:
     runner_log: mock.MagicMock
     orphan_advice: mock.MagicMock
     plugins: PluginHome
+    stale_agents: mock.MagicMock
 
 
 def isolate_from_host(case: unittest.TestCase, root: Path) -> HostStandIns:
@@ -90,10 +94,19 @@ def isolate_from_host(case: unittest.TestCase, root: Path) -> HostStandIns:
         claude_plugins, 'resolve',
         functools.partial(claude_plugins.resolve, home=plugins.home),
     ))
+    # Never require a running server's record of the agents it
+    # registered. These tests start the runner with no server, so
+    # every one would be refused before it ran;
+    # tests/test_registered_agents.py tests the check itself.
+    stale_agents = mock.MagicMock(return_value=None)
+    case.enterContext(mock.patch.object(
+        runner_cli, 'refuse_stale_agents', stale_agents
+    ))
     return HostStandIns(
         read_versions=read_versions,
         probe_login=probe_login,
         runner_log=runner_log,
         orphan_advice=orphan_advice,
         plugins=plugins,
+        stale_agents=stale_agents,
     )

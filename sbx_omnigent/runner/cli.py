@@ -16,6 +16,7 @@ from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.agents import resolve_agent_ids
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
+from sbx_omnigent.runner.preflight.agents import refuse_stale_agents
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
     preflight_egress,
@@ -221,6 +222,7 @@ def main(
     publish_token_provider()
     # A config problem, so it refuses in seconds, before sbx is asked.
     operator_egress = read_operator_egress(config, worktree_root)
+    refuse_stale_agents(config, worktree_root)
     # The folder this pipeline's runs live in, apart from another
     # pipeline's runs of the same id. The worktree root itself keeps
     # what the server publishes there, read above and below.

@@ -13212,11 +13212,10 @@ class TestPublishTokenIsValidatedEarlyAndReadLate(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='tok-cli-'))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        isolate_from_host(self, self.root)
         self.cfg = self.root / 'pipeline.yaml'
         self.cfg.write_text(_LINEAR, encoding='utf-8')
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
 
     def _invoke(self, *extra: str):
         with mock.patch.object(cli, 'preflight_sbx'), \
