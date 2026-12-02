@@ -164,7 +164,8 @@ def _base_path(value: object, declared_in: Path) -> Path:
 
     :param value: The ``extends:`` value.
     :param declared_in: The file that wrote it.
-    :returns: The base's path, resolved against *declared_in*'s folder.
+    :returns: The base's path: an absolute one as written, a relative
+        one resolved against *declared_in*'s folder.
     :raises PipelineError: If it is not a non-empty string.
     """
     if not isinstance(value, str) or not value.strip():

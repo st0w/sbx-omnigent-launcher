@@ -70,6 +70,13 @@ class TestPathsResolveAgainstTheirOwnFile(ExtendsTest):
         self.assertEqual(self.project(task_file='brief.md').task, 'the brief')
 
 
+class TestTheBaseItNames(ExtendsTest):
+    def test_an_absolute_path_is_used_as_written(self) -> None:
+        base = str(self.root / 'shared' / 'base.yaml')
+        config = self.project(extends=base)
+        self.assertEqual(list(config.agents), ['build', 'sec'])
+
+
 class TestChains(ExtendsTest):
     def test_a_base_may_extend_another(self) -> None:
         self.write('shared/root.yaml', {'prewarm': False, 'turn_timeout': 9})
