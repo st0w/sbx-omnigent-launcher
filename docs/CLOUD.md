@@ -187,6 +187,13 @@ sandbox:
 - A session no runner set room aside for (one started from the UI)
   waits at most a minute, then fails its launch, rather than outlast
   Omnigent's own wait for a launch.
+- A run keeps a writer that a review or the gate can loop back to up and
+  idle, holding its room. When any VM of the run has waited ten minutes for
+  room, the run frees those idle writers (again each further ten minutes), so
+  two runs cannot wait on each other forever. A loop-back to a freed writer
+  boots a new session on the same worktree, without the old conversation.
+  See "A writer kept for a loop-back is freed when room runs short" in
+  `docs/PIPELINES.md`.
 - A runner sets no limit of its own on how many of its nodes run at once:
   every node of a `parallel:` block starts together, and the budget decides
   how many VMs come up.

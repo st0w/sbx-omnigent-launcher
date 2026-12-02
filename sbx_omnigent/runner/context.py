@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sbx_omnigent.pipeline.model import PipelineConfig, PipelineStage
@@ -33,6 +34,9 @@ class RunContext:
     :param vm_budget: The host's VM budget every VM of the run is
         admitted against, or ``None`` for none (a runner built outside
         the command).
+    :param free_idle_vms: Frees the writer VMs the run keeps idle for
+        a re-drive, when one of its VMs has waited long for room; see
+        :mod:`sbx_omnigent.runner.vm_room`.
     """
 
     config: PipelineConfig
@@ -44,3 +48,4 @@ class RunContext:
     lock: threading.RLock
     max_rounds: int
     vm_budget: Ledger | None = None
+    free_idle_vms: Callable[[], list[str]] | None = None

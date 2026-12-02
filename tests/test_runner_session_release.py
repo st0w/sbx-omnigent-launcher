@@ -57,11 +57,13 @@ class _ReleaseTest(unittest.TestCase):
         self.writer.reconcile_late_writes.side_effect = (
             lambda node: self.events.append(('land', node))
         )
+        self.idle = mock.Mock()
 
     def release(self, *, keep: bool = False) -> SessionRelease:
         return SessionRelease(
             self.ctx, progress=self.progress, registry=self.registry,
-            disposal=self.disposal, writer=self.writer, keep=keep,
+            disposal=self.disposal, writer=self.writer, idle=self.idle,
+            keep=keep,
         )
 
     def node(self, stage_id: str, kind: str, session: str | None) -> None:
@@ -111,6 +113,17 @@ class TestAWriter(_ReleaseTest):
         self.node('build', 'writer', 's-build')
         self.release().after_stage(_BUILD, 'writer')
         self.assertEqual(self.events, [])
+
+    def test_one_kept_up_may_be_freed_while_idle(self) -> None:
+        self.terminal.return_value = False
+        self.node('build', 'writer', 's-build')
+        self.release().after_stage(_BUILD, 'writer')
+        self.idle.keep.assert_called_once_with('build')
+
+    def test_one_freed_now_is_not_kept(self) -> None:
+        self.node('build', 'writer', 's-build')
+        self.release().after_stage(_BUILD, 'writer')
+        self.idle.keep.assert_not_called()
 
     def test_its_late_work_lands_before_the_vm_goes(self) -> None:
         self.node('build', 'writer', 's-build')

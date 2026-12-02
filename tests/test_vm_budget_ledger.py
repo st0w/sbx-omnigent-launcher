@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -272,6 +273,25 @@ class TestClaims(_Case):
         )
         self.ledger().claim(W)
         self.assertEqual(self.host.slept, 50)
+
+    def test_a_waiting_claim_is_told_how_long_with_the_lock_free(
+        self,
+    ) -> None:
+        self.full()
+        told: list[float] = []
+
+        def waiting(waited: float) -> None:
+            fd = os.open(os.path.join(self.folder, 'lock'), os.O_RDWR)
+            try:  # raises BlockingIOError while the ledger holds it
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            told.append(waited)
+            if len(told) == 2:
+                self.host.listed.discard('a')
+
+        self.ledger().claim(W, waiting=waiting)
+        self.assertEqual(told, [0.0, 5.0])
 
     def test_releasing_gives_back_only_this_process_claim(self) -> None:
         self.ledger(OTHER).claim(W)

@@ -15,6 +15,7 @@ import click
 
 from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
+from sbx_omnigent.runner.idle_writers import IdleWriters
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.session_disposal import SessionDisposal
 from sbx_omnigent.runner.session_registry import SessionRegistry
@@ -34,6 +35,8 @@ class SessionRelease:
     :param disposal: Frees a session and its microVM.
     :param writer: Lands a writer's late work, and holds the pre-warmed
         writers.
+    :param idle: Told of each writer kept up for a re-drive, which it
+        may free when another VM waits long for room.
     :param keep: ``--keep``: free nothing, for inspection.
     """
 
@@ -45,6 +48,7 @@ class SessionRelease:
         registry: SessionRegistry,
         disposal: SessionDisposal,
         writer: WriterStage,
+        idle: IdleWriters,
         keep: bool,
     ) -> None:
         self.ctx = ctx
@@ -52,6 +56,7 @@ class SessionRelease:
         self._registry = registry
         self._disposal = disposal
         self._writer = writer
+        self._idle = idle
         self._keep = keep
         #: node id -> its transcript, captured just before the session
         #: was freed. Disposing DELETES a session, so a reader whose
@@ -100,6 +105,7 @@ class SessionRelease:
             return
         if kind == 'writer':
             if not self._writer_never_re_driven(stage):
+                self._idle.keep(stage.id)
                 return
             # Freeing the VM ends the agent's writes, and a
             # native-terminal writer keeps working past its own settle.

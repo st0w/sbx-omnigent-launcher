@@ -14,12 +14,14 @@ import click
 from sbx_omnigent.pipeline.model import PipelineStage
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
+from sbx_omnigent.runner.idle_writers import IdleWriters
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.prompts.writer import (
     _WRITER_FINISH,
     _WRITER_FINISH_ASK,
 )
 from sbx_omnigent.runner.records.results import NodeResult
+from sbx_omnigent.runner.session_registry import SessionRegistry
 from sbx_omnigent.runner.stages.writer import WriterStage
 from sbx_omnigent.swarm_session import (
     SwarmRunnerUnavailable,
@@ -91,11 +93,17 @@ class _WriterTest(unittest.TestCase):
             stage_by_id={s.id: s for s in (_TESTS, _BUILD, _SOLO, _NEEDS)},
             lock=threading.RLock(), max_rounds=3,
         )
+        self.registry = SessionRegistry()
+        self.idle = IdleWriters(
+            ctx, registry=self.registry, disposal=self.disposal,
+            reconcile=lambda _node: None,
+        )
         return WriterStage(
             ctx, progress=self.progress, book=self.book,
             driver=self.driver, disposal=self.disposal,
             capture=self.capture, disputes=self.disputes,
-            policy=self.policy, turns=self.turns, resume=resume,
+            policy=self.policy, turns=self.turns,
+            idle=self.idle, resume=resume,
         )
 
     def sent(self) -> list[str]:
@@ -238,6 +246,21 @@ class TestARedrive(_WriterTest):
         self.replies = [_DONE]
         self.stage().redrive('solo', 'f')
         self.assertNotIn('solo', self.book.reviewed_ok)
+
+    def test_it_is_not_freed_while_it_is_driven(self) -> None:
+        stage = self.stage()
+        self.registry.sessions.append('sess-0')
+        self.idle.keep('solo')
+        freed: list[list[str]] = []
+
+        def reply(*_a: object, **_kw: object) -> str:
+            freed.append(self.idle.free())
+            return _DONE
+
+        self.driver.drive.side_effect = reply
+        stage.redrive('solo', 'f')
+        self.assertEqual(freed, [[]])
+        self.assertEqual(self.idle.free(), ['solo'])
 
     def test_a_restored_writer_gets_a_session_on_its_worktree(
         self,

@@ -166,7 +166,9 @@ class VerifyGate:
             f'sandbox (this installs a toolchain and builds from clean).'
         )
         name = verify.sandbox_name(self.ctx.config.name, run_id, node_id)
-        with vm_room.held(self.ctx.vm_budget, name, spec.memory):
+        with vm_room.held(
+            self.ctx.vm_budget, name, spec.memory, self.ctx.free_idle_vms
+        ):
             return self._verify(name, workspace, spec)
 
     def _verify(
