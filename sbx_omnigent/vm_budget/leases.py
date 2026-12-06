@@ -15,7 +15,9 @@ A lease charges one VM's memory against the budget. It is one of:
 
 What has ended is found, not reported: a claim ends with its process,
 a created VM ends when sbx no longer lists it, and one being created
-ends when neither holds. No process has to clean up after itself, so a
+ends when neither holds. sbx lists only the calling user's sandboxes,
+so a created VM of another user's is counted until that user finds it
+ended. No process has to clean up after itself, so a
 crash frees what the crashed process held.
 """
 
@@ -42,6 +44,9 @@ from sbx_omnigent.vm_budget.record import BudgetError, read_regular
 
 #: A lease's file name: its kind and a name safe in a path.
 _FILE = re.compile(r'(claim|vm)-([A-Za-z0-9][A-Za-z0-9_.-]{0,127})\.json')
+
+#: A lease's mode: the group reads it.
+_MODE = 0o640
 
 #: A sandbox name a lease can carry in its file name.
 _SANDBOX = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
@@ -70,18 +75,25 @@ class Lease(BaseModel):
 
 
 def live(
-    lease: Lease, listed: frozenset[str], alive: Callable[[Owner], bool]
+    lease: Lease,
+    listed: frozenset[str] | None,
+    alive: Callable[[Owner], bool],
 ) -> bool:
     """
     Whether a lease still holds memory.
 
     :param lease: The lease.
-    :param listed: The sandboxes sbx lists.
+    :param listed: The sandboxes sbx lists for the lease's user, or
+        ``None`` when they cannot be listed: sbx lists only the
+        calling user's sandboxes, so a VM of another user's is
+        counted for as long as it may be up.
     :param alive: Whether a process still runs.
     :returns: Whether it must still be charged.
     """
     if lease.sandbox is None:
         return alive(lease.owner)
+    if listed is None:
+        return lease.created or alive(lease.owner)
     if lease.sandbox in listed:
         return True
     return not lease.created and alive(lease.owner)
@@ -105,11 +117,13 @@ def claim_file() -> str:
     return f'claim-{secrets.token_hex(8)}.json'
 
 
-def read_all(folder: str) -> dict[str, Lease]:
+def read_all(folder: str, uid: int | None = None) -> dict[str, Lease]:
     """
-    Every lease in the folder.
+    Every lease in one user's subfolder.
 
-    :param folder: The budget's folder.
+    :param folder: The subfolder.
+    :param uid: The user who must own every lease in it, or ``None``
+        for anyone.
     :returns: Each lease by its file name.
     :raises BudgetError: If a lease cannot be read. It is never
         skipped: a lease left out would let a VM start the host has
@@ -121,7 +135,8 @@ def read_all(folder: str) -> dict[str, Lease]:
     for name in names:
         path = os.path.join(folder, name)
         try:
-            leases[name] = Lease.model_validate_json(read_regular(path))
+            text = read_regular(path, uid=uid)
+            leases[name] = Lease.model_validate_json(text)
         except FileNotFoundError:
             continue  # ended between the listing and the read
         except ValueError as exc:
@@ -137,9 +152,10 @@ def write(folder: str, name: str, lease: BaseModel) -> None:
     Write a lease, replacing any of that name.
 
     A run's disk reservation is written the same way (see
-    :mod:`sbx_omnigent.vm_budget.disk`).
+    :mod:`sbx_omnigent.vm_budget.disk`). Readable by the folder's
+    group, so every runner user counts it.
 
-    :param folder: The budget's folder.
+    :param folder: This user's subfolder.
     :param name: Its file name.
     :param lease: The lease, or a disk reservation.
     :raises OSError: If it cannot be written.
@@ -147,6 +163,7 @@ def write(folder: str, name: str, lease: BaseModel) -> None:
     fd, staged = tempfile.mkstemp(dir=folder, prefix='.staged-')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            os.fchmod(fh.fileno(), _MODE)
             fh.write(lease.model_dump_json())
         os.replace(staged, os.path.join(folder, name))
     except BaseException:
@@ -159,7 +176,7 @@ def remove(folder: str, name: str) -> None:
     """
     Remove a lease, if it is still there.
 
-    :param folder: The budget's folder.
+    :param folder: This user's subfolder: a user removes only its own.
     :param name: Its file name.
     """
     try:

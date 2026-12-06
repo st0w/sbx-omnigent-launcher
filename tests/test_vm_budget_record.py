@@ -12,6 +12,9 @@ from sbx_omnigent.vm_budget import record
 from sbx_omnigent.vm_budget.record import Budget, BudgetError
 from sbx_omnigent.vm_budget.sizes import GIB
 
+#: A uid that owns nothing here: another project's runner.
+OTHER = os.geteuid() + 1
+
 
 class TestForServer(unittest.TestCase):
     def test_the_host_less_the_reserve(self) -> None:
@@ -56,11 +59,27 @@ class TestPublishAndRead(unittest.TestCase):
         record.publish(self.root, budget)
         self.assertEqual(record.read(self.root), budget)
 
-    def test_the_folder_and_record_are_owner_only(self) -> None:
+    def test_the_folder_and_record_are_readable_by_the_group(self) -> None:
+        # Runners of other users read them through the folder's group.
         record.publish(self.root, Budget(budget=1, session_vm=1))
         folder = os.path.join(self.root, record.FOLDER)
-        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
-        self.assertEqual(os.stat(self._path()).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o750)
+        self.assertEqual(os.stat(self._path()).st_mode & 0o777, 0o640)
+
+    def test_another_user_reads_what_the_server_published(self) -> None:
+        budget = Budget(budget=50 * GIB, session_vm=6 * GIB)
+        record.publish(self.root, budget)
+        os.chmod(self.root, 0o755)
+        self.assertEqual(record.read(self.root, uid=OTHER), budget)
+
+    def test_another_user_refuses_a_root_others_can_write(self) -> None:
+        # Anyone who can write the worktree root could have made the
+        # folder in the server's place.
+        record.publish(self.root, Budget(budget=1, session_vm=1))
+        os.chmod(self.root, 0o775)
+        with self.assertRaises(BudgetError) as caught:
+            record.read(self.root, uid=OTHER)
+        self.assertIn('writable by no one else', str(caught.exception))
 
     def test_none_published_says_to_restart_the_server(self) -> None:
         os.makedirs(os.path.join(self.root, record.FOLDER), 0o700)
@@ -117,7 +136,7 @@ class TestPublishAndRead(unittest.TestCase):
         os.chmod(folder, 0o770)
         with self.assertRaises(BudgetError) as caught:
             record.read(self.root)
-        self.assertIn('chmod 700', str(caught.exception))
+        self.assertIn('chmod 750', str(caught.exception))
 
     def test_a_folder_that_is_a_file_is_refused(self) -> None:
         os.makedirs(self.root)
@@ -125,6 +144,51 @@ class TestPublishAndRead(unittest.TestCase):
             fh.write('x')
         with self.assertRaises(BudgetError):
             record.read(self.root)
+
+
+
+class TestMakeDir(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix='vm-make-dir-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = os.path.join(self.tmp, 'd')
+
+    def test_the_mode_is_exact_whatever_the_umask(self) -> None:
+        old = os.umask(0o077)
+        try:
+            record.make_dir(self.path, 0o750)
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(self.path).st_mode & 0o7777, 0o750)
+
+    def test_an_inherited_setgid_bit_is_kept(self) -> None:
+        os.chmod(self.tmp, 0o2750)
+        record.make_dir(self.path, 0o750)
+        self.assertEqual(os.stat(self.path).st_mode & 0o7777, 0o2750)
+
+    def test_an_existing_folder_is_left_as_it_is(self) -> None:
+        os.mkdir(self.path, 0o700)
+        record.make_dir(self.path, 0o750)
+        self.assertEqual(os.stat(self.path).st_mode & 0o7777, 0o700)
+
+
+class TestReadRegular(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix='vm-regular-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = os.path.join(self.tmp, 'f.json')
+        with open(self.path, 'w', encoding='utf-8') as fh:
+            fh.write('{}')
+
+    def test_a_file_of_the_expected_owner_is_read(self) -> None:
+        self.assertEqual(
+            record.read_regular(self.path, uid=os.geteuid()), '{}'
+        )
+
+    def test_a_file_of_another_owner_is_refused(self) -> None:
+        with self.assertRaises(BudgetError) as caught:
+            record.read_regular(self.path, uid=OTHER)
+        self.assertIn(f'uid {OTHER}', str(caught.exception))
 
 
 if __name__ == '__main__':

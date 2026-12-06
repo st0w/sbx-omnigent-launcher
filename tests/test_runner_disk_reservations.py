@@ -19,7 +19,7 @@ from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner import cli
 from sbx_omnigent.runner.preflight.disk import disk_need, preflight_disk
-from sbx_omnigent.vm_budget import disk, record
+from sbx_omnigent.vm_budget import disk, folders, record
 from sbx_omnigent.vm_budget.disk import DiskReservations
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
@@ -70,7 +70,8 @@ class _Case(unittest.TestCase):
         self.orphan_advice = isolate_from_host(self, self.root).orphan_advice
         self.wt = str(self.root / 'w')
         record.publish(self.wt, Budget(budget=64 * GIB, session_vm=GIB))
-        self.folder = os.path.join(self.wt, record.FOLDER)
+        self.top = os.path.join(self.wt, record.FOLDER)
+        self.folder = folders.own(self.top, os.geteuid())
         self.cfg_path = self.root / 'pipeline.yaml'
         self.cfg_path.write_text(_PIPELINE, encoding='utf-8')
         self.config: PipelineConfig = load_pipeline(self.cfg_path)
@@ -166,7 +167,7 @@ class TestPreflightWithReservations(_Case):
     def test_a_budget_folder_it_cannot_use_is_refused_in_its_words(
         self,
     ) -> None:
-        shutil.rmtree(self.folder)
+        shutil.rmtree(self.top)
         with self.assertRaises(click.ClickException) as caught:
             preflight_disk(
                 self.config, usage=_Usage(_NEEDED),

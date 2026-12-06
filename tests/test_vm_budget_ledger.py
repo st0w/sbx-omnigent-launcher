@@ -12,7 +12,7 @@ import threading
 import unittest
 from collections.abc import Callable
 
-from sbx_omnigent.vm_budget import leases, record
+from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget import ledger as ledger_mod
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import BudgetFull, Ledger
@@ -56,7 +56,8 @@ class _Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         # Room for three session VMs.
         record.publish(self.root, Budget(budget=12 * GIB, session_vm=4 * GIB))
-        self.folder = os.path.join(self.root, record.FOLDER)
+        self.top = os.path.join(self.root, record.FOLDER)
+        self.folder = folders.own(self.top, os.geteuid())
         self.host = _Host()
 
     def ledger(self, me: Owner = ME) -> Ledger:
@@ -281,7 +282,7 @@ class TestClaims(_Case):
         told: list[float] = []
 
         def waiting(waited: float) -> None:
-            fd = os.open(os.path.join(self.folder, 'lock'), os.O_RDWR)
+            fd = os.open(os.path.join(self.top, 'lock'), os.O_RDWR)
             try:  # raises BlockingIOError while the ledger holds it
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             finally:
@@ -308,7 +309,7 @@ class TestSettling(_Case):
         with self.assertLogs(ledger_mod.__name__, 'WARNING') as logs:
             with self.ledger().admitted('a'):
                 os.chmod(self.folder, 0o770)
-        os.chmod(self.folder, 0o700)
+        os.chmod(self.folder, 0o750)
         self.assertIn('could not settle', logs.output[0])
 
 

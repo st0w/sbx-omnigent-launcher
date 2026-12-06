@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 
-from sbx_omnigent.vm_budget import disk, leases, lock, record
+from sbx_omnigent.vm_budget import disk, folders, leases, lock, record
 from sbx_omnigent.vm_budget.disk import (
     DiskReservations,
     DiskShort,
@@ -31,7 +31,8 @@ class _Case(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix='vm-disk-')
         self.addCleanup(shutil.rmtree, self.root, True)
         record.publish(self.root, Budget(budget=8 * GIB, session_vm=GIB))
-        self.folder = os.path.join(self.root, record.FOLDER)
+        self.top = os.path.join(self.root, record.FOLDER)
+        self.folder = folders.own(self.top, os.geteuid())
         self.running = {ME, OTHER}
 
     def reservations(self, me: Owner = ME) -> DiskReservations:
@@ -109,7 +110,7 @@ class TestReserve(_Case):
     def test_free_space_is_measured_with_the_lock_held(self) -> None:
         # Two runs starting together must not both see the same space.
         def free() -> int:
-            fd = os.open(os.path.join(self.folder, lock.LOCK), os.O_RDWR)
+            fd = os.open(os.path.join(self.top, lock.LOCK), os.O_RDWR)
             try:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -135,7 +136,7 @@ class TestReserve(_Case):
         self.assertEqual(self.held(), {})
 
     def test_a_missing_budget_folder_is_refused(self) -> None:
-        shutil.rmtree(self.folder)
+        shutil.rmtree(self.top)
         with self.assertRaises(BudgetError):
             self.reservations().reserve(
                 GB, pipeline='app', run='r1', free=None
@@ -157,7 +158,7 @@ class TestRelease(_Case):
     def test_it_never_raises_when_the_folder_is_gone(self) -> None:
         mine = self.reservations()
         mine.reserve(GB, pipeline='app', run='r1', free=None)
-        shutil.rmtree(self.folder)
+        shutil.rmtree(self.top)
         with self.assertLogs('sbx_omnigent.vm_budget.disk', 'WARNING'):
             mine.release()
 

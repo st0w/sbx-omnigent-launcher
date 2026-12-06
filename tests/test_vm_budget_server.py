@@ -14,7 +14,14 @@ import click
 from sbx_omnigent import launcher as launcher_mod
 from sbx_omnigent.entrypoint import _build_sbx_config
 from sbx_omnigent.launcher import SbxLauncher
-from sbx_omnigent.vm_budget import leases, record, server, session
+from sbx_omnigent.vm_budget import (
+    folders,
+    leases,
+    lock,
+    record,
+    server,
+    session,
+)
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
@@ -41,6 +48,24 @@ class TestStart(_Root):
         self.assertEqual(
             record.read(self.root), Budget(budget=54 * GIB, session_vm=6 * GIB)
         )
+
+    def test_it_makes_its_own_subfolder_and_the_lock_file(self) -> None:
+        # Runners of other users open the lock file; they cannot make
+        # it.
+        server.start(self.root, '10g', '6g')
+        top = os.path.join(self.root, record.FOLDER)
+        self.assertTrue(os.path.isfile(os.path.join(top, lock.LOCK)))
+        self.assertTrue(os.path.isdir(os.path.join(top, str(os.geteuid()))))
+
+    def test_records_of_the_old_layout_are_removed(self) -> None:
+        # A restart ended every VM they could name.
+        top = os.path.join(self.root, record.FOLDER)
+        os.makedirs(top, 0o750)
+        stale = os.path.join(top, 'vm-box.json')
+        with open(stale, 'w', encoding='utf-8') as fh:
+            fh.write('{}')
+        server.start(self.root, '10g', '6g')
+        self.assertFalse(os.path.exists(stale))
 
     def test_a_reserve_that_is_not_a_string_is_refused(self) -> None:
         for bad in (8, ['8g'], True):
@@ -78,7 +103,9 @@ class _Ledgered(_Root):
     def setUp(self) -> None:
         super().setUp()
         record.publish(self.root, Budget(budget=8 * GIB, session_vm=4 * GIB))
-        self.folder = os.path.join(self.root, record.FOLDER)
+        self.folder = folders.own(
+            os.path.join(self.root, record.FOLDER), os.geteuid()
+        )
         self.listed: set[str] = set()
         self.ledger = Ledger(
             self.root,

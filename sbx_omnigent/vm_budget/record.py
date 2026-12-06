@@ -7,8 +7,10 @@ budget and writes it to :data:`RECORD` in :data:`FOLDER`, at the top of
 ``sbx.worktree_root``, which every runner's ``--worktree-root`` already
 equals (see :mod:`sbx_omnigent.egress`). The folder also holds every
 VM's lease (see :mod:`sbx_omnigent.vm_budget.ledger`) and every run's
-disk reservation (see :mod:`sbx_omnigent.vm_budget.disk`). It is never
-mounted into a VM: only directories under ``nodes/`` of a run are.
+disk reservation (see :mod:`sbx_omnigent.vm_budget.disk`), each in its
+writer's own subfolder (see :mod:`sbx_omnigent.vm_budget.folders`). It
+is never mounted into a VM: only directories under ``nodes/`` of a run
+are.
 """
 
 from __future__ import annotations
@@ -33,6 +35,12 @@ RECORD = 'budget.json'
 #: on a 64 GB host during a campaign's review peak: 27 GB in use with
 #: 26 GB of it in VMs.
 DEFAULT_RESERVE = '8g'
+
+#: The folder's mode: every runner user reads it through its group.
+_FOLDER_MODE = 0o750
+
+#: The budget's mode: the group reads it.
+_RECORD_MODE = 0o640
 
 
 class BudgetError(Exception):
@@ -86,26 +94,33 @@ def for_server(
     return Budget(budget=budget, session_vm=session_vm)
 
 
-def folder(worktree_root: str, *, create: bool = False) -> str:
+def folder(
+    worktree_root: str, *, create: bool = False, uid: int | None = None
+) -> str:
     """
     The budget's folder, checked safe to trust.
 
-    It must be a real directory, not a link, owned by this user and
-    writable by no one else: what it holds decides how many VMs start.
+    It must be a real directory, not a link, writable by no one but
+    its owner: what it holds decides how many VMs start. Its owner is
+    the server's user. A runner of the same user trusts it as its own.
+    A runner of another user trusts it only when the worktree root's
+    owner owns it too, and nobody else can write the worktree root:
+    otherwise anyone who could write there might have made the folder
+    in the server's place.
 
     :param worktree_root: ``sbx.worktree_root``.
-    :param create: Make it (owner-only) when it does not exist.
+    :param create: Make it when it does not exist, readable by its
+        group (the server, as it publishes).
+    :param uid: The user reading it; ``None`` for this process's.
     :returns: Its path.
     :raises BudgetError: If it is missing (and not created), or not
         safe.
     """
+    me = os.geteuid() if uid is None else uid
     path = os.path.join(worktree_root, FOLDER)
     if create:
         os.makedirs(worktree_root, exist_ok=True)
-        try:
-            os.mkdir(path, 0o700)
-        except FileExistsError:
-            pass
+        make_dir(path, _FOLDER_MODE)
     try:
         info = os.lstat(path)
     except FileNotFoundError:
@@ -117,12 +132,58 @@ def folder(worktree_root: str, *, create: bool = False) -> str:
         ) from None
     if not stat.S_ISDIR(info.st_mode):
         raise BudgetError(f'{path} is not a directory')
-    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+    if info.st_mode & 0o022:
         raise BudgetError(
-            f'{path} must be owned by this user and writable by no one '
-            f'else (chmod 700)'
+            f'{path} must be writable by its owner only '
+            f'(chmod {_FOLDER_MODE:o})'
         )
+    if info.st_uid != me:
+        _trust_server(worktree_root, path, info.st_uid)
     return path
+
+
+def make_dir(path: str, mode: int) -> None:
+    """
+    Make a folder with exactly *mode*, if it does not exist.
+
+    The mode is set after the folder is made, so the process's umask
+    cannot take the group's read access away. A setgid bit inherited
+    from the parent is kept: files made in the folder then carry the
+    group every runner user reads them through.
+
+    :param path: The folder.
+    :param mode: Its permission bits.
+    :raises OSError: If it cannot be made.
+    """
+    try:
+        os.mkdir(path, mode)
+    except FileExistsError:
+        return
+    inherited = os.lstat(path).st_mode & stat.S_ISGID
+    os.chmod(path, mode | inherited)
+
+
+def _trust_server(worktree_root: str, path: str, owner: int) -> None:
+    """
+    Trust a folder another user made, if that user owns the root too.
+
+    :param worktree_root: ``sbx.worktree_root``.
+    :param path: The budget's folder.
+    :param owner: Its owner.
+    :raises BudgetError: If the root is owned by someone else, or
+        others can write it.
+    """
+    root = os.lstat(worktree_root)
+    if (
+        not stat.S_ISDIR(root.st_mode)
+        or root.st_uid != owner
+        or root.st_mode & 0o022
+    ):
+        raise BudgetError(
+            f'{path} is owned by uid {owner}, so it is trusted only '
+            f'when {worktree_root} is a directory that uid owns, '
+            f'writable by no one else (chmod 755 or 750).'
+        )
 
 
 def publish(worktree_root: str, budget: Budget) -> None:
@@ -130,7 +191,8 @@ def publish(worktree_root: str, budget: Budget) -> None:
     Write the budget for every runner and launcher to read.
 
     Written to a temporary file and renamed into place, so nobody reads
-    it half-written. Readable by the owner only.
+    it half-written. Readable by the folder's group, which every
+    runner user is in.
 
     :param worktree_root: ``sbx.worktree_root``.
     :param budget: The budget.
@@ -141,6 +203,7 @@ def publish(worktree_root: str, budget: Budget) -> None:
     fd, staged = tempfile.mkstemp(dir=where, prefix=f'{RECORD}.')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            os.fchmod(fh.fileno(), _RECORD_MODE)
             fh.write(budget.model_dump_json())
         os.replace(staged, os.path.join(where, RECORD))
     except BaseException:
@@ -149,17 +212,20 @@ def publish(worktree_root: str, budget: Budget) -> None:
         raise
 
 
-def read(worktree_root: str) -> Budget:
+def read(worktree_root: str, *, uid: int | None = None) -> Budget:
     """
     Read the budget the server published at startup.
 
     :param worktree_root: ``sbx.worktree_root``.
+    :param uid: The user reading it; ``None`` for this process's.
     :returns: The budget.
-    :raises BudgetError: If there is none, or it cannot be read.
+    :raises BudgetError: If there is none, it cannot be read, or the
+        folder's owner did not write it.
     """
-    path = os.path.join(folder(worktree_root), RECORD)
+    where = folder(worktree_root, uid=uid)
+    path = os.path.join(where, RECORD)
     try:
-        text = read_regular(path)
+        text = read_regular(path, uid=os.lstat(where).st_uid)
     except FileNotFoundError:
         raise BudgetError(
             f'the server has not published a VM budget to {path}. '
@@ -174,7 +240,7 @@ def read(worktree_root: str) -> Budget:
         ) from exc
 
 
-def read_regular(path: str) -> str:
+def read_regular(path: str, *, uid: int | None = None) -> str:
     """
     Read a file, never through a link.
 
@@ -182,10 +248,13 @@ def read_regular(path: str) -> str:
     nothing can swap it between the check and the read.
 
     :param path: The file.
+    :param uid: The user who must own it, or ``None`` for anyone. A
+        user can link another user's file into its own folder; this
+        keeps that file from passing for one of its own.
     :returns: Its text.
     :raises FileNotFoundError: If there is none.
-    :raises BudgetError: If it is a link or not a regular file, or
-        cannot be read.
+    :raises BudgetError: If it is a link, not a regular file, owned by
+        a user other than *uid*, or cannot be read.
     """
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
@@ -194,9 +263,15 @@ def read_regular(path: str) -> str:
         raise
     except OSError as exc:
         raise BudgetError(f'cannot read {path}: {exc}') from exc
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
         os.close(fd)
         raise BudgetError(f'{path} is not a regular file')
+    if uid is not None and info.st_uid != uid:
+        os.close(fd)
+        raise BudgetError(
+            f'{path} must be owned by uid {uid}, not uid {info.st_uid}'
+        )
     try:
         with os.fdopen(fd, encoding='utf-8') as fh:
             return fh.read()
