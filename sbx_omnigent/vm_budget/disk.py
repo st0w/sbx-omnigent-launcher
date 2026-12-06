@@ -17,9 +17,11 @@ toward filling the host.
 
 A reservation ends when its run releases it, or when its process
 ends, so a crashed run frees what it held without anyone cleaning up
-after it. Space a run left behind (a kept worktree, a leaked guest
-disk) is no longer reserved, but it is already missing from free
-space.
+after it. Each user files its reservations in its own subfolder (see
+:mod:`sbx_omnigent.vm_budget.folders`) and removes only its own; one of
+another user's whose process has ended is no longer counted. Space a
+run left behind (a kept worktree, a leaked guest disk) is no longer
+reserved, but it is already missing from free space.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from sbx_omnigent.vm_budget import leases, lock, owner
+from sbx_omnigent.vm_budget import folders, leases, lock, owner
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import BudgetError, read_regular
 
@@ -91,6 +93,9 @@ class DiskReservations:
         published the budget.
     :param alive: Whether a process still runs (injected in tests).
     :param me: This process (injected in tests).
+    :param uid: The user whose subfolder this process files its
+        reservations in (injected in tests); ``None`` for this
+        process's.
     """
 
     def __init__(
@@ -99,10 +104,12 @@ class DiskReservations:
         *,
         alive: Callable[[Owner], bool] = owner.alive,
         me: Owner | None = None,
+        uid: int | None = None,
     ) -> None:
         self._root = worktree_root
         self._alive = alive
         self._me = me
+        self._uid = os.geteuid() if uid is None else uid
         self._made: list[str] = []
 
     def reserve(
@@ -140,14 +147,14 @@ class DiskReservations:
             size=size, owner=self._owner(), pipeline=pipeline, run=run
         )
         name = f'disk-{secrets.token_hex(8)}.json'
-        with lock.locked(self._root) as folder:
-            others = self._live(folder)
+        with lock.locked(self._root, uid=self._uid) as top:
+            others = self._live(top)
             if free is not None:
                 space = free()
                 taken = sum(r.size for r in others)
                 if space - taken < headroom + size:
                     raise DiskShort(space, tuple(others))
-            leases.write(folder, name, mine)
+            leases.write(folders.own(top, self._uid), name, mine)
             self._made.append(name)
 
     def release(self) -> None:
@@ -160,28 +167,30 @@ class DiskReservations:
         if not self._made:
             return
         try:
-            with lock.locked(self._root) as folder:
+            with lock.locked(self._root, uid=self._uid) as top:
+                own = folders.own(top, self._uid)
                 for name in self._made:
-                    leases.remove(folder, name)
+                    leases.remove(own, name)
         except (BudgetError, OSError) as exc:
             _logger.warning('could not release disk reservations: %s', exc)
         self._made.clear()
 
-    def _live(self, folder: str) -> list[Reservation]:
+    def _live(self, top: str) -> list[Reservation]:
         """
-        Every live reservation, removing those whose process ended.
+        Every live reservation; this user's whose process ended go.
 
-        :param folder: The budget's folder, locked.
+        :param top: The budget's folder, locked.
         :returns: The live ones.
         :raises BudgetError: If a reservation cannot be read.
         """
-        live: list[Reservation] = []
-        for name, held in read_all(folder).items():
-            if self._alive(held.owner):
-                live.append(held)
-            else:
-                leases.remove(folder, name)
-        return live
+        live, ended = folders.split(
+            folders.read_every(top, read_all),
+            self._uid,
+            lambda _filed, held: self._alive(held.owner),
+        )
+        for name in ended:
+            leases.remove(folders.own(top, self._uid), name)
+        return list(live.values())
 
     def _owner(self) -> Owner:
         """:returns: This process, as reservations name it."""
@@ -190,11 +199,15 @@ class DiskReservations:
         return self._me
 
 
-def read_all(folder: str) -> dict[str, Reservation]:
+def read_all(
+    folder: str, uid: int | None = None
+) -> dict[str, Reservation]:
     """
-    Every reservation in the folder.
+    Every reservation in one user's subfolder.
 
-    :param folder: The budget's folder.
+    :param folder: The subfolder.
+    :param uid: The user who must own every reservation in it, or
+        ``None`` for anyone.
     :returns: Each reservation by its file name.
     :raises BudgetError: If a reservation cannot be read. It is never
         skipped: a reservation left out would let a run start the host
@@ -206,7 +219,8 @@ def read_all(folder: str) -> dict[str, Reservation]:
     for name in names:
         path = os.path.join(folder, name)
         try:
-            held[name] = Reservation.model_validate_json(read_regular(path))
+            text = read_regular(path, uid=uid)
+            held[name] = Reservation.model_validate_json(text)
         except FileNotFoundError:
             continue  # released between the listing and the read
         except ValueError as exc:

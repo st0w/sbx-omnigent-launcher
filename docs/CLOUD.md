@@ -176,9 +176,29 @@ sandbox:
 ```
 
 - The server works the budget out at startup and publishes it in
-  `<worktree_root>/.sbx-omnigent-vms/`, beside a lease for every VM.
-  The folder must be owned by the server's user and writable by no one
-  else.
+  `<worktree_root>/.sbx-omnigent-vms/`. The folder must be owned by the
+  server's user and writable by no one else (mode `750`).
+- Each user that takes room files its leases in its own subfolder,
+  named by its uid (`.sbx-omnigent-vms/<uid>/`), owned by it and
+  writable by no one else. Everyone reads every subfolder, so every VM
+  is counted, but each user writes and removes only its own. A
+  subfolder, or a lease in it, owned by another uid than the one it is
+  named for is refused.
+- The server makes its own subfolder and the lock file. A runner that
+  runs as the server's user shares the server's subfolder. A runner
+  that runs as another user needs:
+  - its subfolder made for it, since only the folder's owner can
+    create anything there:
+    `install -d -o <runner-user> -g <budget-group> -m 2750 <worktree_root>/.sbx-omnigent-vms/<runner-uid>`;
+  - read access to the folder and every subfolder, through the
+    folder's group (`<budget-group>` above, with the server's user and
+    every runner user in it);
+  - a worktree root owned by the server's user and writable by no one
+    else. Otherwise whoever could write there might have made the
+    budget folder in the server's place, and the runner refuses it.
+- The server removes leases left at the top of the folder by a
+  launcher from before subfolders when it starts: a restart ended every
+  VM they could name.
 - A VM with no room waits. A pipeline runner waits for room before it
   asks the server for each agent session, for as long as it takes, and
   logs `[budget] ... waits for memory` every five minutes while it
@@ -206,7 +226,13 @@ sandbox:
   restart the server so it publishes one.
 - A lease ends by itself: when sbx stops listing its VM, or when the
   process that took it exits. A runner that crashes frees what it
-  held.
+  held. sbx lists only the calling user's sandboxes, so a created VM of
+  another user is counted until that user finds it gone.
+- The server's launcher takes room a runner set aside over only from a
+  runner of its own user. Room a runner of another user set aside stays
+  charged beside that session's VM until the runner gives it back as
+  it disposes the session, so such a session is charged twice. That
+  errs toward waiting, never toward overcommitting.
 - Sandboxes made outside the launcher (for example the agy trusted box)
   are not charged. Size the reserve to cover them.
 

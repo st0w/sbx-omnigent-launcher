@@ -27,7 +27,7 @@ from sbx_omnigent.runner.preflight import sandbox as preflight_sandbox
 from sbx_omnigent.runner.preflight.egress import preflight_egress
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.verify import VerifyOutcome
-from sbx_omnigent.vm_budget import leases, record
+from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.record import Budget
@@ -63,7 +63,8 @@ class _Budgeted(unittest.TestCase):
         self.wt = str(self.root)
         pretend_host_memory(self, 64)
         record.publish(self.wt, Budget(budget=8 * GIB, session_vm=4 * GIB))
-        self.folder = os.path.join(self.wt, record.FOLDER)
+        self.top = os.path.join(self.wt, record.FOLDER)
+        self.folder = folders.own(self.top, os.geteuid())
         self.ledger = Ledger(self.wt, listed=frozenset, say=lambda _s: None)
         (self.root / 'pipeline.yaml').write_text(_PIPELINE, encoding='utf-8')
         self.config: PipelineConfig = load_pipeline(
@@ -86,7 +87,7 @@ class TestTheSbxPreflight(_Budgeted):
             preflight_sandbox.preflight_sbx(self.ledger)
 
     def test_no_budget_says_to_restart_the_server(self) -> None:
-        os.unlink(os.path.join(self.folder, record.RECORD))
+        os.unlink(os.path.join(self.top, record.RECORD))
         with self._answering(), self.assertRaises(
             click.ClickException
         ) as caught:

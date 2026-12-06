@@ -17,7 +17,7 @@ from sbx_omnigent.runner.errors import PipelineRunError, RunInterrupted
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.swarm_session import SwarmSessionError
-from sbx_omnigent.vm_budget import leases, record
+from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.owner import Owner
@@ -49,7 +49,8 @@ class _Budgeted(unittest.TestCase):
         record.publish(
             str(self.root), Budget(budget=8 * GIB, session_vm=4 * GIB)
         )
-        self.folder = os.path.join(str(self.root), record.FOLDER)
+        self.top = os.path.join(str(self.root), record.FOLDER)
+        self.folder = folders.own(self.top, os.geteuid())
         self.said: list[str] = []
         self.ledger = Ledger(
             str(self.root), listed=frozenset, say=self.said.append,
@@ -83,7 +84,7 @@ class TestClaimed(_Budgeted):
         self.assertEqual(self.claims(), [])
 
     def test_a_budget_it_cannot_read_fails_the_node(self) -> None:
-        os.unlink(os.path.join(self.folder, record.RECORD))
+        os.unlink(os.path.join(self.top, record.RECORD))
         with self.assertRaises(PipelineRunError) as caught:
             with vm_room.claimed(self.ledger, W, 'build'):
                 self.fail('claimed')
@@ -103,7 +104,7 @@ class TestGiveBack(_Budgeted):
 
     def test_a_folder_it_cannot_use_only_says_so(self) -> None:
         os.chmod(self.folder, 0o770)
-        self.addCleanup(os.chmod, self.folder, 0o700)
+        self.addCleanup(os.chmod, self.folder, 0o750)
         with mock.patch('click.echo') as echo:
             vm_room.give_back(self.ledger, W)
         self.assertIn('could not give back', echo.call_args.args[0])

@@ -16,18 +16,30 @@ by default), and the runner would launch the session again while the
 first launch still waited. A session nobody claimed for waits a short
 while and then fails.
 
-What has ended is pruned only when room runs short, so most admissions
-never ask sbx anything.
+What has ended is pruned only when room runs short (see
+:mod:`sbx_omnigent.vm_budget.counting`). Each user files its leases in
+its own subfolder (see :mod:`sbx_omnigent.vm_budget.folders`). A
+runner takes over only claims of its own user, so the server takes a
+claim over only from a runner that runs as the server's user.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import time
 from collections.abc import Callable, Iterator
 
-from sbx_omnigent.vm_budget import leases, lock, owner, record, sizes
+from sbx_omnigent.vm_budget import (
+    counting,
+    folders,
+    leases,
+    lock,
+    owner,
+    record,
+    sizes,
+)
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.listing import listed_sandboxes
 from sbx_omnigent.vm_budget.owner import Owner
@@ -58,6 +70,8 @@ class Ledger:
     :param sleep: Waits between checks (injected in tests).
     :param clock: Monotonic seconds (injected in tests).
     :param say: Where waiting is reported.
+    :param uid: The user whose subfolder this process files its leases
+        in (injected in tests); ``None`` for this process's.
     """
 
     def __init__(
@@ -70,6 +84,7 @@ class Ledger:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         say: Callable[[str], None] = _logger.warning,
+        uid: int | None = None,
     ) -> None:
         self._root = worktree_root
         self._listed = listed
@@ -78,6 +93,7 @@ class Ledger:
         self._sleep = sleep
         self._clock = clock
         self._say = say
+        self._uid = os.geteuid() if uid is None else uid
 
     def budget(self) -> Budget:
         """
@@ -86,7 +102,7 @@ class Ledger:
         :returns: It.
         :raises BudgetError: If there is none, or it cannot be read.
         """
-        return record.read(self._root)
+        return record.read(self._root, uid=self._uid)
 
     def claim(
         self,
@@ -121,14 +137,14 @@ class Ledger:
         :returns: Whether there was one to give back.
         """
         me = self._owner()
-        with lock.locked(self._root) as folder:
-            for name, lease in leases.read_all(folder).items():
+        with self._locked() as mine:
+            for name, lease in leases.read_all(mine, self._uid).items():
                 if (
                     lease.sandbox is None
                     and lease.worktree == worktree
                     and lease.owner == me
                 ):
-                    leases.remove(folder, name)
+                    leases.remove(mine, name)
                     return True
         return False
 
@@ -215,19 +231,23 @@ class Ledger:
         """
         Turn a live claim for *lease*'s worktree into *lease*.
 
+        Only a claim of this user's is taken: one in another user's
+        subfolder cannot be removed from here, and would be charged
+        twice.
+
         :param name: The VM lease's file name.
         :param lease: The VM's lease.
         :returns: Whether a claim was taken.
         """
-        with lock.locked(self._root) as folder:
-            for claim, held in leases.read_all(folder).items():
+        with self._locked() as mine:
+            for claim, held in leases.read_all(mine, self._uid).items():
                 if (
                     held.sandbox is None
                     and held.worktree == lease.worktree
                     and self._alive(held.owner)
                 ):
-                    leases.write(folder, name, lease)
-                    leases.remove(folder, claim)
+                    leases.write(mine, name, lease)
+                    leases.remove(mine, claim)
                     return True
         return False
 
@@ -263,10 +283,17 @@ class Ledger:
                     f'{what} needs {sizes.gib(lease.memory)}, more than '
                     f'the whole VM budget of {sizes.gib(budget.budget)}'
                 )
-            with lock.locked(self._root) as folder:
-                held = self._held(folder, lease.memory, budget.budget)
+            with lock.locked(self._root, uid=self._uid) as top:
+                held = counting.held_beside(
+                    top,
+                    uid=self._uid,
+                    need=lease.memory,
+                    budget=budget.budget,
+                    listed=self._listed,
+                    alive=self._alive,
+                )
                 if held is None:
-                    leases.write(folder, name, lease)
+                    leases.write(folders.own(top, self._uid), name, lease)
                     if noted is not None:
                         self._say(
                             f'[budget] {what} admitted after '
@@ -291,31 +318,6 @@ class Ledger:
                 waiting(now - start)
             self._sleep(_POLL_S)
 
-    def _held(
-        self, folder: str, need: int, budget: int
-    ) -> tuple[int, int] | None:
-        """
-        What the leases hold, when *need* does not fit beside it.
-
-        Prunes what has ended only when *need* does not fit at first.
-
-        :param folder: The budget's folder, locked.
-        :param need: Bytes wanted.
-        :param budget: Bytes all VMs may hold.
-        :returns: ``None`` when it fits, else ``(bytes held, leases)``.
-        :raises BudgetError: If sbx cannot list its sandboxes.
-        """
-        held = leases.read_all(folder)
-        if sum(lease.memory for lease in held.values()) + need <= budget:
-            return None
-        listed = self._listed()
-        for name, lease in list(held.items()):
-            if not leases.live(lease, listed, self._alive):
-                leases.remove(folder, name)
-                del held[name]
-        used = sum(lease.memory for lease in held.values())
-        return None if used + need <= budget else (used, len(held))
-
     def _settle(self, name: str, lease: Lease | None) -> None:
         """
         Replace or remove a VM's lease once its create has finished.
@@ -328,13 +330,25 @@ class Ledger:
         :param lease: Its new lease, or ``None`` to remove it.
         """
         try:
-            with lock.locked(self._root) as folder:
+            with self._locked() as mine:
                 if lease is None:
-                    leases.remove(folder, name)
+                    leases.remove(mine, name)
                 else:
-                    leases.write(folder, name, lease)
+                    leases.write(mine, name, lease)
         except (BudgetError, OSError) as exc:
             _logger.warning('could not settle VM lease %s: %s', name, exc)
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[str]:
+        """
+        Hold the budget's lock.
+
+        :returns: This user's subfolder.
+        :raises BudgetError: If the folder or the subfolder is not
+            safe.
+        """
+        with lock.locked(self._root, uid=self._uid) as top:
+            yield folders.own(top, self._uid)
 
     def _owner(self) -> Owner:
         """:returns: This process, as leases name it."""
