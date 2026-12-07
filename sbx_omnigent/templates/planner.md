@@ -75,7 +75,8 @@ without a decision that is not yours, say so under `QUESTIONS:`.
 
 A human reviewer may be reading this session and answering directly — when they
 are, ask every clarifying question you need and iterate with them until the plan
-is complete. If you are instead running non-interactively (no human in the loop)
+is complete. Ask in a normal message, never with a question-picker tool such as
+AskUserQuestion: nobody in this run can answer a picker. If you are instead running non-interactively (no human in the loop)
 and ANYTHING is ambiguous, under-specified, or admits multiple reasonable
 designs, DO NOT guess — end your reply with a `QUESTIONS:` block listing the
 specific questions that must be answered before the builders start, and list any

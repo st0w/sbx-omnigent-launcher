@@ -29,6 +29,7 @@ from unittest import mock
 import click
 
 from sbx_omnigent import swarm_session
+from sbx_omnigent.elicitations import ASK_IN_TEXT
 from sbx_omnigent.runner.cli import main as runner_main
 from sbx_omnigent.swarm_session import (
     _DEFAULT_TERMINAL_SETTLE_S,
@@ -42,8 +43,6 @@ from sbx_omnigent.swarm_session import (
     _approval_turn,
     _approved_plan_text,
     _assistant_reply_items,
-    _elicitation_ids,
-    _elicitation_text,
     _is_bare_approval,
     _item_message_text,
 )
@@ -1991,35 +1990,6 @@ class TestAgentAskingAHuman(unittest.TestCase):
         self.assertFalse(result.ok)   # not blocked by the 999s margin
 
 
-class TestElicitationText(unittest.TestCase):
-    """The payload shape is the server's, not ours — losing the
-    question to a parse miss would leave a human with a bare timeout."""
-
-    def test_common_shapes(self) -> None:
-        for key in ('message', 'question', 'prompt', 'text', 'title'):
-            with self.subTest(key=key):
-                self.assertEqual(
-                    _elicitation_text([{key: 'pick one'}]), 'pick one'
-                )
-
-    def test_an_unknown_shape_still_surfaces_something(self) -> None:
-        out = _elicitation_text([{'weird': 'shape'}])
-        self.assertIn('weird', out)
-
-    def test_a_bare_string_survives(self) -> None:
-        self.assertEqual(_elicitation_text(['just text']), 'just text')
-
-    def test_nothing_pending_is_empty(self) -> None:
-        for empty in ([], None, 'nonsense', 0):
-            with self.subTest(empty=empty):
-                self.assertEqual(_elicitation_text(empty), '')
-
-    def test_it_is_bounded(self) -> None:
-        self.assertLessEqual(
-            len(_elicitation_text([{'message': 'x' * 5000}])), 600
-        )
-
-
 class TestClassifySettled(unittest.TestCase):
     """The four-way split, in isolation."""
 
@@ -2255,59 +2225,6 @@ class TestReplyFallback(unittest.TestCase):
         self.assertEqual(result.reply, '')
 
 
-#: A pending prompt exactly as the server hands it over: the original
-#: ``response.elicitation_request`` event dict, id at the top level and
-#: the question under ``params.message``.
-_PENDING = [
-    {
-        'type': 'response.elicitation_request',
-        'elicitation_id': 'elicit_a',
-        'params': {'message': 'Run `rm -rf /work`?'},
-    },
-    {
-        'type': 'response.elicitation_request',
-        'elicitation_id': 'elicit_b',
-        'params': {'message': 'Delete /swapfile?'},
-    },
-]
-
-
-class TestReadingPendingElicitationIds(unittest.TestCase):
-    """
-    The ids are what makes a prompt answerable; the text only makes it
-    reportable. Read defensively — the payload shape is the server's.
-    """
-
-    def test_ids_come_from_the_event_dicts(self) -> None:
-        self.assertEqual(
-            _elicitation_ids(_PENDING), ('elicit_a', 'elicit_b')
-        )
-
-    def test_entries_without_a_usable_id_are_skipped(self) -> None:
-        # One good entry among junk must still be answerable: dropping
-        # the whole batch would strand a turn that could have continued.
-        pending = [
-            'not a dict',
-            {'params': {'message': 'no id here'}},
-            {'elicitation_id': ''},
-            {'elicitation_id': 42},
-            {'elicitation_id': 'elicit_ok'},
-        ]
-        self.assertEqual(_elicitation_ids(pending), ('elicit_ok',))
-
-    def test_a_non_list_payload_yields_nothing(self) -> None:
-        for value in (None, {}, '', 0, {'elicitation_id': 'x'}):
-            with self.subTest(value=value):
-                self.assertEqual(_elicitation_ids(value), ())
-
-    def test_the_same_id_is_never_answered_twice(self) -> None:
-        pending = [
-            {'elicitation_id': 'dup'},
-            {'elicitation_id': 'dup'},
-        ]
-        self.assertEqual(_elicitation_ids(pending), ('dup',))
-
-
 class TestResolvingAnElicitation(unittest.TestCase):
     """
     Answering a prompt over the URL endpoint. It is absent from the
@@ -2453,6 +2370,22 @@ class TestAutoApprovingAPrompt(unittest.TestCase):
             client.send_and_wait('conv_1', 'go', timeout=5)
         body = t.bodies['POST /v1/sessions/conv_1/elicitations/el_1/resolve']
         self.assertEqual(body, {'action': 'accept'})
+
+    def test_a_question_is_declined_and_the_turn_finishes(self) -> None:
+        # A bare yes would leave Claude's picker open in the VM, where
+        # nobody can answer it; the note makes it ask in the session.
+        t = self._transport(pending=[{
+            'elicitation_id': 'el_q',
+            'params': {'tool_name': 'AskUserQuestion'},
+        }])
+        client = SwarmSessionClient('http://x:6767', transport=t)
+        with mock.patch('sbx_omnigent.swarm_session._IDLE_CONFIRM_S', 0.05):
+            result = client.send_and_wait('conv_1', 'go', timeout=5)
+        body = t.bodies['POST /v1/sessions/conv_1/elicitations/el_q/resolve']
+        self.assertEqual(body, {
+            'action': 'decline', 'content': {'feedback': ASK_IN_TEXT},
+        })
+        self.assertTrue(result.ok, result.error)
 
     def test_every_approval_is_announced(self) -> None:
         # An agent asking is worth seeing even when the answer is always

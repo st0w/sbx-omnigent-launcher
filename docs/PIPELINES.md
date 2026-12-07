@@ -1646,11 +1646,26 @@ on would only spend the run's rounds. The disputing stage's full reply is saved
 under `turns/`. A dispute in the wrong shape, such as the marker in a heading,
 can't be read, so the run continues and prints a `[dispute]` warning instead.
 
-Belt and braces, a turn that opens a prompt anyway is now **detected and failed
-fast** rather than waiting out the turn budget — the runner reads the session's
-pending elicitations, which it checks *before* status, because a session reads
-`running` for as long as its modal is open. The error carries the question, so
-it appears on the console instead of only in the web UI.
+Belt and braces, a turn that opens a prompt anyway is **answered** rather than
+left to wait out the turn budget. The runner reads the session's pending
+elicitations, which it checks *before* status, because a session reads `running`
+for as long as its modal is open:
+
+- **A permission prompt is accepted.** The microVM is the containment boundary,
+  so a prompt inside one is latency, not a safety decision.
+- **A question picker is declined, with a note.** Claude's AskUserQuestion
+  arrives as a permission prompt for that tool. A bare yes carries no answers,
+  so Claude opens its own picker in the VM's terminal, where nobody can see it,
+  and the turn hangs. The note tells the agent to ask in a normal message
+  instead, which you answer in the session.
+
+Each answer prints an `[elicit]` line. With `--no-auto-approve` the turn fails
+fast instead, and the error carries the question, so it appears on the console
+instead of only in the web UI.
+
+A picker would not prove a human answered anyway: anyone with edit access to a
+session can answer its prompts. What only a human decides is the plan, through
+its approval (see [Approval by digest](#approval-by-digest)).
 
 **A writer may not close a finding by deleting the check.** A blocking finding
 reaches a writer as a mandate, and that is dangerous when the finding is wrong.
