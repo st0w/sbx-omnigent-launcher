@@ -171,9 +171,10 @@ EXIT_INTERRUPTED = 130
     '--no-auto-approve',
     is_flag=True,
     help='Fail a turn that opens an interactive prompt instead of '
-    'answering it. The default answers, because the microVM is the '
-    'containment boundary — a prompt inside one is pure latency. Use '
-    'this to watch what agents actually ask for.',
+    'answering it. The default accepts a permission prompt, because '
+    'the microVM is the containment boundary, and declines a question '
+    'picker with a note to ask in a normal message. Use this to watch '
+    'what agents actually ask for.',
 )
 @click.option(
     '--skip-agy-check',

@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import click
 
-from sbx_omnigent import agy
+from sbx_omnigent import agy, elicitations
 from sbx_omnigent.launch_args import harness_by_ref, launch_args_for
 from sbx_omnigent.sse import SseFrame, parse_sse
 
@@ -103,13 +103,9 @@ _IDLE_CONFIRM_S = 120.0
 #: turn costs this instead of the turn budget; a slow one is unharmed.
 _ABANDON_CONFIRM_S = 360.0
 
-#: Session-snapshot key holding interactive prompts the agent has
-#: opened and is waiting on a human to answer.
-_ELICITATIONS_KEY = 'pending_elicitations'
-
-#: Reported when a turn is blocked on one. Says what to DO, because the
-#: question itself is only visible in the web UI and nothing else in
-#: the run surfaces it.
+#: Reported when a turn is blocked on a prompt. Says what to DO,
+#: because the question itself is only visible in the web UI and
+#: nothing else in the run surfaces it.
 _ASKING_TURN_ERROR = (
     'the agent opened an interactive prompt and is waiting for a human '
     'to answer it, but this pipeline runs unattended — so the turn '
@@ -119,36 +115,6 @@ _ASKING_TURN_ERROR = (
     'otherwise just resume — agents are instructed to decide and '
     'report in their reply rather than ask. It asked'
 )
-
-
-def _elicitation_text(pending: object) -> str:
-    """
-    Best-effort human-readable text of a pending interactive prompt.
-
-    The payload shape is the server's, not ours, so this reads the
-    likely fields and falls back to the raw repr rather than losing the
-    question — an unparsed prompt is still far more use to a human than
-    a bare timeout.
-
-    :param pending: The snapshot's pending-elicitations value.
-    :returns: A one-line summary, or ``''`` when there is nothing.
-    """
-    if not isinstance(pending, list) or not pending:
-        return ''
-    out: list[str] = []
-    for item in pending[:3]:
-        if isinstance(item, dict):
-            for key in ('message', 'question', 'prompt', 'text', 'title'):
-                value = item.get(key)
-                if isinstance(value, str) and value.strip():
-                    out.append(value.strip())
-                    break
-            else:
-                out.append(repr(item))
-        else:
-            out.append(str(item))
-    return ' | '.join(out)[:600]
-
 
 #: Most prompts one turn will answer before giving up. This is a
 #: runaway guard, not a budget: each approval costs a full silence
@@ -162,39 +128,6 @@ _ASKING_LOOP_ERROR = (
     'the agent kept opening interactive prompts and this turn answered '
     'the most it will'
 )
-
-#: Verdicts the resolve endpoint accepts. Enumerated server-side, so a
-#: typo here is a 422 mid-turn; checked before the call instead.
-_ELICITATION_ACTIONS = ('accept', 'decline', 'cancel')
-
-
-def _elicitation_ids(pending: object) -> tuple[str, ...]:
-    """
-    The correlation ids of the prompts a session is blocked on.
-
-    The ids are what makes a prompt ANSWERABLE, where
-    :func:`_elicitation_text` only makes it reportable. Each pending
-    entry is the original ``response.elicitation_request`` event dict,
-    which carries ``elicitation_id`` at the top level.
-
-    Read defensively, and per entry: the payload shape is the server's,
-    and dropping a whole batch because one entry is malformed would
-    strand a turn that could have continued on the rest.
-
-    :param pending: The snapshot's pending-elicitations value.
-    :returns: Ids in payload order, de-duplicated, empty when there is
-        nothing answerable.
-    """
-    if not isinstance(pending, list):
-        return ()
-    ids: list[str] = []
-    for item in pending:
-        if not isinstance(item, dict):
-            continue
-        value = item.get('elicitation_id')
-        if isinstance(value, str) and value and value not in ids:
-            ids.append(value)
-    return tuple(ids)
 
 #: Reported when a turn is abandoned. Names the evidence, so the human
 #: is not left guessing at a bare timeout the way they were before.
@@ -1499,17 +1432,17 @@ class SwarmSessionClient:
 
         :param session_id: Session holding the prompt.
         :param elicitation_id: Correlation id from
-            :func:`_elicitation_ids`.
+            :func:`sbx_omnigent.elicitations.verdicts`.
         :param action: ``'accept'``, ``'decline'`` or ``'cancel'``.
         :param content: Optional MCP result payload for prompts that
             ask for a value rather than a yes/no.
         :raises ValueError: On an action the server does not accept.
         :raises SwarmSessionError: If the verdict is refused.
         """
-        if action not in _ELICITATION_ACTIONS:
+        if action not in elicitations.ACTIONS:
             raise ValueError(
                 f'elicitation action must be one of '
-                f'{", ".join(_ELICITATION_ACTIONS)}, got {action!r}'
+                f'{", ".join(elicitations.ACTIONS)}, got {action!r}'
             )
         body: dict[str, object] = {'action': action}
         if content is not None:
@@ -1528,8 +1461,10 @@ class SwarmSessionClient:
 
         Re-reads the snapshot rather than trusting the classification
         that got here, so the ids answered are the ones outstanding NOW.
+        A permission is accepted; a question is declined with a note to
+        ask in a normal message (see :mod:`sbx_omnigent.elicitations`).
 
-        Every approval is announced. An agent asking is worth seeing
+        Every answer is announced. An agent asking is worth seeing
         even when the answer is always yes — that is how the swapfile
         prompt was found at all, and it is the only way a genuinely new
         class of prompt will surface once they stop failing turns.
@@ -1543,30 +1478,50 @@ class SwarmSessionClient:
             snapshot = self.get_status(session_id)
         except SwarmSessionError:
             return 0
-        pending = snapshot.get(_ELICITATIONS_KEY)
-        ids = _elicitation_ids(pending)
-        if not ids:
-            return 0
-        question = _elicitation_text(pending)
-        answered = 0
-        for elicitation_id in ids:
-            try:
-                self.resolve_elicitation(session_id, elicitation_id)
-            except SwarmSessionError as exc:
-                # Loud, and not fatal: the others may still go through,
-                # and failing to answer one lands on the old path.
-                click.echo(
-                    f'[elicit] {session_id}: could NOT auto-approve '
-                    f'{elicitation_id} — {exc}'
-                )
-                continue
-            answered += 1
+        pending = snapshot.get(elicitations.PENDING_KEY)
+        answered = sum(
+            self._send_verdict(session_id, verdict)
+            for verdict in elicitations.verdicts(pending)
+        )
         if answered:
             click.echo(
-                f'[elicit] {session_id}: auto-approved {answered} '
-                f'prompt(s) — {question}'
+                f'[elicit] {session_id}: answered {answered} '
+                f'prompt(s) — {elicitations.text(pending)}'
             )
         return answered
+
+    def _send_verdict(
+        self, session_id: str, verdict: elicitations.Verdict
+    ) -> bool:
+        """
+        Send one prompt's answer, saying so when it is a refusal.
+
+        :param session_id: The session holding the prompt.
+        :param verdict: The answer to send.
+        :returns: Whether the server took it. A refusal is loud but not
+            fatal: the other prompts may still go through, and failing
+            to answer one lands on the old path.
+        """
+        try:
+            self.resolve_elicitation(
+                session_id,
+                verdict.elicitation_id,
+                action=verdict.action,
+                content=verdict.content,
+            )
+        except SwarmSessionError as exc:
+            click.echo(
+                f'[elicit] {session_id}: could NOT {verdict.action} '
+                f'{verdict.elicitation_id} — {exc}'
+            )
+            return False
+        if verdict.action == 'decline':
+            click.echo(
+                f'[elicit] {session_id}: declined question picker '
+                f'{verdict.elicitation_id}; told the agent to ask in a '
+                'normal message'
+            )
+        return True
 
     # ── The push-based turn primitive ─────────────────────────────
 
@@ -2297,7 +2252,9 @@ class SwarmSessionClient:
         """
         try:
             snapshot = self.get_status(session_id)
-            asking = _elicitation_text(snapshot.get(_ELICITATIONS_KEY))
+            asking = elicitations.text(
+                snapshot.get(elicitations.PENDING_KEY)
+            )
             if asking:
                 return 'asking', asking
             if snapshot.get('status') != _STATUS_IDLE:
