@@ -64,7 +64,7 @@ class _Case(unittest.TestCase):
         return Ledger(
             self.root,
             listed=self.host.list,
-            alive=lambda who: who in self.host.running,
+            alive=lambda who, _uid: who in self.host.running,
             me=me,
             sleep=self.host.sleep,
             clock=lambda: self.host.now,
@@ -322,7 +322,7 @@ class TestAcrossThreadsAndProcesses(_Case):
 
         def admit(name: str) -> None:
             ledger = Ledger(self.root, listed=self.host.list, me=ME,
-                            alive=lambda _who: True)
+                            alive=lambda _who, _uid: True)
             start.wait()
             try:
                 with ledger.admitted(name, wait_s=0):

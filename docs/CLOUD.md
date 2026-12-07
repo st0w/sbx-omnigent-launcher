@@ -228,11 +228,17 @@ sandbox:
   process that took it exits. A runner that crashes frees what it
   held. sbx lists only the calling user's sandboxes, so a created VM of
   another user is counted until that user finds it gone.
-- The server's launcher takes room a runner set aside over only from a
-  runner of its own user. Room a runner of another user set aside stays
-  charged beside that session's VM until the runner gives it back as
-  it disposes the session, so such a session is charged twice. That
-  errs toward waiting, never toward overcommitting.
+- A lease or reservation lives only while its process runs as the uid
+  whose subfolder holds it, so nobody can tie room to another user's
+  process.
+- Every user of the budget must be able to see the other users'
+  processes. With `/proc` mounted `hidepid`, or a unit with
+  `ProtectProc=`, they would look ended and stop being counted, so the
+  runner or server refuses instead.
+- When the server's launcher takes over room a runner of another user
+  set aside, it cannot remove that runner's record: its VM's lease
+  names it instead, and it is no longer counted. The runner removes it
+  the next time it gives room back.
 - Sandboxes made outside the launcher (for example the agy trusted box)
   are not charged. Size the reserve to cover them.
 

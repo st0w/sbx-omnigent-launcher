@@ -52,6 +52,24 @@ _MODE = 0o640
 _SANDBOX = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 
 
+class Taken(BaseModel):
+    """
+    A claim of another user's that a VM was charged in place of.
+
+    The server cannot remove a claim from a runner's subfolder, so its
+    VM's lease names the claim instead, and the claim counts as spent
+    (see :mod:`sbx_omnigent.vm_budget.claims`).
+
+    :param uid: The user whose subfolder holds the claim.
+    :param name: The claim's file name.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    uid: StrictInt = Field(ge=0)
+    name: StrictStr = Field(pattern=r'^claim-[0-9a-f]{16}\.json$')
+
+
 class Lease(BaseModel):
     """
     One VM's charge against the budget.
@@ -62,6 +80,8 @@ class Lease(BaseModel):
     :param sandbox: The VM's sandbox name; ``None`` for a claim.
     :param worktree: The worktree its session mounts, when known.
     :param created: Whether ``sbx create`` returned for its sandbox.
+    :param took: The claim of another user's this VM took over, if
+        any.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -72,6 +92,7 @@ class Lease(BaseModel):
     sandbox: StrictStr | None = None
     worktree: StrictStr | None = None
     created: StrictBool = False
+    took: Taken | None = None
 
 
 def live(
