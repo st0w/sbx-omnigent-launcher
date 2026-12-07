@@ -13,6 +13,12 @@ from pydantic import ValidationError
 
 from sbx_omnigent.vm_budget import owner
 from sbx_omnigent.vm_budget.owner import Owner
+from sbx_omnigent.vm_budget.record import BudgetError
+
+ME = os.geteuid()
+
+#: A uid that runs nothing here: another project's runner.
+OTHER = ME + 1
 
 
 def _stat(pid: int, comm: str, start: int) -> str:
@@ -49,13 +55,18 @@ class TestStartTime(unittest.TestCase):
 
 class TestAlive(unittest.TestCase):
     def test_this_process_is_alive(self) -> None:
-        self.assertTrue(owner.alive(owner.current()))
+        self.assertTrue(owner.alive(owner.current(), ME))
 
     def test_a_reused_pid_is_not_the_same_process(self) -> None:
         me = owner.current()
         self.assertFalse(
-            owner.alive(Owner(pid=me.pid, start=me.start + 1))
+            owner.alive(Owner(pid=me.pid, start=me.start + 1), ME)
         )
+
+    def test_a_process_of_another_user_is_not_that_records(self) -> None:
+        # A record filed under one uid cannot live on another user's
+        # process, such as one that never ends.
+        self.assertFalse(owner.alive(owner.current(), OTHER))
 
     def test_a_process_that_exited_is_not_alive(self) -> None:
         # The child names itself as a lease would, then exits.
@@ -68,7 +79,53 @@ class TestAlive(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
         gone = Owner.model_validate_json(child.stdout)
-        self.assertFalse(owner.alive(gone))
+        self.assertFalse(owner.alive(gone, ME))
+
+
+class _FakeProc(unittest.TestCase):
+    """A ``/proc`` of processes written by the test."""
+
+    def setUp(self) -> None:
+        self.proc = tempfile.mkdtemp(prefix='proc-')
+        self.addCleanup(shutil.rmtree, self.proc, True)
+
+    def process(self, pid: int, start: int, uid: int) -> Owner:
+        folder = os.path.join(self.proc, str(pid))
+        os.makedirs(folder)
+        with open(os.path.join(folder, 'stat'), 'w') as fh:
+            fh.write(_stat(pid, 'python3', start))
+        with open(os.path.join(folder, 'status'), 'w') as fh:
+            fh.write(
+                f'Name:\tpython3\nUid:\t{uid + 5}\t{uid}\t{uid}\t{uid}\n'
+            )
+        return Owner(pid=pid, start=start)
+
+
+class TestAliveAcrossUsers(_FakeProc):
+    def test_the_effective_uid_decides(self) -> None:
+        self.process(1, 1, 0)
+        who = self.process(7, 50, OTHER)
+        self.assertTrue(owner.alive(who, OTHER, proc=self.proc))
+        self.assertFalse(owner.alive(who, OTHER + 5, proc=self.proc))
+
+    def test_a_status_with_no_uid_is_not_alive(self) -> None:
+        self.process(1, 1, 0)
+        who = self.process(7, 50, OTHER)
+        with open(os.path.join(self.proc, '7', 'status'), 'w') as fh:
+            fh.write('Name:\tpython3\n')
+        self.assertFalse(owner.alive(who, OTHER, proc=self.proc))
+
+    def test_hidden_processes_of_others_are_refused(self) -> None:
+        # With hidepid or ProtectProc, every other user's process looks
+        # ended: their records would stop being counted.
+        who = self.process(7, 50, OTHER)
+        with self.assertRaises(BudgetError) as caught:
+            owner.alive(who, OTHER, proc=self.proc)
+        self.assertIn('hidepid', str(caught.exception))
+
+    def test_this_users_own_records_need_no_view_of_others(self) -> None:
+        who = self.process(7, 50, ME)
+        self.assertTrue(owner.alive(who, ME, proc=self.proc))
 
 
 class TestOwnerModel(unittest.TestCase):

@@ -91,7 +91,8 @@ class DiskReservations:
 
     :param worktree_root: ``sbx.worktree_root``, where the server
         published the budget.
-    :param alive: Whether a process still runs (injected in tests).
+    :param alive: Whether a process still runs as a uid (injected in
+        tests).
     :param me: This process (injected in tests).
     :param uid: The user whose subfolder this process files its
         reservations in (injected in tests); ``None`` for this
@@ -102,7 +103,7 @@ class DiskReservations:
         self,
         worktree_root: str,
         *,
-        alive: Callable[[Owner], bool] = owner.alive,
+        alive: Callable[[Owner, int], bool] = owner.alive,
         me: Owner | None = None,
         uid: int | None = None,
     ) -> None:
@@ -186,7 +187,7 @@ class DiskReservations:
         live, ended = folders.split(
             folders.read_every(top, read_all),
             self._uid,
-            lambda _filed, held: self._alive(held.owner),
+            lambda filed, held: self._alive(held.owner, filed.uid),
         )
         for name in ended:
             leases.remove(folders.own(top, self._uid), name)

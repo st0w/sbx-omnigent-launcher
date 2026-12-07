@@ -6,14 +6,17 @@ The ledger counts this under the budget's lock before it admits a VM
 only when room runs short, so most admissions never ask sbx anything.
 It is removed only from this user's subfolder; another user's lease
 that has ended is no longer counted, and is left for that user to
-remove (see :mod:`sbx_omnigent.vm_budget.folders`).
+remove (see :mod:`sbx_omnigent.vm_budget.folders`). A claim the
+server's VM took over counts as ended: the VM's lease charges it (see
+:mod:`sbx_omnigent.vm_budget.claims`).
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 
-from sbx_omnigent.vm_budget import folders, leases
+from sbx_omnigent.vm_budget import claims, folders, leases
 from sbx_omnigent.vm_budget.folders import Filed
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.owner import Owner
@@ -26,7 +29,7 @@ def held_beside(
     need: int,
     budget: int,
     listed: Callable[[], frozenset[str]],
-    alive: Callable[[Owner], bool],
+    alive: Callable[[Owner, int], bool],
 ) -> tuple[int, int] | None:
     """
     What the leases hold, when *need* does not fit beside it.
@@ -36,7 +39,7 @@ def held_beside(
     :param need: Bytes wanted.
     :param budget: Bytes all VMs may hold.
     :param listed: The sandboxes sbx lists for this user.
-    :param alive: Whether a process still runs.
+    :param alive: Whether a process still runs as a uid.
     :returns: ``None`` when it fits, else ``(bytes held, leases)``.
     :raises BudgetError: If sbx cannot list its sandboxes, or a lease
         cannot be read.
@@ -45,11 +48,14 @@ def held_beside(
     if sum(lease.memory for lease in held.values()) + need <= budget:
         return None
     mine = listed()
+    gone = claims.spent(held, os.lstat(top).st_uid)
 
     def live(filed: Filed, lease: Lease) -> bool:
+        if filed in gone:
+            return False  # its VM's lease charges it
         # sbx lists only this user's sandboxes.
         seen = mine if filed.uid == uid else None
-        return leases.live(lease, seen, alive)
+        return leases.live(lease, seen, lambda who: alive(who, filed.uid))
 
     held, ended = folders.split(held, uid, live)
     for name in ended:

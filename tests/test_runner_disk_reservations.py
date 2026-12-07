@@ -79,7 +79,7 @@ class _Case(unittest.TestCase):
 
     def reservations(self, me: Owner = ME) -> DiskReservations:
         return DiskReservations(
-            self.wt, alive=lambda who: who in self.running, me=me
+            self.wt, alive=lambda who, _uid: who in self.running, me=me
         )
 
     def other(self, size: int) -> None:

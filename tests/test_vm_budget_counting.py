@@ -40,7 +40,7 @@ class TestHeldBeside(unittest.TestCase):
     def held(self, need: int) -> tuple[int, int] | None:
         return counting.held_beside(
             self.top, uid=self.uid, need=need, budget=8 * GIB,
-            listed=self.list, alive=lambda _who: True,
+            listed=self.list, alive=lambda _who, _uid: True,
         )
 
     def test_what_fits_is_admitted_without_asking_sbx(self) -> None:

@@ -37,7 +37,7 @@ class _Case(unittest.TestCase):
 
     def reservations(self, me: Owner = ME) -> DiskReservations:
         return DiskReservations(
-            self.root, alive=lambda who: who in self.running, me=me
+            self.root, alive=lambda who, _uid: who in self.running, me=me
         )
 
     def held(self) -> dict[str, Reservation]:

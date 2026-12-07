@@ -19,8 +19,9 @@ while and then fails.
 What has ended is pruned only when room runs short (see
 :mod:`sbx_omnigent.vm_budget.counting`). Each user files its leases in
 its own subfolder (see :mod:`sbx_omnigent.vm_budget.folders`). A
-runner takes over only claims of its own user, so the server takes a
-claim over only from a runner that runs as the server's user.
+claim the server takes over from a runner of another user is named in
+the VM's lease rather than removed (see
+:mod:`sbx_omnigent.vm_budget.claims`).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import time
 from collections.abc import Callable, Iterator
 
 from sbx_omnigent.vm_budget import (
+    claims,
     counting,
     folders,
     leases,
@@ -65,7 +67,8 @@ class Ledger:
     :param worktree_root: ``sbx.worktree_root``, where the server
         published the budget.
     :param listed: The sandboxes sbx lists (injected in tests).
-    :param alive: Whether a process still runs (injected in tests).
+    :param alive: Whether a process still runs as a uid (injected in
+        tests).
     :param me: This process (injected in tests).
     :param sleep: Waits between checks (injected in tests).
     :param clock: Monotonic seconds (injected in tests).
@@ -79,7 +82,7 @@ class Ledger:
         worktree_root: str,
         *,
         listed: Callable[[], frozenset[str]] = listed_sandboxes,
-        alive: Callable[[Owner], bool] = owner.alive,
+        alive: Callable[[Owner, int], bool] = owner.alive,
         me: Owner | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -137,16 +140,10 @@ class Ledger:
         :returns: Whether there was one to give back.
         """
         me = self._owner()
-        with self._locked() as mine:
-            for name, lease in leases.read_all(mine, self._uid).items():
-                if (
-                    lease.sandbox is None
-                    and lease.worktree == worktree
-                    and lease.owner == me
-                ):
-                    leases.remove(mine, name)
-                    return True
-        return False
+        with lock.locked(self._root, uid=self._uid) as top:
+            return claims.give_back(
+                top, uid=self._uid, worktree=worktree, me=me
+            )
 
     @contextlib.contextmanager
     def admitted(
@@ -180,8 +177,11 @@ class Ledger:
             sandbox=sandbox,
             worktree=worktree,
         )
-        if worktree is None or not self._take_claim(name, lease):
+        taken = None if worktree is None else self._take_claim(name, lease)
+        if taken is None:
             self._admit(name, lease, f'sandbox {sandbox}', wait_s)
+        else:
+            lease = taken  # it may name the claim it took
         try:
             yield
         except BaseException:
@@ -227,29 +227,19 @@ class Ledger:
         finally:
             self._settle(name, lease.model_copy(update={'created': True}))
 
-    def _take_claim(self, name: str, lease: Lease) -> bool:
+    def _take_claim(self, name: str, lease: Lease) -> Lease | None:
         """
         Turn a live claim for *lease*'s worktree into *lease*.
 
-        Only a claim of this user's is taken: one in another user's
-        subfolder cannot be removed from here, and would be charged
-        twice.
-
         :param name: The VM lease's file name.
         :param lease: The VM's lease.
-        :returns: Whether a claim was taken.
+        :returns: The lease written, or ``None`` when no claim was
+            taken.
         """
-        with self._locked() as mine:
-            for claim, held in leases.read_all(mine, self._uid).items():
-                if (
-                    held.sandbox is None
-                    and held.worktree == lease.worktree
-                    and self._alive(held.owner)
-                ):
-                    leases.write(mine, name, lease)
-                    leases.remove(mine, claim)
-                    return True
-        return False
+        with lock.locked(self._root, uid=self._uid) as top:
+            return claims.take(
+                top, name, lease, uid=self._uid, alive=self._alive
+            )
 
     def _admit(
         self,
