@@ -249,8 +249,12 @@ nine VMs at once.
 
 ## The sbx service
 
-On a host where each project's runner runs as its own user, only the
-server's user runs `sbx`: a runner gets no `kvm` and no control of
+Optional. Skip this section if the server and every runner run as one
+OS user: that needs no service, and the runner runs `sbx` itself.
+
+The service is for a host where each project's runner runs as its own
+user, so that one project's agents cannot reach another's. There only
+the server's user runs `sbx`: a runner gets no `kvm` and no control of
 sbx's policy. `omni-sbx-service` runs as the server's user and does a
 runner's sbx work over a local Unix socket. Point a runner at it with
 `--sbx-service <socket>` (or `OMNI_SBX_SERVICE`). A runner without it

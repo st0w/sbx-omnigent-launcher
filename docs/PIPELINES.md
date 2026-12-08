@@ -2212,6 +2212,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--skip-codex-check` | Skip the check that the server accepts the host Codex login, for a network that blocks WebSockets but reaches Codex over HTTPS (see [Codex notes](#codex-notes)). An expired access token is still refused. |
 | `--resume` | Continue the run with this `--run-id` instead of starting clean (see [Resuming a run](#resuming-a-run)). |
 | `--turn-timeout` | Seconds one agent turn may take, overriding the pipeline's `turn_timeout`. |
+| `--sbx-service` | Optional. The sbx service's socket, for a runner that runs as its own user rather than the server's: the runner asks the service to do its sbx work (`OMNI_SBX_SERVICE`; see [The sbx service](CLOUD.md#the-sbx-service)). Unset, the runner runs `sbx` itself, as on a host where everything runs as one user. |
 
 ## How a run ends
 
