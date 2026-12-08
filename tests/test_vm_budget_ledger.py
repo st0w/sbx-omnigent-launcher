@@ -16,9 +16,11 @@ from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget import ledger as ledger_mod
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import BudgetFull, Ledger
+from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget, BudgetError
 from sbx_omnigent.vm_budget.sizes import GIB
+from tests.support.vm_host import mine
 
 ME = Owner(pid=100, start=1)
 OTHER = Owner(pid=200, start=1)
@@ -38,11 +40,11 @@ class _Host:
         self.listings = 0
         self.broken = False
 
-    def list(self) -> frozenset[str]:
+    def list(self) -> Listing:
         self.listings += 1
         if self.broken:
             raise BudgetError('cannot list sandboxes')
-        return frozenset(self.listed)
+        return mine(*self.listed)
 
     def sleep(self, seconds: float) -> None:
         self.slept += 1

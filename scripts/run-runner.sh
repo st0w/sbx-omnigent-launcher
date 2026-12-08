@@ -46,6 +46,10 @@
 #
 # Optional:
 #
+#   OMNI_SBX_SERVICE   The sbx service's socket, for a runner that does not
+#                      run as the server's user (see "The sbx service" in
+#                      docs/CLOUD.md). Unset, the runner runs sbx itself.
+#
 #   OMNI_SBX_DISK_METRICS=1
 #                      Record what each module costs on disk (every node
 #                      worktree and the sbx store, sampled at each stage

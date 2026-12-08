@@ -15,6 +15,7 @@ from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
+from tests.support.vm_host import mine
 
 SERVER = 999
 RUNNER = 1001
@@ -123,7 +124,7 @@ class TestSpentOnDisk(_OnDisk):
         self.spend()
         held = counting.held_beside(
             self.top, uid=self.uid, need=GIB, budget=2 * GIB,
-            listed=lambda: frozenset({'box'}), alive=_alive,
+            listed=lambda: mine('box'), alive=_alive,
         )
         self.assertIsNone(held)
         self.assertEqual(self.names(), ['vm-box.json'])
@@ -147,7 +148,7 @@ class TestTakingAnotherUsersClaim(_OnDisk):
         # Marking the VM created must not drop the claim's name, or the
         # claim would count again beside the VM.
         ledger = Ledger(
-            self.root, listed=frozenset, alive=_alive, me=ME,
+            self.root, listed=mine, alive=_alive, me=ME,
             sleep=lambda _s: None,
         )
         found = Filed(RUNNER, CLAIM)

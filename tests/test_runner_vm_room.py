@@ -23,6 +23,7 @@ from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
+from tests.support.vm_host import mine
 
 _PIPELINE = """\
 name: app
@@ -53,7 +54,7 @@ class _Budgeted(unittest.TestCase):
         self.folder = folders.own(self.top, os.geteuid())
         self.said: list[str] = []
         self.ledger = Ledger(
-            str(self.root), listed=frozenset, say=self.said.append,
+            str(self.root), listed=mine, say=self.said.append,
             sleep=lambda _s: None,
         )
 
@@ -135,7 +136,7 @@ class TestALongWait(_Budgeted):
                 sandbox=name, created=True,
             ))
         self.ledger = Ledger(
-            str(self.root), listed=lambda: frozenset(self.listed),
+            str(self.root), listed=lambda: mine(*self.listed),
             say=self.said.append, sleep=self.sleep, clock=lambda: self.now,
         )
         self.freed_at: list[float] = []

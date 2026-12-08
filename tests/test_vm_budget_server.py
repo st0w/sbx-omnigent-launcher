@@ -26,7 +26,7 @@ from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
-from tests.support.vm_host import pretend_host_memory
+from tests.support.vm_host import mine, pretend_host_memory
 
 _SERVER_URL = 'http://host.docker.internal:6767'
 
@@ -109,7 +109,7 @@ class _Ledgered(_Root):
         self.listed: set[str] = set()
         self.ledger = Ledger(
             self.root,
-            listed=lambda: frozenset(self.listed),
+            listed=lambda: mine(*self.listed),
             sleep=lambda _s: None,
         )
 

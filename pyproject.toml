@@ -51,6 +51,9 @@ omni-sbx-pipeline = "sbx_omnigent.runner.cli:main"
 # Check pipeline files with the loader's own checks: whole, or one tier
 # alone (a shared base, or a project file without its base).
 omni-sbx-validate = "sbx_omnigent.pipeline.cli:main"
+# Do sbx work, as the server's user, for runners of their own users
+# (started by a systemd socket unit).
+omni-sbx-service = "sbx_omnigent.sbx_access.cli:main"
 # The Antigravity (agy) token harvester: bootstrap the trusted auth-agy box
 # and run the always-on refresh loop that keeps the wire-swap secret fresh.
 omni-sbx-agy = "sbx_omnigent.agy:main"
@@ -69,6 +72,7 @@ packages = [
     "sbx_omnigent.runner.records",
     "sbx_omnigent.runner.render",
     "sbx_omnigent.runner.stages",
+    "sbx_omnigent.sbx_access",
     "sbx_omnigent.vm_budget",
 ]
 

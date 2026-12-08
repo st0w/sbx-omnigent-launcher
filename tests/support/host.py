@@ -26,6 +26,7 @@ from sbx_omnigent import (
 from sbx_omnigent.runner import cli as runner_cli
 from sbx_omnigent.vm_budget import record
 from sbx_omnigent.vm_budget.ledger import Ledger
+from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.sizes import GIB
 from tests.support.claude_plugins import PluginHome
 
@@ -34,17 +35,21 @@ _ROOMY = record.Budget(budget=1024 * GIB, session_vm=6 * GIB)
 
 
 def _published_ledger(
-    worktree_root: str, *, say: Callable[[str], None]
+    worktree_root: str,
+    *,
+    listed: Callable[[], Listing],
+    say: Callable[[str], None],
 ) -> Ledger:
     """
     The runner's ledger, over a budget published as a server would.
 
     :param worktree_root: The runner's ``--worktree-root``.
+    :param listed: The runner's listing of sandboxes.
     :param say: Where the ledger reports waiting.
     :returns: The ledger.
     """
     record.publish(worktree_root, _ROOMY)
-    return Ledger(worktree_root, say=say)
+    return Ledger(worktree_root, listed=listed, say=say)
 
 
 @dataclass(frozen=True)
