@@ -9,15 +9,19 @@ import unittest
 
 from sbx_omnigent.vm_budget import counting, folders, leases, record
 from sbx_omnigent.vm_budget.leases import Lease
+from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
+from tests.support.vm_host import mine
 
 ME = Owner(pid=100, start=1)
 OTHER = Owner(pid=200, start=1)
 
 
-class TestHeldBeside(unittest.TestCase):
+class _WithFolder(unittest.TestCase):
+    """This user's subfolder of a published budget."""
+
     def setUp(self) -> None:
         self.root = tempfile.mkdtemp(prefix='vm-counting-')
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -33,9 +37,11 @@ class TestHeldBeside(unittest.TestCase):
             memory=4 * GIB, owner=ME, sandbox=name, created=True,
         ))
 
-    def list(self) -> frozenset[str]:
+
+class TestHeldBeside(_WithFolder):
+    def list(self) -> Listing:
         self.listings += 1
-        return frozenset(self.listed)
+        return mine(*self.listed)
 
     def held(self, need: int) -> tuple[int, int] | None:
         return counting.held_beside(
@@ -60,6 +66,39 @@ class TestHeldBeside(unittest.TestCase):
         self.listed.add('a')
         self.assertIsNone(self.held(4 * GIB))
         self.assertEqual(sorted(os.listdir(self.folder)), ['vm-a.json'])
+
+
+class TestAListingNamesItsUser(_WithFolder):
+    """
+    A runner that does not run sbx gets the server's listing from the
+    sbx service. It may end only the leases of the user it lists.
+    """
+
+    def held_as(self, reader: int, listing: Listing) -> tuple[int, int] | None:
+        return counting.held_beside(
+            self.top, uid=reader, need=4 * GIB, budget=8 * GIB,
+            listed=lambda: listing, alive=lambda _who, _uid: True,
+        )
+
+    def test_another_users_listing_ends_that_users_vm(self) -> None:
+        self.vm('a')
+        self.vm('b')
+        held = self.held_as(self.uid + 1, Listing(self.uid, frozenset({'b'})))
+        self.assertIsNone(held)
+
+    def test_it_never_removes_that_users_lease(self) -> None:
+        self.vm('a')
+        self.vm('b')
+        self.held_as(self.uid + 1, Listing(self.uid, frozenset({'b'})))
+        self.assertEqual(
+            sorted(os.listdir(self.folder)), ['vm-a.json', 'vm-b.json']
+        )
+
+    def test_a_listing_of_another_user_ends_nothing(self) -> None:
+        self.vm('a')
+        self.vm('b')
+        held = self.held_as(self.uid, Listing(self.uid + 1, frozenset()))
+        self.assertEqual(held, (8 * GIB, 2))
 
 
 class TestLeasesOfAnotherUser(unittest.TestCase):

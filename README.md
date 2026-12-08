@@ -104,6 +104,26 @@ API, and the `OMNIGENT_BUILTIN_AGENT_DIRS` env var.
   token harvester — see [Antigravity](#antigravity-agy-egress). Claude-only
   pipelines (like the Quickstart) need none of this.
 
+## One user or a user per project
+
+By default the server and every pipeline runner run as one OS user,
+and the runner runs `sbx` itself. That needs nothing beyond the
+[Requirements](#requirements) above, and everything in this README
+assumes it. The cost is plain: every runner can read and write every
+project's runs and repo mirrors, and controls sbx for the whole host.
+
+Giving each project's runner an OS user of its own is optional. It is
+for a shared host where one project's agents must not reach another's.
+Such a runner gets no access to sbx: it asks the sbx service
+(`omni-sbx-service`, running as the server's user) to do its sbx work,
+through the runner's `--sbx-service` option. The service is described
+in [docs/CLOUD.md](docs/CLOUD.md#the-sbx-service). It is still being
+built: so far only the check that sbx responds and the listing of
+sandboxes go through it, so a runner of its own user cannot yet
+complete a run. The host setup and a guide for this way of running
+will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
+If you run as one user, skip all of this: nothing changes for you.
+
 ## Quickstart
 
 Get a reviewed change on a branch with the minimal all-Claude pipeline
@@ -1181,7 +1201,7 @@ sbx-omnigent-launcher/
 ├── pyproject.toml            # package + console scripts (omni-sbx,
 │                             #   omni-sbx-pipeline, omni-sbx-validate,
 │                             #   omni-sbx-agy, omni-sbx-swarm,
-│                             #   omni-sbx-worktrees)
+│                             #   omni-sbx-worktrees, omni-sbx-service)
 ├── config.sample.yaml        # the `sandbox:` block to merge into your config
 ├── README.md                 # this file — provider + pipelines + setup
 ├── docs/
@@ -1223,6 +1243,8 @@ sbx-omnigent-launcher/
     │                         #   run.py (PipelineRunner, the DAG executor),
     │                         #   cli.py, preflight/, resume.py, and the
     │                         #   prompts, parsing, records and render it uses
+    ├── sbx_access/           # optional `omni-sbx-service`: sbx work for
+    │                         #   runners of their own users (docs/CLOUD.md)
     ├── worktrees.py          # host-side git: canonical mirror, worktrees, publish
     ├── swarm_session.py      # create/drive managed sessions over HTTP+SSE
     ├── swarm.py              # SwarmOrchestrator + `omni-sbx-swarm` CLI (coordinator)

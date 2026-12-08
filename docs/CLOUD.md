@@ -227,7 +227,9 @@ sandbox:
 - A lease ends by itself: when sbx stops listing its VM, or when the
   process that took it exits. A runner that crashes frees what it
   held. sbx lists only the calling user's sandboxes, so a created VM of
-  another user is counted until that user finds it gone.
+  another user is counted until that user finds it gone. A runner that
+  reaches sbx through the sbx service (below) judges the server's VMs
+  by the service's listing, which names the user who answered.
 - A lease or reservation lives only while its process runs as the uid
   whose subfolder holds it, so nobody can tie room to another user's
   process.
@@ -244,6 +246,47 @@ sandbox:
 
 At a 6 GiB session VM, a 64 GiB host with the default reserve holds
 nine VMs at once.
+
+## The sbx service
+
+Optional. Skip this section if the server and every runner run as one
+OS user: that needs no service, and the runner runs `sbx` itself.
+
+The service is for a host where each project's runner runs as its own
+user, so that one project's agents cannot reach another's. There only
+the server's user runs `sbx`: a runner gets no `kvm` and no control of
+sbx's policy. `omni-sbx-service` runs as the server's user and does a
+runner's sbx work over a local Unix socket. Point a runner at it with
+`--sbx-service <socket>` (or `OMNI_SBX_SERVICE`). A runner without it
+runs `sbx` itself, as before.
+
+- systemd starts the service from a socket unit, which sets the
+  socket's path, owner and mode. The service never makes or removes the
+  socket.
+- It knows each caller from the socket's peer credentials, which the
+  kernel records, and answers only the users its config names. Anyone
+  else is refused before a byte of the request is read.
+- Its config is owned by root, in a folder owned by root, and neither
+  is writable by anyone else; otherwise it refuses to start. It names
+  each runner's user, project and run root:
+
+  ```yaml
+  runners:
+    - user: run-example
+      project: example
+      run_root: /path/to/runs/example
+  ```
+
+  No two runners share a user, a project or a run root, and no run
+  root lies inside another. Root and the service's own user are
+  refused: they run sbx themselves.
+- A request names what it wants done, never an sbx command: the
+  service builds every command itself.
+- Every request and refusal is logged with the caller's user.
+- So far it answers whether sbx responds and which sandboxes sbx
+  lists. Image builds, the gate, the egress check, reads from a
+  runner's agent VMs and the disk check still run sbx in the runner;
+  they move to the service next.
 
 ## Reaching the UI without exposing it
 

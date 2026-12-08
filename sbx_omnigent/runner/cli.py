@@ -47,6 +47,7 @@ from sbx_omnigent.runner.server_client import (
     share_target,
 )
 from sbx_omnigent.runner.status import RunStatus, status_path
+from sbx_omnigent.sbx_access.access import sbx_access
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.vm_budget.disk import DiskReservations
 from sbx_omnigent.vm_budget.ledger import Ledger
@@ -103,6 +104,13 @@ EXIT_INTERRUPTED = 130
 )
 @click.option(
     '--worktree-root', envvar='OMNI_SBX_WORKTREE_ROOT', required=True
+)
+@click.option(
+    '--sbx-service',
+    envvar='OMNI_SBX_SERVICE',
+    default=None,
+    help="The sbx service's socket, for a runner that does not run sbx "
+    "as the server's user. Unset, the runner runs sbx itself.",
 )
 @click.option('--run-id', default=None, help='Unique run id (default: name).')
 @click.option(
@@ -197,6 +205,7 @@ def main(
     share_with: str | None,
     canonical_root: str,
     worktree_root: str,
+    sbx_service: str | None,
     run_id: str | None,
     publish_repo: str | None,
     publish_token_file: str | None,
@@ -244,7 +253,8 @@ def main(
     operator_egress = read_operator_egress(config, worktree_root)
     # Published beside the allowlist; every VM of the run waits for
     # room on it.
-    vm_budget = Ledger(worktree_root, say=click.echo)
+    access = sbx_access(sbx_service)
+    vm_budget = Ledger(worktree_root, listed=access.listing, say=click.echo)
     # Before any VM, from the file as it is now: an agent the server
     # refuses costs seconds, and no edit needs a server restart.
     agent_ids = install_agents(config, AgentInstaller(server, transport))
@@ -256,7 +266,7 @@ def main(
     )
     # Before anything touches sbx, including the resume reclaim below,
     # which disposes VMs through the server.
-    preflight_sbx(vm_budget)
+    preflight_sbx(vm_budget, access)
     on_disk = 0
     if resume:
         # BEFORE the gate, not inside runner.run() behind it: a resume

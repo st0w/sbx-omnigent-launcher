@@ -26,13 +26,14 @@ from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.preflight import sandbox as preflight_sandbox
 from sbx_omnigent.runner.preflight.egress import preflight_egress
 from sbx_omnigent.runner.run import PipelineRunner
+from sbx_omnigent.sbx_access.access import DirectAccess
 from sbx_omnigent.verify import VerifyOutcome
 from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
-from tests.support.vm_host import pretend_host_memory
+from tests.support.vm_host import mine, pretend_host_memory
 
 _PIPELINE = """\
 name: app
@@ -65,7 +66,7 @@ class _Budgeted(unittest.TestCase):
         record.publish(self.wt, Budget(budget=8 * GIB, session_vm=4 * GIB))
         self.top = os.path.join(self.wt, record.FOLDER)
         self.folder = folders.own(self.top, os.geteuid())
-        self.ledger = Ledger(self.wt, listed=frozenset, say=lambda _s: None)
+        self.ledger = Ledger(self.wt, listed=mine, say=lambda _s: None)
         (self.root / 'pipeline.yaml').write_text(_PIPELINE, encoding='utf-8')
         self.config: PipelineConfig = load_pipeline(
             self.root / 'pipeline.yaml'
@@ -84,14 +85,14 @@ class TestTheSbxPreflight(_Budgeted):
 
     def test_a_published_budget_lets_the_run_start(self) -> None:
         with self._answering():
-            preflight_sandbox.preflight_sbx(self.ledger)
+            preflight_sandbox.preflight_sbx(self.ledger, DirectAccess())
 
     def test_no_budget_says_to_restart_the_server(self) -> None:
         os.unlink(os.path.join(self.top, record.RECORD))
         with self._answering(), self.assertRaises(
             click.ClickException
         ) as caught:
-            preflight_sandbox.preflight_sbx(self.ledger)
+            preflight_sandbox.preflight_sbx(self.ledger, DirectAccess())
         self.assertIn('Restart the server', caught.exception.message)
 
 

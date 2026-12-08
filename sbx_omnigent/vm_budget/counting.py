@@ -19,6 +19,7 @@ from collections.abc import Callable
 from sbx_omnigent.vm_budget import claims, folders, leases
 from sbx_omnigent.vm_budget.folders import Filed
 from sbx_omnigent.vm_budget.leases import Lease
+from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.owner import Owner
 
 
@@ -28,7 +29,7 @@ def held_beside(
     uid: int,
     need: int,
     budget: int,
-    listed: Callable[[], frozenset[str]],
+    listed: Callable[[], Listing],
     alive: Callable[[Owner, int], bool],
 ) -> tuple[int, int] | None:
     """
@@ -38,7 +39,7 @@ def held_beside(
     :param uid: This user.
     :param need: Bytes wanted.
     :param budget: Bytes all VMs may hold.
-    :param listed: The sandboxes sbx lists for this user.
+    :param listed: The sandboxes one user's sbx lists.
     :param alive: Whether a process still runs as a uid.
     :returns: ``None`` when it fits, else ``(bytes held, leases)``.
     :raises BudgetError: If sbx cannot list its sandboxes, or a lease
@@ -47,14 +48,14 @@ def held_beside(
     held = folders.read_every(top, leases.read_all)
     if sum(lease.memory for lease in held.values()) + need <= budget:
         return None
-    mine = listed()
+    shown = listed()
     gone = claims.spent(held, os.lstat(top).st_uid)
 
     def live(filed: Filed, lease: Lease) -> bool:
         if filed in gone:
             return False  # its VM's lease charges it
-        # sbx lists only this user's sandboxes.
-        seen = mine if filed.uid == uid else None
+        # A listing tells only of its own user's sandboxes.
+        seen = shown.names if filed.uid == shown.uid else None
         return leases.live(lease, seen, lambda who: alive(who, filed.uid))
 
     held, ended = folders.split(held, uid, live)

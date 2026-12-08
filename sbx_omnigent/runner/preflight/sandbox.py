@@ -7,10 +7,11 @@ from typing import IO
 
 import click
 
-from sbx_omnigent import image, sbx_cli
+from sbx_omnigent import image
 from sbx_omnigent.pipeline.image_spec import ImageSpec, image_tag
 from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner import vm_room
+from sbx_omnigent.sbx_access.access import SbxAccess
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.record import BudgetError
 
@@ -112,7 +113,7 @@ def _build(
         )
 
 
-def preflight_sbx(vm_budget: Ledger) -> None:
+def preflight_sbx(vm_budget: Ledger, access: SbxAccess) -> None:
     """
     Refuse to start unless the host is ready to create VMs.
 
@@ -127,14 +128,16 @@ def preflight_sbx(vm_budget: Ledger) -> None:
     error does not name sbx, so the cause had to be diagnosed by hand.
 
     :param vm_budget: The ledger over ``--worktree-root``.
-    :raises sbx_cli.SbxNotResponding: If ``sbx ls`` does not answer
-        within :data:`sbx_cli.PROBE_TIMEOUT_S`. The message says how to
+    :param access: How this runner reaches sbx: itself, or the sbx
+        service.
+    :raises SbxNotResponding: If ``sbx ls`` does not answer
+        within the sbx probe's budget. The message says how to
         recover the daemon.
     :raises click.ClickException: If ``sbx`` cannot be run, or its
-        listing fails, or there is no VM budget (the message says to
-        restart the server).
+        listing fails, or the sbx service cannot be reached, or there
+        is no VM budget (the message says to restart the server).
     """
-    sbx_cli.require_responsive()
+    access.probe()
     try:
         vm_budget.budget()
     except BudgetError as exc:

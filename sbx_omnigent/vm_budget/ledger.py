@@ -43,7 +43,7 @@ from sbx_omnigent.vm_budget import (
     sizes,
 )
 from sbx_omnigent.vm_budget.leases import Lease
-from sbx_omnigent.vm_budget.listing import listed_sandboxes
+from sbx_omnigent.vm_budget.listing import Listing, local_listing
 from sbx_omnigent.vm_budget.owner import Owner
 from sbx_omnigent.vm_budget.record import Budget, BudgetError
 
@@ -66,7 +66,8 @@ class Ledger:
 
     :param worktree_root: ``sbx.worktree_root``, where the server
         published the budget.
-    :param listed: The sandboxes sbx lists (injected in tests).
+    :param listed: The sandboxes sbx lists, and whose they are: this
+        user's sbx by default, or the sbx service's.
     :param alive: Whether a process still runs as a uid (injected in
         tests).
     :param me: This process (injected in tests).
@@ -81,7 +82,7 @@ class Ledger:
         self,
         worktree_root: str,
         *,
-        listed: Callable[[], frozenset[str]] = listed_sandboxes,
+        listed: Callable[[], Listing] = local_listing,
         alive: Callable[[Owner, int], bool] = owner.alive,
         me: Owner | None = None,
         sleep: Callable[[float], None] = time.sleep,
