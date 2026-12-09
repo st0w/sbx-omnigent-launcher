@@ -7,7 +7,9 @@ so a listing can only end leases filed under that user.
 
 Every VM the service makes for this runner is named for the runner's
 project, which the service says, and charged to room the runner set
-aside for it (see :meth:`Ledger.claim_vm`).
+aside for it (see :meth:`Ledger.claim_vm`). The service names a
+pipeline image itself, so the tag this runner records for its VMs is
+the service's.
 """
 
 from __future__ import annotations
@@ -19,14 +21,17 @@ from collections.abc import Callable, Sequence
 import click
 from pydantic import ValidationError
 
-from sbx_omnigent import egress, sbx_cli
+from sbx_omnigent import egress, image, sbx_cli
+from sbx_omnigent.pipeline.image_spec import ImageSpec
 from sbx_omnigent.sbx_access import names
 from sbx_omnigent.sbx_access.peer import peer_of
 from sbx_omnigent.sbx_access.protocol import (
     MAX_HOSTS,
     MAX_REPLY,
     AnyRequest,
+    BuildImage,
     CheckEgress,
+    ImageState,
     ListSandboxes,
     Probe,
     ProtocolError,
@@ -35,12 +40,16 @@ from sbx_omnigent.sbx_access.protocol import (
     read_reply,
     write_request,
 )
+from sbx_omnigent.sbx_access.recipes import (
+    MARGIN_S,
+    ImageStatus,
+    build_budget_s,
+    recipe_of,
+    tag_of,
+)
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.record import BudgetError
-
-#: Seconds the service may take beyond sbx's own budget for a call.
-_MARGIN_S = 10.0
 
 
 class ServiceError(click.ClickException):
@@ -65,7 +74,7 @@ class ServiceAccess:
         :raises ServiceError: If the service or its sbx does not.
         """
         reply, _uid = self._call(
-            Probe(call='probe'), sbx_cli.PROBE_TIMEOUT_S + _MARGIN_S
+            Probe(call='probe'), sbx_cli.PROBE_TIMEOUT_S + MARGIN_S
         )
         if not reply.ok:
             raise ServiceError(f'the sbx service: {reply.error}')
@@ -80,7 +89,7 @@ class ServiceAccess:
         try:
             reply, uid = self._call(
                 ListSandboxes(call='list'),
-                sbx_cli.PROBE_TIMEOUT_S + _MARGIN_S,
+                sbx_cli.PROBE_TIMEOUT_S + MARGIN_S,
             )
         except ServiceError as exc:
             raise BudgetError(exc.format_message()) from exc
@@ -97,7 +106,7 @@ class ServiceAccess:
         """
         if self._project is None:
             reply, _uid = self._call(
-                WhoAmI(call='caller'), sbx_cli.PROBE_TIMEOUT_S + _MARGIN_S
+                WhoAmI(call='caller'), sbx_cli.PROBE_TIMEOUT_S + MARGIN_S
             )
             if not reply.ok or reply.project is None:
                 raise ServiceError(f'the sbx service: {reply.error}')
@@ -153,7 +162,7 @@ class ServiceAccess:
         timeout_s = (
             sbx_cli.CREATE_TIMEOUT_S
             + sbx_cli.MANAGE_TIMEOUT_S * (len(hosts) + 2)
-            + _MARGIN_S
+            + MARGIN_S
         )
         try:
             request = CheckEgress(
@@ -176,6 +185,75 @@ class ServiceAccess:
             egress.HostVerdict(v.host, v.allowed, v.reason)
             for v in reply.verdicts
         )
+
+    def image_status(self, pipeline: str, spec: ImageSpec) -> ImageStatus:
+        """
+        The tag the service builds *spec* as, and whether it is built.
+
+        A build of it under way is waited for, without room set aside.
+
+        :param pipeline: The pipeline's name.
+        :param spec: Its ``image:`` block.
+        :returns: The tag, and whether sbx holds it.
+        :raises ImageError: If the service cannot be reached, or
+            refuses, or cannot say.
+        """
+        click.echo(
+            '[image] asking the sbx service for the pipeline image; a '
+            'build of it already under way is waited for.'
+        )
+        request = ImageState(
+            call='image', pipeline=pipeline, recipe=recipe_of(spec)
+        )
+        reply = self._image_call(request, build_budget_s(spec))
+        if reply.built is None:
+            raise image.ImageError(
+                'the sbx service did not say whether the image is built'
+            )
+        return ImageStatus(tag_of(reply), reply.built)
+
+    def build_image(
+        self, *, name: str, pipeline: str, spec: ImageSpec
+    ) -> str:
+        """
+        Have the service build *spec*, unless it is built by then.
+
+        Room for the build sandbox must already be set aside under
+        *name* (see :meth:`room`).
+
+        :param name: The build sandbox's name, from :meth:`box_name`.
+        :param pipeline: The pipeline's name.
+        :param spec: Its ``image:`` block.
+        :returns: The tag the service saved it as.
+        :raises ImageError: If the service cannot be reached, or
+            refuses, or the build fails.
+        """
+        request = BuildImage(
+            call='build-image', sandbox=name, pipeline=pipeline,
+            recipe=recipe_of(spec),
+        )
+        # Another runner's build of the same tag may finish first.
+        return tag_of(
+            self._image_call(request, 2 * build_budget_s(spec))
+        )
+
+    def _image_call(self, request: AnyRequest, timeout_s: float) -> Reply:
+        """
+        Ask the service about an image.
+
+        :param request: The request.
+        :param timeout_s: Seconds the whole exchange may take.
+        :returns: The reply, when the service did what it asked.
+        :raises ImageError: If the service cannot be reached, or
+            refused.
+        """
+        try:
+            reply, _uid = self._call(request, timeout_s)
+        except ServiceError as exc:
+            raise image.ImageError(exc.format_message()) from exc
+        if not reply.ok:
+            raise image.ImageError(f'the sbx service: {reply.error}')
+        return reply
 
     def _call(
         self, request: AnyRequest, timeout_s: float

@@ -10,10 +10,12 @@ sandbox from it takes about a second.
 The build: create a sandbox from the base with nothing mounted, scope
 its egress like the gate's, run the setup, install any host Claude Code
 plugins the image names (copied in, offline), stop the sandbox (sbx
-saves only a stopped one), save it as the template, and always remove
-it.
+saves only a stopped one), save it as the template, and remove it. A
+sandbox is removed only when this build's create made it: through the
+sbx service the name is the caller's, and a create that failed because
+the name was taken must not remove whoever holds it.
 The template's name comes from
-:func:`sbx_omnigent.pipeline.image_spec.image_tag`, so a changed recipe
+:func:`sbx_omnigent.pipeline.image_spec.tag_for`, so a changed recipe
 is a new name and an unchanged one is never rebuilt.
 """
 
@@ -22,7 +24,6 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import secrets
 import subprocess
 import tempfile
 from pathlib import Path
@@ -32,15 +33,11 @@ import click
 
 from sbx_omnigent import claude_plugins, sbx_cli
 from sbx_omnigent.pipeline.image_spec import ImageSpec
-from sbx_omnigent.pipeline.model import _sanitize
 from sbx_omnigent.verify import clamp_lines, salient_tail, scrub
 
 #: ``sbx template save``: a spike saved a 3 GB sandbox in 145 s, so a
 #: management budget would call a healthy save a stuck daemon.
 SAVE_TIMEOUT_S = 1800.0
-
-#: sbx's limit on a sandbox name.
-_NAME_MAX = 56
 
 #: How much of a failed setup's output the error carries.
 _OUTPUT_TAIL = 6000
@@ -123,7 +120,8 @@ def ensure_image(
 
     :param tag: The template name.
     :param spec: The pipeline's ``image:`` block.
-    :param name: The build sandbox's name, from :func:`build_box_name`.
+    :param name: The build sandbox's name, from
+        :func:`sbx_omnigent.sbx_access.names.box_name`.
     :param egress: Hosts the build may reach.
     :param worktree_root: Where the lock lives.
     :param held: The lock, when the caller already holds it; released
@@ -140,21 +138,6 @@ def ensure_image(
         return True
     finally:
         release_build_lock(handle)
-
-
-def build_box_name(pipeline_name: str) -> str:
-    """
-    A unique sbx name for one image build's sandbox.
-
-    Random-suffixed, so a box a killed build left behind never blocks
-    the next one.
-
-    :param pipeline_name: The pipeline's name.
-    :returns: e.g. ``"image-build-discover-3fa2c1"``.
-    """
-    suffix = secrets.token_hex(3)
-    stem = f'image-build-{_sanitize(pipeline_name)}'
-    return f'{stem[: _NAME_MAX - len(suffix) - 1].rstrip("-")}-{suffix}'
 
 
 def image_built(tag: str, *, runner: sbx_cli.Runner | None = None) -> bool:
@@ -209,12 +192,13 @@ def build_image(
 
     :param tag: The template name to save as.
     :param spec: The pipeline's ``image:`` block.
-    :param name: The build sandbox's name, from :func:`build_box_name`.
+    :param name: The build sandbox's name, from
+        :func:`sbx_omnigent.sbx_access.names.box_name`.
     :param egress: Hosts the build may reach; the gate's list, so the
         setup can reach what ``verify.setup`` could. Empty adds no rule.
     :param runner: Subprocess runner (injected in tests).
     :raises ImageError: If any step fails; nothing is saved, and the
-        build sandbox is removed.
+        build sandbox is removed if its create made it.
     """
     create = [
         'sbx', 'create', 'shell', '--template', spec.base,
@@ -224,13 +208,13 @@ def build_image(
         create += ['--cpus', str(spec.cpus)]
     if spec.memory:
         create += ['--memory', spec.memory]
+    _sbx(
+        create,
+        timeout_s=sbx_cli.CREATE_TIMEOUT_S,
+        failure=f'could not create the image build sandbox {name!r}',
+        runner=runner,
+    )
     try:
-        _sbx(
-            create,
-            timeout_s=sbx_cli.CREATE_TIMEOUT_S,
-            failure=f'could not create the image build sandbox {name!r}',
-            runner=runner,
-        )
         if egress:
             _sbx(
                 [

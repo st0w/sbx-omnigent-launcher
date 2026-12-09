@@ -170,6 +170,7 @@ class PipelineRunner:
         resume: bool = False,
         swap_age_s: Callable[[], float | None] | None = None,
         gate_egress: tuple[str, ...] | None = None,
+        image: str | None = None,
         status: RunStatus | None = None,
         vm_budget: Ledger | None = None,
         approval: ApprovalSource | None = None,
@@ -196,6 +197,11 @@ class PipelineRunner:
         #: published it (see :func:`read_operator_egress`). ``None``
         #: only when built outside ``main()``, which keeps the default.
         self._gate_egress = gate_egress
+        #: The image the run's VMs boot, as its builder named it (see
+        #: :func:`ensure_pipeline_image`): this runner, or the sbx
+        #: service, whose plugins it carries. Built outside ``main()``,
+        #: the runner names it from the file itself.
+        self._image = image if image is not None else image_tag(config)
         self._nodes: dict[str, NodeResult] = {}
         #: Set on Ctrl-C. Only the main thread sees the interrupt; the
         #: workers of a parallel stage read this before booting a VM or
@@ -224,6 +230,7 @@ class PipelineRunner:
             max_rounds=max_review_rounds,
             vm_budget=vm_budget,
             free_idle_vms=lambda: self._idle.free(),
+            image=self._image,
         )
         self._book = ReviewBook(
             self._ctx, progress=self._progress, save_state=self._save_state
@@ -484,7 +491,7 @@ class PipelineRunner:
             if not self._wt.write_run_artifact(
                 self._run_id,
                 run_image.RECORD,
-                run_image.render(image_tag(self._config)),
+                run_image.render(self._image),
             ):
                 raise PipelineRunError(
                     "could not record the run's image in its folder, so "

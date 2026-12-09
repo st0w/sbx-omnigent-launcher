@@ -38,7 +38,6 @@ from sbx_omnigent import (
     security_scan,
     verify,
 )
-from sbx_omnigent import image as sbx_image
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
 from sbx_omnigent.pipeline import image_spec, load, model, templates
 from sbx_omnigent.runner import cli, limits, server_client
@@ -78,7 +77,6 @@ from sbx_omnigent.runner.preflight.harnesses import (
     preflight_agy,
     preflight_codex_login,
 )
-from sbx_omnigent.runner.preflight.sandbox import ensure_pipeline_image
 from sbx_omnigent.runner.prompts import writer as W
 from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH,
@@ -14109,133 +14107,6 @@ image:
   from: ghcr.io/omnigent-ai/omnigent-host:v0.20.0
   setup: apt-get install -y jq
 """
-_WITH_IMAGE = _LINEAR + _IMAGE_BLOCK
-
-
-class TestThePipelineImageIsReadyBeforeTheRun(_Base):
-    """The runner builds the pipeline's image once per recipe, before
-    any turn (#38)."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        (self.root / 'w').mkdir()
-        self.wt = str(self.root / 'w')
-
-    def _ensure(self, text: str = _WITH_IMAGE, *, built: bool = True,
-                build_error: Exception | None = None,
-                egress_allow: tuple[str, ...] = ('pypi.org',)):
-        cfg = self._cfg(text)
-        out = io.StringIO()
-        with mock.patch.object(
-            sbx_image, 'image_built', return_value=built
-        ) as is_built, mock.patch.object(
-            sbx_image, 'build_image', side_effect=build_error
-        ) as build, contextlib.redirect_stdout(out):
-            ensure_pipeline_image(cfg, self.wt, egress_allow)
-        return cfg, is_built, build, out.getvalue()
-
-    def _serve(self, cfg_text: str = _WITH_IMAGE) -> str:
-        tag = image_spec.image_tag(self._cfg(cfg_text))
-        assert tag is not None
-        return tag
-
-    def test_a_pipeline_without_one_does_nothing(self) -> None:
-        _cfg, is_built, build, _out = self._ensure(_LINEAR)
-        is_built.assert_not_called()
-        build.assert_not_called()
-
-    def test_a_built_image_is_reused(self) -> None:
-        tag = self._serve()
-        _cfg, _is_built, build, out = self._ensure()
-        build.assert_not_called()
-        self.assertIn(f'[image] using {tag}', out)
-
-    def test_a_missing_image_is_built_with_the_gates_egress(self) -> None:
-        tag = self._serve()
-        cfg, _is_built, build, out = self._ensure(built=False)
-        kwargs = build.call_args.kwargs
-        self.assertEqual(kwargs['tag'], tag)
-        self.assertEqual(kwargs['spec'], cfg.image)
-        self.assertEqual(kwargs['egress'], ('pypi.org',))
-        self.assertTrue(kwargs['name'].startswith('image-build-'))
-        self.assertIn('[image] building', out)
-        self.assertIn('once per recipe', out)
-
-    def test_a_failed_build_stops_the_run(self) -> None:
-        self._serve()
-        with self.assertRaises(click.ClickException) as caught:
-            self._ensure(
-                built=False,
-                build_error=sbx_image.ImageError(
-                    'image.setup failed (exit 2)'
-                ),
-            )
-        self.assertIn('image.setup failed', caught.exception.format_message())
-
-    def test_a_build_in_progress_is_waited_for_not_repeated(self) -> None:
-        self._serve()
-        held = sbx_image.try_build_lock(self.wt)
-        assert held is not None
-        state = {'built': False}
-
-        def finish() -> None:
-            state['built'] = True
-            sbx_image.release_build_lock(held)
-
-        timer = threading.Timer(0.3, finish)
-        with mock.patch.object(
-            sbx_image, 'image_built', side_effect=lambda _t: state['built']
-        ), mock.patch.object(sbx_image, 'build_image') as build, \
-                contextlib.redirect_stdout(io.StringIO()):
-            timer.start()
-            ensure_pipeline_image(self._cfg(_WITH_IMAGE), self.wt, ())
-        timer.join()
-        build.assert_not_called()
-
-    def test_an_image_alone_reads_the_operators_list(self) -> None:
-        egress.publish_policy(self.wt, ('pypi.org',))
-        self.assertEqual(
-            read_operator_egress(self._cfg(_WITH_IMAGE), self.wt),
-            ('pypi.org',),
-        )
-
-    def _main(self, *, built: bool, build_error: Exception | None = None):
-        egress.publish_policy(self.wt, ('pypi.org',))
-        self._serve()
-        cfg_path = self.root / 'pipeline.yaml'
-        cfg_path.write_text(_WITH_IMAGE, encoding='utf-8')
-        with mock.patch.object(cli, 'preflight_sbx'), \
-                mock.patch.object(cli, 'preflight_disk'), \
-                mock.patch.object(cli, 'preflight_codex_auth'), \
-                mock.patch.object(cli, 'preflight_codex_login'), \
-                mock.patch.object(
-                    sbx_image, 'image_built', return_value=built
-                ), \
-                mock.patch.object(
-                    sbx_image, 'build_image', side_effect=build_error
-                ) as build, \
-                mock.patch.object(cli, '_drive') as drive:
-            res = CliRunner().invoke(cli.main, [
-                '-c', str(cfg_path),
-                '--canonical-root', str(self.root / 'c'),
-                '--worktree-root', self.wt,
-                '--skip-agy-check',
-            ])
-        return res, build, drive
-
-    def test_main_builds_before_the_run(self) -> None:
-        res, build, drive = self._main(built=False)
-        self.assertEqual(res.exit_code, 0, res.output)
-        build.assert_called_once()
-        drive.assert_called_once()
-
-    def test_main_stops_when_the_build_fails(self) -> None:
-        res, _build, drive = self._main(
-            built=False, build_error=sbx_image.ImageError('setup failed')
-        )
-        self.assertEqual(res.exit_code, 1)
-        self.assertIn('setup failed', res.output)
-        drive.assert_not_called()
 
 
 class TestTheGateBootsThePipelineImage(_Base):
@@ -14254,6 +14125,16 @@ class TestTheGateBootsThePipelineImage(_Base):
         self.assertEqual(
             calls[0]['image'], image_spec.image_tag(self._cfg(text))
         )
+
+    def test_the_run_boots_the_image_its_builder_named(self) -> None:
+        built = 'localhost/omni-sbx-app:00000000000000aa'
+        runner, _sc, wt = self._build(_VERIFY + _IMAGE_BLOCK, image=built)
+        patch, calls = self._gate([_outcome(True)])
+        with patch:
+            runner.run()
+        self.assertEqual(calls[0]['image'], built)
+        self.assertEqual(wt.artifacts[run_image.RECORD],
+                         run_image.render(built))
 
     def test_without_one_the_gate_boots_the_host_image(self) -> None:
         runner, _sc, _wt = self._build(_VERIFY)

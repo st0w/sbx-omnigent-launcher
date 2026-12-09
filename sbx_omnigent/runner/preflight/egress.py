@@ -17,7 +17,7 @@ def read_operator_egress(
     config: PipelineConfig, worktree_root: str
 ) -> tuple[str, ...] | None:
     """
-    Read the operator's allowlist, for the verify gate and the image.
+    Read the operator's allowlist, for the verify gate.
 
     The runner is a separate process from the server and never saw its
     config, so the gate got the built-in default whatever the operator
@@ -29,13 +29,13 @@ def read_operator_egress(
     :param worktree_root: The runner's ``--worktree-root``, which must
         be the server's ``sbx.worktree_root``.
     :returns: The operator's allowlist, or ``None`` when the pipeline
-        has no ``verify:`` gate to give it to and no ``image:`` to
-        build with it. The ``egress:`` check reads it where it runs:
-        here, or in the sbx service.
+        has no ``verify:`` gate to give it to. The ``egress:`` check
+        and the image build read it where they run: here, or in the
+        sbx service.
     :raises click.ClickException: If the list is missing or unreadable:
         a gate run on a guessed allowlist is what this replaces.
     """
-    if config.verify is None and config.image is None:
+    if config.verify is None:
         return None
     try:
         return egress.read_policy(worktree_root)

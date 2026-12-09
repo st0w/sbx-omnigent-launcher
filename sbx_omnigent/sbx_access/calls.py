@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import click
 
 from sbx_omnigent import sbx_cli
 from sbx_omnigent.sbx_access.config import Caller
+from sbx_omnigent.sbx_access.images import Images, build_image, image_state
 from sbx_omnigent.sbx_access.protocol import (
     AnyRequest,
+    BuildImage,
     CheckEgress,
+    ImageState,
     ListSandboxes,
     Probe,
     Reply,
@@ -29,11 +32,13 @@ class Sbx:
     :param vms: Makes VMs for callers.
     :param probe: Refuses unless sbx answers.
     :param listed: The sandboxes sbx lists.
+    :param images: Builds pipeline images for callers.
     """
 
     vms: Vms
     probe: Callable[[], None] = sbx_cli.require_responsive
     listed: Callable[[], frozenset[str]] = listed_sandboxes
+    images: Images = field(default_factory=Images)
 
 
 def answer(request: AnyRequest, caller: Caller, sbx: Sbx) -> Reply:
@@ -51,6 +56,10 @@ def answer(request: AnyRequest, caller: Caller, sbx: Sbx) -> Reply:
         return _listing(sbx)
     if isinstance(request, CheckEgress):
         return check_egress(request, caller, sbx.vms)
+    if isinstance(request, ImageState):
+        return image_state(request, sbx.images)
+    if isinstance(request, BuildImage):
+        return build_image(request, caller, sbx.vms, sbx.images)
     return Reply(ok=True, project=caller.project)
 
 

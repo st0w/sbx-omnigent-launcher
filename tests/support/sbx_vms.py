@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Iterator, Sequence
 
-from sbx_omnigent import egress
+from sbx_omnigent import egress, image
+from sbx_omnigent.pipeline.errors import PipelineError
+from sbx_omnigent.pipeline.image_spec import ImageSpec, tag_for
 from sbx_omnigent.sbx_access.access import DirectAccess
+from sbx_omnigent.sbx_access.images import Images, TagLocks
 from sbx_omnigent.sbx_access.vms import Vms
 from sbx_omnigent.vm_budget.record import BudgetError
 
@@ -77,6 +81,62 @@ class FakeVms:
             allowlist=self.allowlist,
             made_for=self.made_for,
             check_hosts=self.check_hosts,
+        )
+
+
+class FakeImages:
+    """
+    sbx's template store and image builds, as the service sees them.
+
+    :ivar built_tags: The tags the store holds; a build adds its own.
+    :ivar builds: The ``(tag, spec, name, egress)`` of each build.
+    :ivar charged_while_building: How many VMs were charged during
+        each build.
+    :ivar hold: When set, each build waits for it before finishing.
+    """
+
+    def __init__(self, vms: FakeVms) -> None:
+        self._vms = vms
+        self.built_tags: set[str] = set()
+        self.builds: list[
+            tuple[str, ImageSpec, str, tuple[str, ...]]
+        ] = []
+        self.charged_while_building: list[int] = []
+        self.tag_error: PipelineError | None = None
+        self.build_error: image.ImageError | None = None
+        self.hold: threading.Event | None = None
+        self.started = threading.Event()
+        self.locks = TagLocks()
+
+    def tag(self, pipeline: str, spec: ImageSpec) -> str:
+        if self.tag_error is not None:
+            raise self.tag_error
+        return tag_for(pipeline, spec)
+
+    def built(self, tag: str) -> bool:
+        return tag in self.built_tags
+
+    def build(
+        self,
+        *,
+        tag: str,
+        spec: ImageSpec,
+        name: str,
+        egress: tuple[str, ...],
+    ) -> None:
+        self.builds.append((tag, spec, name, egress))
+        self.charged_while_building.append(self._vms.open)
+        self.started.set()
+        if self.hold is not None:
+            self.hold.wait(5)
+        if self.build_error is not None:
+            raise self.build_error
+        self.built_tags.add(tag)
+
+    def images(self) -> Images:
+        return Images(
+            tag=self.tag, built=self.built, build=self.build,
+            locks=self.locks,
         )
 
 

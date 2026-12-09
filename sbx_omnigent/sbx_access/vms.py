@@ -96,7 +96,7 @@ def check_egress(request: CheckEgress, caller: Caller, vms: Vms) -> Reply:
     :returns: A verdict per host, or why there are none.
     """
     if not names.is_callers(request.sandbox, 'egress-check', caller.project):
-        return _not_yours(request.sandbox, 'egress-check', caller)
+        return not_yours(request.sandbox, 'egress-check', caller)
     try:
         allowlist = vms.allowlist()
         with vms.made_for(caller.uid, request.sandbox, egress.CHECK_MEMORY):
@@ -117,7 +117,7 @@ def check_egress(request: CheckEgress, caller: Caller, vms: Vms) -> Reply:
     )
 
 
-def _not_yours(sandbox: str, kind: str, caller: Caller) -> Reply:
+def not_yours(sandbox: str, kind: str, caller: Caller) -> Reply:
     """
     Refuse a sandbox name the caller's project may not make.
 

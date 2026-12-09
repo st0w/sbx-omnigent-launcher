@@ -14,6 +14,9 @@ from sbx_omnigent.runner import cli
 from sbx_omnigent.sbx_access.access import DirectAccess
 from sbx_omnigent.sbx_access.client import ServiceAccess
 
+#: The tag the image's builder named it.
+_TAG = 'localhost/omni-sbx-app:0123456789abcdef'
+
 
 class _Starting(unittest.TestCase):
     """The command, with everything past choosing sbx faked."""
@@ -42,7 +45,7 @@ class _Starting(unittest.TestCase):
             'preflight_disk': mock.Mock(),
             'preflight_codex_auth': mock.Mock(),
             'preflight_codex_login': mock.Mock(),
-            'ensure_pipeline_image': mock.Mock(),
+            'ensure_pipeline_image': mock.Mock(return_value=_TAG),
             'install_agents': mock.Mock(return_value={}),
             '_drive': mock.Mock(),
             'agy': mock.Mock(),
@@ -90,25 +93,31 @@ class TestTheRunnersSbx(_Starting):
         check = self.patched['preflight_egress'].call_args
         self.assertIs(check.args[1], self.access())
 
-
-class TestWhatTheServiceCannotDoYet(_Starting):
-    """Image builds and the gate move to the service after the check."""
-
-    def test_an_image_is_refused_before_anything_is_spent(self) -> None:
+    def test_the_image_is_built_through_the_service(self) -> None:
         self.image = mock.Mock(name='image')
         result = self.start('--sbx-service', '/run/sbx.sock')
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('cannot yet build images', result.output)
-        self.assertIn('image:', result.output)
-        self.patched['preflight_sbx'].assert_not_called()
+        self.assertEqual(result.exit_code, 0, result.output)
+        build = self.patched['ensure_pipeline_image'].call_args
+        self.assertIs(build.args[1], self.access())
 
-    def test_a_gate_is_refused(self) -> None:
+    def test_the_run_boots_the_image_its_builder_named(self) -> None:
+        self.start('--sbx-service', '/run/sbx.sock')
+        drive = self.patched['_drive'].call_args
+        self.assertEqual(drive.kwargs['pipeline_image'], _TAG)
+
+
+class TestWhatTheServiceCannotDoYet(_Starting):
+    """The gate moves to the service after the image build."""
+
+    def test_a_gate_is_refused_before_anything_is_spent(self) -> None:
         self.verify = mock.Mock(name='verify')
         result = self.start('--sbx-service', '/run/sbx.sock')
-        self.assertIn('verify:', result.output)
         self.assertEqual(result.exit_code, 1)
+        self.assertIn('cannot yet run the verify gate', result.output)
+        self.assertIn('verify:', result.output)
+        self.patched['preflight_sbx'].assert_not_called()
 
-    def test_without_the_service_both_run_as_before(self) -> None:
+    def test_without_the_service_a_gate_runs_as_before(self) -> None:
         self.image = mock.Mock(name='image')
         self.verify = mock.Mock(name='verify')
         result = self.start(env={'OMNI_SBX_SERVICE': ''})

@@ -22,6 +22,7 @@ from sbx_omnigent.sbx_access.peer import peer_of
 from sbx_omnigent.sbx_access.protocol import (
     MAX_REQUEST,
     AnyRequest,
+    BuildImage,
     CheckEgress,
     ProtocolError,
     Reply,
@@ -210,7 +211,7 @@ def _answer(
 
 def _what(request: AnyRequest) -> str:
     """:returns: The call, and the sandbox it makes, if any."""
-    if isinstance(request, CheckEgress):
+    if isinstance(request, CheckEgress | BuildImage):
         return f'{request.call} {request.sandbox}'
     return request.call
 

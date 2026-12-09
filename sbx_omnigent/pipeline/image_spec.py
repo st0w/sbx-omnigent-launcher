@@ -95,39 +95,53 @@ def image_tag(config: PipelineConfig) -> str | None:
     """
     The local template name a pipeline's image is built and booted as.
 
-    Computed from the pipeline file alone, so the server (which gives
-    its agents the image) and the runner (which builds it) agree
-    without talking to each other. The fingerprint covers what the
-    image IS: its base and its setup, not the resources it was built
-    with. ``localhost/`` keeps sbx from reading the name as a Docker Hub
-    repository.
-
-    With ``claude_plugins``, the host's installed copy of each plugin is
-    read and its version and files are part of the fingerprint, so a
-    plugin update names a new image.
-
     :param config: The parsed pipeline.
-    :returns: e.g. ``localhost/omni-sbx-discover:0123456789abcdef``, or
-        ``None`` when the pipeline declares no image.
+    :returns: Its :func:`tag_for`, or ``None`` when the pipeline
+        declares no image.
     :raises PipelineError: If a listed plugin is not installed on the
         host, or not safe to copy.
     """
     if config.image is None:
         return None
-    recipe = f'{_IMAGE_FORMAT}\n{config.image.base}\n{config.image.setup}'
-    if config.image.claude_plugins:
+    return tag_for(config.name, config.image)
+
+
+def tag_for(pipeline: str, spec: ImageSpec) -> str:
+    """
+    The local template name *spec* is built and booted as.
+
+    Computed from the recipe alone, by whoever builds it: the runner
+    itself, or the sbx service for a runner of its own user. The runner
+    records it in the run's folder, which the server reads to give its
+    agents the image. The fingerprint covers what the image IS: its
+    base and its setup, not the resources it was built with.
+    ``localhost/`` keeps sbx from reading the name as a Docker Hub
+    repository.
+
+    With ``claude_plugins``, the builder's installed copy of each
+    plugin is read and its version and files are part of the
+    fingerprint, so a plugin update names a new image.
+
+    :param pipeline: The pipeline's name, already sanitized.
+    :param spec: Its ``image:`` block.
+    :returns: e.g. ``localhost/omni-sbx-discover:0123456789abcdef``.
+    :raises PipelineError: If a listed plugin is not installed on the
+        host, or not safe to copy.
+    """
+    recipe = f'{_IMAGE_FORMAT}\n{spec.base}\n{spec.setup}'
+    if spec.claude_plugins:
         # Appended only when there are plugins, so an image without
         # them keeps the name it already has.
         try:
             plugins = [
                 claude_plugins.resolve(plugin_id)
-                for plugin_id in config.image.claude_plugins
+                for plugin_id in spec.claude_plugins
             ]
         except claude_plugins.PluginError as exc:
             raise PipelineError(f'image.claude_plugins: {exc}') from exc
         recipe += f'\nclaude_plugins:{claude_plugins.digest(plugins)}'
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
-    return f'localhost/omni-sbx-{config.name}:{digest}'
+    return f'localhost/omni-sbx-{pipeline}:{digest}'
 
 
 def _validate_image(config: PipelineConfig) -> None:

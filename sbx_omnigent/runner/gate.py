@@ -15,7 +15,6 @@ import click
 
 from sbx_omnigent import verify
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
-from sbx_omnigent.pipeline.image_spec import image_tag
 from sbx_omnigent.pipeline.model import PipelineStage, _iter_stages
 from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.context import RunContext
@@ -197,7 +196,7 @@ class VerifyGate:
             # The pipeline's image when it has one: the gate then runs
             # on the same toolchain every agent built with (#38).
             image=(
-                image_tag(self.ctx.config)
+                self.ctx.image
                 or spec.image
                 or DEFAULT_HOST_IMAGE
             ),

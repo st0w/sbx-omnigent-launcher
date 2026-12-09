@@ -298,16 +298,24 @@ runs `sbx` itself, as before.
   - What it may reach is the operator's `egress_allow`, which the
     service reads from the worktree root itself. A runner cannot name
     an allowlist.
+- It names a [pipeline image](PIPELINES.md#a-prebuilt-toolchain-image)
+  itself, from the recipe it builds, so a runner cannot save a build
+  under a name another project's pipeline boots. The runner records
+  that name for its agent VMs. Plugins come from the Claude Code
+  installs of the user the service runs as. One build of a name runs
+  at a time, and a runner asking about an image waits for a build of
+  it already under way; builds of different images never wait for
+  each other.
 - At most 32 requests are answered at once, and at most 8 of any one
   runner's, so one project cannot keep another waiting.
 - Every request and refusal is logged with the caller's user, and with
   the sandbox a request makes.
 - So far it answers whether sbx responds, which sandboxes sbx lists,
-  and the [declared egress](PIPELINES.md#declared-egress) check.
-  Image builds, the verify gate, reads from a runner's agent VMs and
+  the [declared egress](PIPELINES.md#declared-egress) check, and
+  image builds. The verify gate, reads from a runner's agent VMs and
   the disk check still run sbx in the runner; they move to the
   service next. Until then a runner given `--sbx-service` refuses a
-  pipeline with `image:` or `verify:`.
+  pipeline with `verify:`.
 
 ## Reaching the UI without exposing it
 
