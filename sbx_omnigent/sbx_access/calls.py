@@ -8,7 +8,15 @@ from dataclasses import dataclass
 import click
 
 from sbx_omnigent import sbx_cli
-from sbx_omnigent.sbx_access.protocol import ListSandboxes, Probe, Reply
+from sbx_omnigent.sbx_access.config import Caller
+from sbx_omnigent.sbx_access.protocol import (
+    AnyRequest,
+    CheckEgress,
+    ListSandboxes,
+    Probe,
+    Reply,
+)
+from sbx_omnigent.sbx_access.vms import Vms, check_egress
 from sbx_omnigent.vm_budget.listing import listed_sandboxes
 from sbx_omnigent.vm_budget.record import BudgetError
 
@@ -18,28 +26,45 @@ class Sbx:
     """
     The sbx work the service does, as the server's user.
 
+    :param vms: Makes VMs for callers.
     :param probe: Refuses unless sbx answers.
     :param listed: The sandboxes sbx lists.
     """
 
+    vms: Vms
     probe: Callable[[], None] = sbx_cli.require_responsive
     listed: Callable[[], frozenset[str]] = listed_sandboxes
 
 
-def answer(request: Probe | ListSandboxes, sbx: Sbx) -> Reply:
+def answer(request: AnyRequest, caller: Caller, sbx: Sbx) -> Reply:
     """
     Do what a request asks.
 
     :param request: The request.
+    :param caller: Who asked.
     :param sbx: The sbx work.
     :returns: The reply, carrying sbx's refusal when it failed.
     """
     if isinstance(request, Probe):
-        try:
-            sbx.probe()
-        except click.ClickException as exc:
-            return Reply(ok=False, error=exc.format_message())
-        return Reply(ok=True)
+        return _probe(sbx)
+    if isinstance(request, ListSandboxes):
+        return _listing(sbx)
+    if isinstance(request, CheckEgress):
+        return check_egress(request, caller, sbx.vms)
+    return Reply(ok=True, project=caller.project)
+
+
+def _probe(sbx: Sbx) -> Reply:
+    """:returns: Whether sbx answers."""
+    try:
+        sbx.probe()
+    except click.ClickException as exc:
+        return Reply(ok=False, error=exc.format_message())
+    return Reply(ok=True)
+
+
+def _listing(sbx: Sbx) -> Reply:
+    """:returns: The sandboxes sbx lists, sorted."""
     try:
         names = sbx.listed()
     except BudgetError as exc:

@@ -215,18 +215,91 @@ class Ledger:
             read, or the budget cannot be read.
         """
         name = leases.vm_file(sandbox)
-        try:
-            charge = sizes.charge(memory, sizes.host_memory())
-        except (OSError, ValueError) as exc:
-            raise BudgetError(
-                f'cannot size sandbox {sandbox}: {exc}'
-            ) from exc
-        lease = Lease(memory=charge, owner=self._owner(), sandbox=sandbox)
+        lease = Lease(
+            memory=_charge(sandbox, memory),
+            owner=self._owner(),
+            sandbox=sandbox,
+        )
         self._admit(name, lease, f'sandbox {sandbox}', None, waiting)
         try:
             yield
         finally:
             self._settle(name, lease.model_copy(update={'created': True}))
+
+    @contextlib.contextmanager
+    def claim_vm(
+        self,
+        sandbox: str,
+        *,
+        memory: str | None,
+        waiting: Callable[[float], None] | None = None,
+    ) -> Iterator[None]:
+        """
+        Set room aside for a VM the sbx service makes for this process.
+
+        Waits as long as it takes for room. The service's VM takes the
+        claim over (see :meth:`made_for`); when the block ends the
+        claim is removed, and a VM still up stays charged to the
+        service's lease.
+
+        :param sandbox: The sandbox name the service will make.
+        :param memory: Its ``--memory`` value, or ``None`` when it is
+            created without one (charged sbx's default).
+        :param waiting: Told how long it has waited, after each check
+            that found no room.
+        :raises BudgetError: If it can never fit, its size cannot be
+            read, or the budget cannot be read.
+        """
+        name = leases.claim_file()
+        lease = Lease(
+            memory=_charge(sandbox, memory), owner=self._owner(), vm=sandbox
+        )
+        self._admit(name, lease, f'sandbox {sandbox}', None, waiting)
+        try:
+            yield
+        finally:
+            self._settle(name, None)
+
+    @contextlib.contextmanager
+    def made_for(
+        self, claimant: int, sandbox: str, *, memory: str | None
+    ) -> Iterator[None]:
+        """
+        Charge a VM made for *claimant* to the room it set aside.
+
+        For the sbx service, which makes VMs for runners of other
+        users. It never waits: a runner that set no room aside, or too
+        little, is refused, so no runner gets a VM past the budget.
+        When the block ends the lease is left to sbx's listing, as with
+        :meth:`held`.
+
+        :param claimant: The user the VM is made for.
+        :param sandbox: The sandbox name.
+        :param memory: Its ``--memory`` value, or ``None`` when it is
+            created without one (charged sbx's default).
+        :raises BudgetError: If *claimant* set no room aside for it, its
+            size cannot be read, or the budget cannot be read.
+        """
+        name = leases.vm_file(sandbox)
+        lease = Lease(
+            memory=_charge(sandbox, memory),
+            owner=self._owner(),
+            sandbox=sandbox,
+        )
+        with lock.locked(self._root, uid=self._uid) as top:
+            taken = claims.take_vm(
+                top, name, lease, claimant=claimant, uid=self._uid,
+                alive=self._alive,
+            )
+        if taken is None:
+            raise BudgetError(
+                f'no room was set aside for sandbox {sandbox}: its runner '
+                f'must claim room for it first'
+            )
+        try:
+            yield
+        finally:
+            self._settle(name, taken.model_copy(update={'created': True}))
 
     def _take_claim(self, name: str, lease: Lease) -> Lease | None:
         """
@@ -346,3 +419,19 @@ class Ledger:
         if self._me is None:
             self._me = owner.current()
         return self._me
+
+
+def _charge(sandbox: str, memory: str | None) -> int:
+    """
+    What a VM created with *memory* is charged.
+
+    :param sandbox: The sandbox, for the message.
+    :param memory: Its ``--memory`` value, or ``None`` for sbx's
+        default.
+    :returns: Bytes.
+    :raises BudgetError: If the size cannot be read.
+    """
+    try:
+        return sizes.charge(memory, sizes.host_memory())
+    except (OSError, ValueError) as exc:
+        raise BudgetError(f'cannot size sandbox {sandbox}: {exc}') from exc

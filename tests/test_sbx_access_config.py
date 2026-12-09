@@ -9,12 +9,13 @@ import unittest
 from collections.abc import Callable
 
 from sbx_omnigent.sbx_access import config
-from sbx_omnigent.sbx_access.config import Caller, ConfigError
+from sbx_omnigent.sbx_access.config import Caller, ConfigError, Settings
 
 #: The users the tests' fake lookup knows.
 _USERS = {'run-alpha': 5001, 'run-beta': 5002}
 
 _ONE = '''\
+worktree_root: /srv/worktrees
 runners:
   - user: run-alpha
     project: alpha
@@ -42,6 +43,14 @@ class _ConfigFile(unittest.TestCase):
         trusted_uid: int | None = None,
         uid_of: Callable[[str], int | None] = _USERS.get,
     ) -> dict[int, Caller]:
+        return self.settings(trusted_uid=trusted_uid, uid_of=uid_of).callers
+
+    def settings(
+        self,
+        *,
+        trusted_uid: int | None = None,
+        uid_of: Callable[[str], int | None] = _USERS.get,
+    ) -> Settings:
         return config.load(
             self.path,
             trusted_uid=os.geteuid() if trusted_uid is None else trusted_uid,
@@ -71,8 +80,12 @@ class TestReadingTheCallers(_ConfigFile):
         self.assertEqual(sorted(self.load()), [5001, 5002])
 
     def test_no_runners_answers_nobody(self) -> None:
-        self.write('runners: []\n')
+        self.write('worktree_root: /srv/worktrees\nrunners: []\n')
         self.assertEqual(self.load(), {})
+
+    def test_the_servers_worktree_root_is_read(self) -> None:
+        self.write(_ONE)
+        self.assertEqual(self.settings().worktree_root, '/srv/worktrees')
 
 
 class TestTrust(_ConfigFile):
@@ -132,13 +145,24 @@ class TestMalformed(_ConfigFile):
     def test_no_runners(self) -> None:
         self.assertIn('runners is missing', self.refused('{}\n'))
 
+    def test_no_worktree_root(self) -> None:
+        text = _ONE.replace('worktree_root: /srv/worktrees\n', '')
+        self.assertIn('worktree_root is missing', self.refused(text))
+
+    def test_a_relative_worktree_root(self) -> None:
+        text = _ONE.replace('/srv/worktrees', 'worktrees')
+        self.assertIn('worktree_root must be an absolute', self.refused(text))
+
     def test_an_unknown_setting(self) -> None:
         self.assertIn(
             'extra is not a setting', self.refused(_ONE + 'extra: 1\n')
         )
 
     def test_a_missing_run_root(self) -> None:
-        text = 'runners:\n  - user: run-alpha\n    project: alpha\n'
+        text = (
+            'worktree_root: /srv/worktrees\n'
+            'runners:\n  - user: run-alpha\n    project: alpha\n'
+        )
         self.assertIn('runners[0].run_root is missing', self.refused(text))
 
     def test_a_relative_run_root(self) -> None:
@@ -157,6 +181,14 @@ class TestMalformed(_ConfigFile):
 
     def test_a_bad_project_name(self) -> None:
         text = _ONE.replace('project: alpha', 'project: ../alpha')
+        self.assertIn('project is not a valid name', self.refused(text))
+
+    def test_a_project_name_too_long_for_a_sandbox_name(self) -> None:
+        text = _ONE.replace('project: alpha', f'project: {"a" * 33}')
+        self.assertIn('project is not a valid name', self.refused(text))
+
+    def test_a_project_name_ending_in_a_dash(self) -> None:
+        text = _ONE.replace('project: alpha', 'project: alpha-')
         self.assertIn('project is not a valid name', self.refused(text))
 
     def test_a_number_for_a_user(self) -> None:
@@ -215,6 +247,27 @@ class TestCallersMustBeDistinct(_ConfigFile):
 
     def test_a_run_root_around_another_is_refused(self) -> None:
         self.assertIn('overlap', self.refused(self._two(run_root='/srv/runs')))
+
+    def test_a_project_named_like_the_start_of_another_is_refused(
+        self,
+    ) -> None:
+        # alpha could otherwise name a VM that reads as alpha-beta's.
+        self.assertIn(
+            'confused', self.refused(self._two(project='alpha-beta'))
+        )
+
+    def test_a_run_root_holding_the_worktree_root_is_refused(self) -> None:
+        # Its runner could then write the server's published files.
+        text = _ONE.replace('/srv/runs/alpha', '/srv')
+        self.assertIn('holds the worktree root', self.refused(text))
+
+    def test_a_run_root_that_is_the_worktree_root_is_refused(self) -> None:
+        text = _ONE.replace('/srv/runs/alpha', '/srv/worktrees')
+        self.assertIn('holds the worktree root', self.refused(text))
+
+    def test_a_run_root_inside_the_worktree_root_is_kept(self) -> None:
+        self.write(_ONE.replace('/srv/runs/alpha', '/srv/worktrees/alpha'))
+        self.assertEqual(len(self.load()), 1)
 
     def test_a_run_root_sharing_only_a_prefix_is_kept(self) -> None:
         self.write(self._two(run_root='/srv/runs/alphabet'))

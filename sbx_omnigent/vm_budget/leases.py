@@ -8,7 +8,10 @@ A lease charges one VM's memory against the budget. It is one of:
   a sandbox, since the server names the sandbox. Claims for one
   worktree are interchangeable: a review stage's reviewers all mount
   the same worktree read-only, and any of their VMs may take any of
-  their claims.
+  their claims. A runner that reaches sbx through the sbx service also
+  claims room for each VM the service makes for it (an image build,
+  the gate, the egress check): that claim names the sandbox, and only
+  the service's lease for that sandbox, no larger, takes it over.
 - a **VM** being created: a sandbox name whose ``sbx create`` has not
   returned yet.
 - a **VM** created.
@@ -82,6 +85,8 @@ class Lease(BaseModel):
     :param created: Whether ``sbx create`` returned for its sandbox.
     :param took: The claim of another user's this VM took over, if
         any.
+    :param vm: For a claim, the sandbox the sbx service makes with it;
+        ``None`` for a session's claim.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -93,6 +98,7 @@ class Lease(BaseModel):
     worktree: StrictStr | None = None
     created: StrictBool = False
     took: Taken | None = None
+    vm: StrictStr | None = None
 
 
 def live(

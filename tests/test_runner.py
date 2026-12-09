@@ -117,6 +117,7 @@ from tests.support.host import isolate_from_host
 from tests.support.plans import plan_text, plan_with_decisions
 from tests.support.records import disposition, restored
 from tests.support.reviews import AUDIT_LIMIT, SCAN_LIMIT
+from tests.support.sbx_vms import direct_access
 from tests.support.sessions import WORK_COMPLETE, FakeSC
 
 
@@ -13984,6 +13985,10 @@ class TestDeclaredEgressIsCheckedBeforeTheRun(_Base):
     may reach before any turn, rather than found missing mid-campaign
     (#41)."""
 
+    def _preflight(self, text: str, *allow: str) -> None:
+        access = direct_access(str(self.root / 'w'), allow)
+        preflight_egress(self._cfg(text), access, run_id='r1')
+
     def _verdicts(self, *denied: str):
         def check(*, name, hosts, allowlist, image, runner=None):
             self.seen = {
@@ -14001,25 +14006,19 @@ class TestDeclaredEgressIsCheckedBeforeTheRun(_Base):
             egress, 'check_declared_hosts', side_effect=check
         )
 
-    def test_a_pipeline_declaring_egress_reads_the_list(self) -> None:
-        root = str(self.root / 'w')
-        egress.publish_policy(root, ('pypi.org',))
-        self.assertEqual(
-            read_operator_egress(self._cfg(_DECLARES), root), ('pypi.org',)
-        )
+    def test_declared_hosts_alone_leave_the_list_to_the_check(self) -> None:
+        # Read where the check runs: here, or in the sbx service.
+        self.assertIsNone(read_operator_egress(
+            self._cfg(_DECLARES), str(self.root / 'none')))
 
     def test_nothing_declared_checks_nothing(self) -> None:
         with self._verdicts() as check:
-            preflight_egress(
-                self._cfg(_VERIFY), ('pypi.org',), run_id='r1'
-            )
+            self._preflight(_VERIFY)
         check.assert_not_called()
 
     def test_the_check_gets_the_hosts_list_and_run(self) -> None:
         with self._verdicts(), contextlib.redirect_stdout(io.StringIO()):
-            preflight_egress(
-                self._cfg(_DECLARES), ('pypi.org',), run_id='r1'
-            )
+            self._preflight(_DECLARES, 'pypi.org')
         self.assertEqual(self.seen['hosts'], ('sh.rustup.rs', 'crates.io'))
         self.assertEqual(self.seen['allowlist'], ('pypi.org',))
         self.assertEqual(self.seen['image'], DEFAULT_HOST_IMAGE)
@@ -14027,7 +14026,7 @@ class TestDeclaredEgressIsCheckedBeforeTheRun(_Base):
 
     def test_a_lockdown_is_checked_as_a_lockdown(self) -> None:
         with self._verdicts(), contextlib.redirect_stdout(io.StringIO()):
-            preflight_egress(self._cfg(_DECLARES), (), run_id='r1')
+            self._preflight(_DECLARES)
         self.assertEqual(self.seen['allowlist'], ())
 
     def test_the_gates_image_is_used_when_set(self) -> None:
@@ -14037,20 +14036,20 @@ class TestDeclaredEgressIsCheckedBeforeTheRun(_Base):
             '  image: example.invalid/gate:1',
         )
         with self._verdicts(), contextlib.redirect_stdout(io.StringIO()):
-            preflight_egress(self._cfg(text), (), run_id='r1')
+            self._preflight(text)
         self.assertEqual(self.seen['image'], 'example.invalid/gate:1')
 
     def test_all_allowed_says_so(self) -> None:
         out = io.StringIO()
         with self._verdicts(), contextlib.redirect_stdout(out):
-            preflight_egress(self._cfg(_DECLARES), (), run_id='r1')
+            self._preflight(_DECLARES)
         self.assertIn('2 declared host(s)', out.getvalue())
 
     def test_a_denied_host_refuses_naming_it_and_the_fix(self) -> None:
         quiet = contextlib.redirect_stdout(io.StringIO())
         with self._verdicts('crates.io'), quiet:
             with self.assertRaises(click.ClickException) as caught:
-                preflight_egress(self._cfg(_DECLARES), (), run_id='r1')
+                self._preflight(_DECLARES)
         msg = caught.exception.format_message()
         self.assertIn('crates.io: No matching allow rule', msg)
         self.assertNotIn('sh.rustup.rs', msg)
@@ -14062,7 +14061,7 @@ class TestDeclaredEgressIsCheckedBeforeTheRun(_Base):
             side_effect=egress.EgressCheckError('sbx gave no verdict'),
         ), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(click.ClickException) as caught:
-                preflight_egress(self._cfg(_DECLARES), (), run_id='r1')
+                self._preflight(_DECLARES)
         self.assertIn('sbx gave no verdict', caught.exception.format_message())
 
     def _main(self, text: str, root: str):
@@ -14271,10 +14270,11 @@ class TestTheGateBootsThePipelineImage(_Base):
             seen['image'] = image
             return tuple(egress.HostVerdict(h, True, '') for h in hosts)
 
+        access = direct_access(str(self.root / 'w'))
         with mock.patch.object(
             egress, 'check_declared_hosts', side_effect=check
         ), contextlib.redirect_stdout(io.StringIO()):
-            preflight_egress(self._cfg(text), (), run_id='r1')
+            preflight_egress(self._cfg(text), access, run_id='r1')
         self.assertEqual(
             seen['image'], 'ghcr.io/omnigent-ai/omnigent-host:v0.20.0'
         )

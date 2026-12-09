@@ -31,6 +31,7 @@ from sbx_omnigent.runner.preflight.publish import resolve_publish_token
 from sbx_omnigent.runner.preflight.sandbox import (
     ensure_pipeline_image,
     preflight_sbx,
+    refuse_unserved,
 )
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
@@ -249,11 +250,12 @@ def main(
     # later, because a token captured here can be rotated or expired by
     # then and a run that publishes at the end has no way to notice.
     publish_token_provider()
+    refuse_unserved(config, sbx_service)
     # A config problem, so it refuses in seconds, before sbx is asked.
     operator_egress = read_operator_egress(config, worktree_root)
     # Published beside the allowlist; every VM of the run waits for
     # room on it.
-    access = sbx_access(sbx_service)
+    access = sbx_access(sbx_service, worktree_root)
     vm_budget = Ledger(worktree_root, listed=access.listing, say=click.echo)
     # Before any VM, from the file as it is now: an agent the server
     # refuses costs seconds, and no edit needs a server restart.
@@ -317,13 +319,11 @@ def main(
     # would otherwise fail every turn, minutes and several microVMs in.
     preflight_codex_auth(config)
     preflight_codex_login(config, skip=skip_codex_check)
-    if operator_egress is not None:
-        # Last, because it boots a VM: a host the setup or gate needs
-        # is found missing here, not after every review has passed.
-        preflight_egress(
-            config, operator_egress, run_id=run_id or config.name,
-            vm_budget=vm_budget,
-        )
+    # Last, because it boots a VM: a host the setup or gate needs is
+    # found missing here, not after every review has passed.
+    preflight_egress(
+        config, access, run_id=run_id or config.name, vm_budget=vm_budget
+    )
     # After the egress check, whose hosts the build needs; before the
     # harvester and the run, so a failed build costs no turn.
     ensure_pipeline_image(

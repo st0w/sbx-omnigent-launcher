@@ -23,6 +23,8 @@ from sbx_omnigent.sbx_access.config import Caller
 from sbx_omnigent.sbx_access.peer import Peer, peer_of
 from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.record import BudgetError
+from tests.support.sbx_service import serve_in_thread
+from tests.support.sbx_vms import FakeVms
 
 #: This test process, as the runner the service answers.
 _ME = Caller('run-test', os.geteuid(), 'test', '/srv/runs/test')
@@ -49,7 +51,9 @@ class _Fakesbx:
         return self.names
 
     def sbx(self) -> Sbx:
-        return Sbx(probe=self.probe, listed=self.listed)
+        return Sbx(
+            vms=FakeVms().vms(), probe=self.probe, listed=self.listed
+        )
 
 
 class TestOneConnection(unittest.TestCase):
@@ -142,6 +146,43 @@ class TestOneConnection(unittest.TestCase):
         self.exchange(b'{"call":"list"}\n', callers={})
         self.assertIn('refused', self.said[0])
 
+    def test_a_caller_at_its_cap_is_turned_away(self) -> None:
+        full = service.PerCaller(1)
+        full.take(_ME.uid)
+        ours, theirs = socket.socketpair(socket.AF_UNIX)
+        with ours:
+            ours.sendall(b'{"call":"list"}\n')
+            service.handle(
+                theirs, {_ME.uid: _ME}, sbx=self.fake.sbx(),
+                say=self.said.append, per_caller=full,
+            )
+            self.assertIn(b'requests open', ours.recv(4096))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_a_vm_request_is_logged_with_its_sandbox(self) -> None:
+        self.exchange(
+            b'{"call":"check-egress","sandbox":"egress-check-test-r-1",'
+            b'"image":"img","hosts":["a.example"]}\n'
+        )
+        self.assertEqual(self.said, [
+            '[sbx-service] run-test check-egress egress-check-test-r-1: ok'
+        ])
+
+
+class TestPerCaller(unittest.TestCase):
+    def test_each_caller_has_its_own_cap(self) -> None:
+        caps = service.PerCaller(2)
+        self.assertEqual(
+            [caps.take(1), caps.take(1), caps.take(1), caps.take(2)],
+            [True, True, False, True],
+        )
+
+    def test_a_closed_connection_frees_its_place(self) -> None:
+        caps = service.PerCaller(1)
+        caps.take(1)
+        caps.give(1)
+        self.assertTrue(caps.take(1))
+
 
 class _Served(unittest.TestCase):
     """The service listening on a socket in a temporary folder."""
@@ -154,24 +195,10 @@ class _Served(unittest.TestCase):
         self.said: list[str] = []
 
     def start(self, callers: dict[int, Caller] | None = None) -> None:
-        quick = mock.patch.object(service, '_ACCEPT_POLL_S', 0.02)
-        quick.start()
-        self.addCleanup(quick.stop)
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.addCleanup(listener.close)
-        listener.bind(self.path)
-        listener.listen()
-        stop = threading.Event()
-        thread = threading.Thread(
-            target=service.serve,
-            args=(listener, {_ME.uid: _ME} if callers is None else callers),
-            kwargs={'sbx': self.fake.sbx(), 'say': self.said.append,
-                    'stop': stop},
-            daemon=True,
+        serve_in_thread(
+            self, self.path, {_ME.uid: _ME} if callers is None else callers,
+            sbx=self.fake.sbx(), say=self.said.append,
         )
-        thread.start()
-        self.addCleanup(thread.join, 5)
-        self.addCleanup(stop.set)
 
 
 class TestTheClient(_Served):
@@ -284,10 +311,11 @@ class TestThePeer(unittest.TestCase):
 
 class TestChoosingTheAccess(unittest.TestCase):
     def test_no_service_runs_sbx_here(self) -> None:
-        self.assertIsInstance(sbx_access(None), DirectAccess)
+        self.assertIsInstance(sbx_access(None, '/srv/wt'), DirectAccess)
 
     def test_a_service_is_used_when_named(self) -> None:
-        self.assertIsInstance(sbx_access('/run/sbx.sock'), ServiceAccess)
+        self.assertIsInstance(sbx_access('/run/sbx.sock', '/srv/wt'),
+                              ServiceAccess)
 
 
 if __name__ == '__main__':

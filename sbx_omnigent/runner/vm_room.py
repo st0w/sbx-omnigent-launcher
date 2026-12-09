@@ -9,7 +9,9 @@ because asking failed, is given back, and so is one left behind when a
 session is disposed. Any claim still held ends with the runner.
 
 VMs the runner creates and removes itself (the verify gate, the egress
-check, an image build) hold a lease for as long as they are up.
+check, an image build) hold a lease for as long as they are up. When
+the sbx service makes such a VM for the runner, the runner instead
+holds a claim naming it, which the service's lease takes over.
 
 A VM of a run that waits :data:`STALL_S` for room frees the writer VMs
 the run keeps idle for a re-drive, and again each time it waits that
@@ -29,6 +31,7 @@ from collections.abc import Callable, Iterator
 import click
 
 from sbx_omnigent.runner.errors import PipelineRunError
+from sbx_omnigent.sbx_access.access import SbxAccess
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.record import BudgetError
 
@@ -106,6 +109,7 @@ def held(
     sandbox: str,
     memory: str | None,
     free_idle: FreeIdle | None = None,
+    access: SbxAccess | None = None,
 ) -> contextlib.AbstractContextManager[None]:
     """
     Hold room for a VM the runner creates and removes itself.
@@ -116,15 +120,18 @@ def held(
         default.
     :param free_idle: Frees the run's idle writer VMs when the wait
         runs long, or ``None`` to only wait.
+    :param access: How the VM is made: this runner's sbx or the sbx
+        service; ``None`` for this runner's.
     :returns: A context to create and remove the VM in. It raises
         :class:`~sbx_omnigent.vm_budget.record.BudgetError` on entry
         when the VM can never fit or the budget cannot be read.
     """
     if ledger is None:
         return contextlib.nullcontext()
-    return ledger.held(
-        sandbox, memory=memory, waiting=_on_stall(free_idle, sandbox)
-    )
+    waiting = _on_stall(free_idle, sandbox)
+    if access is None:
+        return ledger.held(sandbox, memory=memory, waiting=waiting)
+    return access.room(ledger, sandbox, memory=memory, waiting=waiting)
 
 
 def _on_stall(

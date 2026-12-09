@@ -5,8 +5,13 @@ The file is the host's word on who may have VMs made for them, so it
 is trusted only when root owns it and its folder, and nobody else can
 write either. It is read once, at start: a change takes a restart.
 
+It also names the server's ``sbx.worktree_root``, where the server
+publishes the VM budget and its egress allowlist. The service reads
+both from there itself, never from a caller.
+
 Example::
 
+    worktree_root: /path/to/worktrees
     runners:
       - user: run-example
         project: example
@@ -54,23 +59,48 @@ class Caller:
     run_root: str
 
 
+@dataclass(frozen=True)
+class Settings:
+    """
+    The whole config, checked.
+
+    :param worktree_root: The server's ``sbx.worktree_root``.
+    :param callers: The users answered, by uid.
+    """
+
+    worktree_root: str
+    callers: dict[int, Caller]
+
+
+def _plain_absolute(value: str) -> str:
+    """
+    :returns: *value*, an absolute folder below ``/``, written plainly.
+    :raises ValueError: If it is not.
+    """
+    if not posixpath.isabs(value) or value == '/':
+        raise ValueError('must be an absolute folder below /')
+    if posixpath.normpath(value) != value:
+        raise ValueError('must be written plainly, without . or ..')
+    return value
+
+
 class _Runner(BaseModel):
     """One entry of ``runners``."""
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     user: StrictStr = Field(pattern=r'^[a-z_][a-z0-9_-]{0,31}$')
-    project: StrictStr = Field(pattern=r'^[a-z0-9][a-z0-9-]{0,62}$')
+    #: Short enough that every VM the service makes can carry it in
+    #: its name, and never ending in a dash.
+    project: StrictStr = Field(
+        pattern=r'^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$'
+    )
     run_root: StrictStr
 
     @field_validator('run_root')
     @classmethod
-    def _plain_absolute(cls, value: str) -> str:
-        if not posixpath.isabs(value) or value == '/':
-            raise ValueError('must be an absolute folder below /')
-        if posixpath.normpath(value) != value:
-            raise ValueError('must be written plainly, without . or ..')
-        return value
+    def _run_root(cls, value: str) -> str:
+        return _plain_absolute(value)
 
 
 class _Config(BaseModel):
@@ -78,7 +108,13 @@ class _Config(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
+    worktree_root: StrictStr
     runners: tuple[_Runner, ...]
+
+    @field_validator('worktree_root')
+    @classmethod
+    def _worktree_root(cls, value: str) -> str:
+        return _plain_absolute(value)
 
 
 def system_uid(user: str) -> int | None:
@@ -94,7 +130,7 @@ def load(
     *,
     trusted_uid: int = 0,
     uid_of: Callable[[str], int | None] = system_uid,
-) -> dict[int, Caller]:
+) -> Settings:
     """
     Read the config, refusing one anybody but root could have written.
 
@@ -102,10 +138,11 @@ def load(
     :param trusted_uid: Who must own it and its folder: root, but for
         tests.
     :param uid_of: Looks a user up (injected in tests).
-    :returns: Each caller, by uid.
+    :returns: The settings.
     :raises ConfigError: If the file or its folder is not root's alone,
-        or it is malformed, names a user that does not exist, or gives
-        two callers one user, project or run root.
+        or it is malformed, names a user that does not exist, gives
+        two callers one user, project or run root, or gives a caller a
+        run root holding the worktree root.
     """
     text = _read_trusted(path, trusted_uid)
     try:
@@ -116,7 +153,15 @@ def load(
         config = _Config.model_validate(raw)
     except ValidationError as exc:
         raise ConfigError(f'{path}: {_problem(exc)}') from exc
-    return _callers(config.runners, path, uid_of)
+    callers = _callers(config.runners, path, uid_of)
+    for caller in callers.values():
+        if _within(config.worktree_root, caller.run_root):
+            raise ConfigError(
+                f'{path}: the run root of {caller.project!r} holds the '
+                f'worktree root, where the server publishes what every '
+                f'runner trusts'
+            )
+    return Settings(config.worktree_root, callers)
 
 
 def _read_trusted(path: str, trusted_uid: int) -> str:
@@ -230,6 +275,12 @@ def _refuse_clash(new: Caller, old: Caller, path: str) -> None:
         raise ConfigError(f'{path}: {new.user!r} is named twice')
     if new.project == old.project:
         raise ConfigError(f'{path}: project {new.project!r} is named twice')
+    for one, two in ((new, old), (old, new)):
+        if two.project.startswith(one.project + '-'):
+            raise ConfigError(
+                f'{path}: projects {one.project!r} and {two.project!r} '
+                f'would be confused in the names of their VMs'
+            )
     if _within(new.run_root, old.run_root) or _within(
         old.run_root, new.run_root
     ):

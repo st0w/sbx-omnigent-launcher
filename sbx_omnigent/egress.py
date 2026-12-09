@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import subprocess
 import tempfile
 from collections.abc import Sequence
@@ -29,16 +28,12 @@ from dataclasses import dataclass
 import click
 
 from sbx_omnigent import sbx_cli
-from sbx_omnigent.pipeline.model import _sanitize
 
 #: The file the server publishes its allowlist to, in ``worktree_root``.
 POLICY_FILE = '.sbx-omnigent-egress.json'
 
 #: Bumped when the file's shape changes, so an older reader refuses it.
 _POLICY_VERSION = 1
-
-#: Longest check-sandbox name, the same cap as the gate's.
-_NAME_MAX = 56
 
 #: The check sandbox's memory. It runs nothing: sbx only needs it to
 #: exist to evaluate its rules. Set, not left to sbx's default of half
@@ -151,21 +146,6 @@ def read_policy(worktree_root: str) -> tuple[str, ...]:
         raise PolicyError(f'{path}: {exc}') from exc
 
 
-def check_box_name(run_id: str) -> str:
-    """
-    A unique sbx name for one run's egress check sandbox.
-
-    Random-suffixed, so two runs of one pipeline never collide and a
-    box a killed run left behind never blocks the next.
-
-    :param run_id: The run id.
-    :returns: e.g. ``"egress-check-my-pipeline-3fa2c1"``.
-    """
-    suffix = secrets.token_hex(3)
-    stem = f'egress-check-{_sanitize(run_id)}'
-    return f'{stem[: _NAME_MAX - len(suffix) - 1].rstrip("-")}-{suffix}'
-
-
 def _sbx(
     argv: list[str],
     *,
@@ -268,7 +248,8 @@ def check_declared_hosts(
     plus their dial-back and harness hosts, so a host allowed here is
     reachable from every VM in the run.
 
-    :param name: The sandbox name, from :func:`check_box_name`.
+    :param name: The sandbox name, from
+        :func:`sbx_omnigent.sbx_access.names.box_name`.
     :param hosts: The pipeline's declared hosts.
     :param allowlist: The operator's resolved list; empty for ``[]``.
     :param image: Template image to create the sandbox from.

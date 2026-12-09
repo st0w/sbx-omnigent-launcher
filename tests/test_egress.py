@@ -240,18 +240,5 @@ class TestDeclaredHostsAreCheckedInASandbox(unittest.TestCase):
         self.assertIn(f'sbx rm --force {_BOX}', err.getvalue())
 
 
-class TestTheCheckBoxName(unittest.TestCase):
-    def test_it_is_prefixed_short_and_unique(self) -> None:
-        a = egress.check_box_name('x' * 200)
-        b = egress.check_box_name('x' * 200)
-        self.assertTrue(a.startswith('egress-check-xxx'))
-        self.assertLessEqual(len(a), 56)
-        self.assertNotEqual(a, b)
-
-    def test_it_is_a_safe_sandbox_name(self) -> None:
-        name = egress.check_box_name('Run / with $pace')
-        self.assertRegex(name, r'^[a-z0-9-]+$')
-
-
 if __name__ == '__main__':
     unittest.main()
