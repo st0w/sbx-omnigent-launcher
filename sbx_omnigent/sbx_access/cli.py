@@ -18,6 +18,7 @@ import click
 from sbx_omnigent.sbx_access import config
 from sbx_omnigent.sbx_access.calls import Sbx
 from sbx_omnigent.sbx_access.service import serve
+from sbx_omnigent.sbx_access.vms import Vms
 
 #: The first file descriptor systemd passes (``SD_LISTEN_FDS_START``).
 _FIRST_FD = 3
@@ -65,16 +66,22 @@ def systemd_listener(
     '--config',
     'config_path',
     required=True,
-    help='The users answered and their run roots; owned by root.',
+    help="The users answered, their run roots, and the server's "
+    'worktree root; owned by root.',
 )
 def main(config_path: str) -> None:
     """Do sbx work for the runners the config names."""
     try:
-        callers = config.load(config_path)
+        settings = config.load(config_path)
     except config.ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
-    for caller in callers.values():
+    for caller in settings.callers.values():
         click.echo(
             f'[sbx-service] answering {caller.user} for {caller.project}'
         )
-    serve(systemd_listener(), callers, sbx=Sbx(), say=click.echo)
+    serve(
+        systemd_listener(),
+        settings.callers,
+        sbx=Sbx(vms=Vms.at(settings.worktree_root)),
+        say=click.echo,
+    )

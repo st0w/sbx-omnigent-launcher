@@ -48,9 +48,77 @@ class ListSandboxes(BaseModel):
     call: Literal['list']
 
 
-Request = Annotated[Probe | ListSandboxes, Field(discriminator='call')]
+class WhoAmI(BaseModel):
+    """The caller's project, which every VM made for it is named by."""
 
-_REQUEST: TypeAdapter[Probe | ListSandboxes] = TypeAdapter(Request)
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    call: Literal['caller']
+
+
+#: A sandbox name: never a flag.
+_SANDBOX = r'^[a-z0-9][a-z0-9-]{0,63}$'
+
+#: An image reference: never a flag, never two words.
+_IMAGE = r'^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$'
+
+#: One host, as a pipeline's ``egress:`` declares it: a name or IPv4
+#: address with an optional port. Never a flag, a pattern or a list.
+_HOST = (
+    r'^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*'
+    r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    r'(?::[1-9][0-9]{0,4})?$'
+)
+
+#: The most hosts one check asks about.
+MAX_HOSTS = 64
+
+
+class CheckEgress(BaseModel):
+    """
+    Whether VMs scoped like the gate may reach each host.
+
+    The allowlist the check sandbox gets is the operator's, which the
+    service reads itself; a caller cannot name one.
+
+    :param sandbox: The check sandbox's name, the caller's to make
+        (see :mod:`sbx_omnigent.sbx_access.names`).
+    :param image: The image to make it from.
+    :param hosts: The pipeline's declared hosts.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    call: Literal['check-egress']
+    sandbox: StrictStr = Field(pattern=_SANDBOX)
+    image: StrictStr = Field(pattern=_IMAGE)
+    hosts: tuple[Annotated[StrictStr, Field(pattern=_HOST)], ...] = Field(
+        min_length=1, max_length=MAX_HOSTS
+    )
+
+
+#: Every request the service answers.
+AnyRequest = Probe | ListSandboxes | WhoAmI | CheckEgress
+
+Request = Annotated[AnyRequest, Field(discriminator='call')]
+
+_REQUEST: TypeAdapter[AnyRequest] = TypeAdapter(Request)
+
+
+class Verdict(BaseModel):
+    """
+    What sbx's authorizer says about one host.
+
+    :param host: The host.
+    :param allowed: Whether a VM scoped like the gate may reach it.
+    :param reason: sbx's reason for a deny; empty when allowed.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+    host: StrictStr
+    allowed: StrictBool
+    reason: StrictStr
 
 
 class Reply(BaseModel):
@@ -60,6 +128,8 @@ class Reply(BaseModel):
     :param ok: Whether the call succeeded.
     :param error: Why not, when it did not.
     :param sandboxes: The names a listing found.
+    :param project: The caller's project.
+    :param verdicts: An egress check's verdict on each host.
     """
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -67,9 +137,11 @@ class Reply(BaseModel):
     ok: StrictBool
     error: StrictStr | None = None
     sandboxes: tuple[StrictStr, ...] | None = None
+    project: StrictStr | None = None
+    verdicts: tuple[Verdict, ...] | None = None
 
 
-def read_request(line: bytes) -> Probe | ListSandboxes:
+def read_request(line: bytes) -> AnyRequest:
     """
     Read one request line.
 
@@ -105,10 +177,14 @@ def _request_problem(exc: ValidationError, raw: object) -> str:
         return f'there is no call {raw.get("call")!r}'
     if kind == 'extra_forbidden':
         return f'the request has an unknown key {error["loc"][-1]!r}'
+    if kind == 'missing':
+        return f'the request has no {error["loc"][-1]!r}'
+    if len(error['loc']) > 1:
+        return f'the request has a malformed {error["loc"][1]!r}'
     return 'the request is malformed'
 
 
-def write_request(asked: Probe | ListSandboxes) -> bytes:
+def write_request(asked: AnyRequest) -> bytes:
     """
     One request, as the line a caller sends.
 

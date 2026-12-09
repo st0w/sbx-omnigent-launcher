@@ -8,6 +8,7 @@ from sbx_omnigent import egress
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
 from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner import vm_room
+from sbx_omnigent.sbx_access.access import SbxAccess
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.record import BudgetError
 
@@ -16,7 +17,7 @@ def read_operator_egress(
     config: PipelineConfig, worktree_root: str
 ) -> tuple[str, ...] | None:
     """
-    Read the operator's allowlist, for the verify gate and ``egress:``.
+    Read the operator's allowlist, for the verify gate and the image.
 
     The runner is a separate process from the server and never saw its
     config, so the gate got the built-in default whatever the operator
@@ -28,12 +29,13 @@ def read_operator_egress(
     :param worktree_root: The runner's ``--worktree-root``, which must
         be the server's ``sbx.worktree_root``.
     :returns: The operator's allowlist, or ``None`` when the pipeline
-        has no ``verify:`` gate to give it to, no ``egress:`` hosts to
-        check against it, and no ``image:`` to build with it.
+        has no ``verify:`` gate to give it to and no ``image:`` to
+        build with it. The ``egress:`` check reads it where it runs:
+        here, or in the sbx service.
     :raises click.ClickException: If the list is missing or unreadable:
         a gate run on a guessed allowlist is what this replaces.
     """
-    if config.verify is None and not config.egress and config.image is None:
+    if config.verify is None and config.image is None:
         return None
     try:
         return egress.read_policy(worktree_root)
@@ -43,7 +45,7 @@ def read_operator_egress(
 
 def preflight_egress(
     config: PipelineConfig,
-    allowlist: tuple[str, ...],
+    access: SbxAccess,
     *,
     run_id: str,
     vm_budget: Ledger | None = None,
@@ -57,7 +59,8 @@ def preflight_egress(
     short-lived sandbox scoped like the gate, before any turn.
 
     :param config: The parsed pipeline; no ``egress:`` checks nothing.
-    :param allowlist: The operator's resolved allowlist.
+    :param access: How this runner reaches sbx; the check is scoped by
+        the operator's allowlist wherever it runs.
     :param run_id: The run id, for the check sandbox's name.
     :param vm_budget: The host's VM budget, which the check sandbox
         waits for room on; ``None`` for none.
@@ -78,14 +81,13 @@ def preflight_egress(
         or (config.verify.image if config.verify else None)
         or DEFAULT_HOST_IMAGE
     )
-    name = egress.check_box_name(run_id)
     try:
-        with vm_room.held(vm_budget, name, egress.CHECK_MEMORY):
-            verdicts = egress.check_declared_hosts(
-                name=name,
-                hosts=config.egress,
-                allowlist=allowlist,
-                image=image_ref,
+        name = access.box_name('egress-check', run_id)
+        with vm_room.held(
+            vm_budget, name, egress.CHECK_MEMORY, access=access
+        ):
+            verdicts = access.check_egress(
+                name=name, hosts=config.egress, image=image_ref
             )
     except (egress.EgressCheckError, BudgetError) as exc:
         raise click.ClickException(

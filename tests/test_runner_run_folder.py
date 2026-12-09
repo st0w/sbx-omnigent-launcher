@@ -153,6 +153,7 @@ class TestCommand(unittest.TestCase):
             'preflight_sbx': mock.Mock(),
             'resolve_publish_token': mock.Mock(),
             'read_operator_egress': mock.Mock(return_value=None),
+            'preflight_egress': mock.Mock(),
             'WorktreeManager': mock.Mock(return_value=manager),
             'reclaim_for_resume': mock.Mock(),
             '_resume_worktree_count': mock.Mock(return_value=0),

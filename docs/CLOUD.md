@@ -268,9 +268,11 @@ runs `sbx` itself, as before.
   else is refused before a byte of the request is read.
 - Its config is owned by root, in a folder owned by root, and neither
   is writable by anyone else; otherwise it refuses to start. It names
-  each runner's user, project and run root:
+  the server's `sbx.worktree_root`, and each runner's user, project
+  and run root:
 
   ```yaml
+  worktree_root: /path/to/worktrees
   runners:
     - user: run-example
       project: example
@@ -278,15 +280,34 @@ runs `sbx` itself, as before.
   ```
 
   No two runners share a user, a project or a run root, and no run
-  root lies inside another. Root and the service's own user are
-  refused: they run sbx themselves.
+  root lies inside another or holds the worktree root. A project name
+  is at most 32 characters, and none may be another's followed by a
+  dash (`example` beside `example-two`), since VM names carry it.
+  Root and the service's own user are refused: they run sbx
+  themselves.
 - A request names what it wants done, never an sbx command: the
   service builds every command itself.
-- Every request and refusal is logged with the caller's user.
-- So far it answers whether sbx responds and which sandboxes sbx
-  lists. Image builds, the gate, the egress check, reads from a
-  runner's agent VMs and the disk check still run sbx in the runner;
-  they move to the service next.
+- Each VM it makes for a runner is guarded the same way:
+  - Its name must be `<kind>-<project>-...` for the caller's project,
+    so a runner cannot touch another project's sandbox or the
+    server's. The service removes only a sandbox its own create made.
+  - The runner sets room aside on the [VM budget](#the-host-wide-vm-budget)
+    with a claim naming the sandbox, and the service's VM takes that
+    claim over, as a session VM does. A runner that set no room aside,
+    or too little, is refused: no runner gets a VM past the budget.
+  - What it may reach is the operator's `egress_allow`, which the
+    service reads from the worktree root itself. A runner cannot name
+    an allowlist.
+- At most 32 requests are answered at once, and at most 8 of any one
+  runner's, so one project cannot keep another waiting.
+- Every request and refusal is logged with the caller's user, and with
+  the sandbox a request makes.
+- So far it answers whether sbx responds, which sandboxes sbx lists,
+  and the [declared egress](PIPELINES.md#declared-egress) check.
+  Image builds, the verify gate, reads from a runner's agent VMs and
+  the disk check still run sbx in the runner; they move to the
+  service next. Until then a runner given `--sbx-service` refuses a
+  pipeline with `image:` or `verify:`.
 
 ## Reaching the UI without exposing it
 

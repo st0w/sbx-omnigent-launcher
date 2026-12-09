@@ -27,12 +27,14 @@ from sbx_omnigent.runner.preflight import sandbox as preflight_sandbox
 from sbx_omnigent.runner.preflight.egress import preflight_egress
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.sbx_access.access import DirectAccess
+from sbx_omnigent.sbx_access.client import ServiceAccess
 from sbx_omnigent.verify import VerifyOutcome
 from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget.leases import Lease
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.record import Budget
 from sbx_omnigent.vm_budget.sizes import GIB
+from tests.support.sbx_vms import direct_access
 from tests.support.vm_host import mine, pretend_host_memory
 
 _PIPELINE = """\
@@ -85,14 +87,14 @@ class TestTheSbxPreflight(_Budgeted):
 
     def test_a_published_budget_lets_the_run_start(self) -> None:
         with self._answering():
-            preflight_sandbox.preflight_sbx(self.ledger, DirectAccess())
+            preflight_sandbox.preflight_sbx(self.ledger, DirectAccess(self.wt))
 
     def test_no_budget_says_to_restart_the_server(self) -> None:
         os.unlink(os.path.join(self.top, record.RECORD))
         with self._answering(), self.assertRaises(
             click.ClickException
         ) as caught:
-            preflight_sandbox.preflight_sbx(self.ledger, DirectAccess())
+            preflight_sandbox.preflight_sbx(self.ledger, DirectAccess(self.wt))
         self.assertIn('Restart the server', caught.exception.message)
 
 
@@ -106,7 +108,9 @@ class TestTheEgressCheck(_Budgeted):
 
         with mock.patch.object(egress, 'check_declared_hosts', check), \
                 contextlib.redirect_stdout(io.StringIO()):
-            preflight_egress(self.config, (), run_id='r1', **kw)
+            preflight_egress(
+                self.config, direct_access(self.wt), run_id='r1', **kw
+            )
         return seen
 
     def test_its_sandbox_is_charged_one_gibibyte(self) -> None:
@@ -140,6 +144,44 @@ class TestTheEgressCheck(_Budgeted):
             self._check(vm_budget=self.ledger)
         self.assertIn('more than the whole VM budget',
                       caught.exception.message)
+
+
+class TestTheEgressCheckThroughTheService(_Budgeted):
+    """The service makes the VM; the runner sets room aside for it."""
+
+    def _check(self) -> tuple[str, dict[str, Lease]]:
+        seen: list[tuple[str, dict[str, Lease]]] = []
+
+        def check(_access: ServiceAccess, **kwargs: str) -> tuple[
+            egress.HostVerdict, ...
+        ]:
+            seen.append((kwargs['name'], self.held()))
+            return (egress.HostVerdict('crates.io', True, ''),)
+
+        access = ServiceAccess('/nonexistent/sbx.sock')
+        with mock.patch.object(
+            ServiceAccess, 'project', return_value='alpha'
+        ), mock.patch.object(ServiceAccess, 'check_egress', check), \
+                contextlib.redirect_stdout(io.StringIO()):
+            preflight_egress(
+                self.config, access, run_id='r1', vm_budget=self.ledger
+            )
+        (only,) = seen
+        return only
+
+    def test_the_vm_is_named_for_the_project(self) -> None:
+        name, _held = self._check()
+        self.assertTrue(name.startswith('egress-check-alpha-r1-'))
+
+    def test_room_is_claimed_for_it_by_name(self) -> None:
+        name, held = self._check()
+        (claim,) = held.values()
+        self.assertEqual((claim.vm, claim.sandbox, claim.memory),
+                         (name, None, 1 * GIB))
+
+    def test_the_claim_is_gone_once_the_check_is_done(self) -> None:
+        self._check()
+        self.assertEqual(self.held(), {})
 
 
 class TestTheImageBuild(_Budgeted):

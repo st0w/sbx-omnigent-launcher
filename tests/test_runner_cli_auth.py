@@ -234,6 +234,7 @@ class TestCommand(_WithLogin):
                 **{'return_value.name': 'p'}
             ),
             read_operator_egress=mock.Mock(return_value=None),
+            preflight_egress=mock.Mock(),
             WorktreeManager=mock.Mock(
                 **{'return_value.read_run_state.return_value': None}
             ),

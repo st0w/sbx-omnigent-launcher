@@ -5,10 +5,13 @@ from __future__ import annotations
 import unittest
 
 from sbx_omnigent.sbx_access.protocol import (
+    CheckEgress,
     ListSandboxes,
     Probe,
     ProtocolError,
     Reply,
+    Verdict,
+    WhoAmI,
     read_reply,
     read_request,
     write_reply,
@@ -33,7 +36,12 @@ class TestReadingARequest(unittest.TestCase):
         )
 
     def test_what_a_caller_writes_is_what_the_service_reads(self) -> None:
-        for request in (Probe(call='probe'), ListSandboxes(call='list')):
+        for request in (
+            Probe(call='probe'),
+            ListSandboxes(call='list'),
+            WhoAmI(call='caller'),
+            _check(),
+        ):
             with self.subTest(request=request):
                 line = write_request(request)
                 self.assertTrue(line.endswith(b'\n'))
@@ -61,12 +69,78 @@ class TestReadingARequest(unittest.TestCase):
         self.assertIn("unknown key 'argv'", self.refused(line))
 
 
+def _check(**fields: object) -> CheckEgress:
+    raw: dict[str, object] = {
+        'call': 'check-egress',
+        'sandbox': 'egress-check-alpha-run-3fa2c1',
+        'image': 'ghcr.io/example/host:v1',
+        'hosts': ['sh.rustup.rs', 'deb.debian.org:80'],
+        **fields,
+    }
+    return CheckEgress.model_validate(raw)
+
+
+class TestAnEgressCheck(unittest.TestCase):
+    """Nothing a check carries can reach sbx as a flag or a list."""
+
+    def test_a_well_formed_check(self) -> None:
+        self.assertEqual(_check().hosts, ('sh.rustup.rs', 'deb.debian.org:80'))
+
+    def test_what_sbx_could_read_as_a_flag_is_refused(self) -> None:
+        for field, value in (
+            ('sandbox', '-rf'),
+            ('image', '--pull'),
+            ('hosts', ['--json']),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                _check(**{field: value})
+
+    def test_a_host_that_is_a_list_or_a_pattern_is_refused(self) -> None:
+        for host in ('a.example,b.example', '*.example', 'a b', '',
+                     'https://a.example', 'a.example:0'):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                _check(hosts=[host])
+
+    def test_no_hosts_or_too_many_are_refused(self) -> None:
+        for hosts in ([], [f'h{i}.example' for i in range(65)]):
+            with self.subTest(n=len(hosts)), self.assertRaises(ValueError):
+                _check(hosts=hosts)
+
+    def test_an_image_with_space_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            _check(image='a b')
+
+    def test_a_refusal_names_the_field(self) -> None:
+        line = b'{"call":"check-egress","sandbox":"x","image":"i",' + (
+            b'"hosts":["-a"]}'
+        )
+        with self.assertRaisesRegex(ProtocolError, "malformed 'hosts'"):
+            read_request(line)
+
+    def test_a_missing_field_is_named(self) -> None:
+        line = b'{"call":"check-egress","image":"i","hosts":["a"]}'
+        with self.assertRaisesRegex(ProtocolError, "no 'sandbox'"):
+            read_request(line)
+
+    def test_the_allowlist_is_not_the_callers_to_give(self) -> None:
+        line = write_request(_check()).rstrip(b'\n')[:-1] + (
+            b',"allowlist":["*"]}'
+        )
+        with self.assertRaises(ProtocolError):
+            read_request(line)
+
+
 class TestReadingAReply(unittest.TestCase):
     def test_what_the_service_writes_is_what_a_caller_reads(self) -> None:
         for reply in (
             Reply(ok=True),
             Reply(ok=True, sandboxes=('a', 'b')),
             Reply(ok=False, error='no'),
+            Reply(ok=True, project='alpha'),
+            Reply(ok=True, verdicts=(
+                Verdict(host='a.example', allowed=True, reason=''),
+                Verdict(host='b.example', allowed=False, reason='denied'),
+            )),
         ):
             with self.subTest(reply=reply):
                 line = write_reply(reply)

@@ -113,6 +113,39 @@ def _build(
         )
 
 
+def refuse_unserved(config: PipelineConfig, service: str | None) -> None:
+    """
+    Refuse, through the sbx service, what it cannot do for a runner yet.
+
+    The service makes the egress check's VM for a runner of its own
+    user; image builds and the verify gate move to it next. Until then
+    such a runner, which has no sbx of its own, could not finish a run
+    with either, so it refuses before anything is spent.
+
+    :param config: The parsed pipeline.
+    :param service: The sbx service's socket, or ``None`` when this
+        runner runs sbx itself.
+    :raises click.ClickException: If the pipeline needs either.
+    """
+    if service is None:
+        return
+    needs = [
+        block
+        for block, used in (
+            ('image:', config.image is not None),
+            ('verify:', config.verify is not None),
+        )
+        if used
+    ]
+    if needs:
+        raise click.ClickException(
+            f'the sbx service cannot yet build images or run the verify '
+            f'gate, and this pipeline has {" and ".join(needs)}. Until it '
+            f'can, run this pipeline without --sbx-service, as the user '
+            f'the server runs as.'
+        )
+
+
 def preflight_sbx(vm_budget: Ledger, access: SbxAccess) -> None:
     """
     Refuse to start unless the host is ready to create VMs.

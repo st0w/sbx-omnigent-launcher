@@ -97,6 +97,65 @@ class TestPick(unittest.TestCase):
         self.assertEqual(asked, [RUNNER])
 
 
+def _for_box(memory: int = GIB, who: Owner = ME) -> Lease:
+    """A claim a runner set aside for a VM the sbx service makes."""
+    return Lease(memory=memory, owner=who, vm='box')
+
+
+class TestPickForTheService(unittest.TestCase):
+    """The service's VM takes over only its caller's claim for it."""
+
+    def pick(self, held: dict[Filed, Lease], *, memory: int = GIB,
+             claimant: int = RUNNER, alive=_alive) -> Filed | None:
+        return claims.pick_vm(
+            held, sandbox='box', memory=memory, claimant=claimant,
+            server=SERVER, alive=alive,
+        )
+
+    def test_the_callers_claim_for_the_sandbox_is_taken(self) -> None:
+        held = {Filed(RUNNER, CLAIM): _for_box()}
+        self.assertEqual(self.pick(held), Filed(RUNNER, CLAIM))
+
+    def test_another_users_claim_is_not_taken(self) -> None:
+        held = {Filed(RUNNER + 1, CLAIM): _for_box()}
+        self.assertIsNone(self.pick(held))
+
+    def test_a_claim_for_another_sandbox_is_not_taken(self) -> None:
+        held = {Filed(RUNNER, CLAIM): Lease(memory=GIB, owner=ME, vm='b2')}
+        self.assertIsNone(self.pick(held))
+
+    def test_a_claim_smaller_than_the_vm_is_not_taken(self) -> None:
+        # Otherwise the VM would hold more than was set aside, with no
+        # wait for the rest.
+        held = {Filed(RUNNER, CLAIM): _for_box()}
+        self.assertIsNone(self.pick(held, memory=GIB + 1))
+
+    def test_a_sessions_claim_is_not_taken(self) -> None:
+        held = {Filed(RUNNER, CLAIM): _claim()}
+        self.assertIsNone(self.pick(held))
+
+    def test_a_spent_claim_is_not_taken_twice(self) -> None:
+        held = {
+            Filed(RUNNER, CLAIM): _for_box(),
+            Filed(SERVER, 'vm-box.json'): _vm(Taken(uid=RUNNER, name=CLAIM)),
+        }
+        self.assertIsNone(self.pick(held))
+
+    def test_a_dead_runners_claim_is_not_taken(self) -> None:
+        held = {Filed(RUNNER, CLAIM): _for_box()}
+        self.assertIsNone(self.pick(held, alive=lambda _w, _u: False))
+
+    def test_a_session_vm_takes_no_claim_set_aside_for_the_service(
+        self,
+    ) -> None:
+        held = {Filed(RUNNER, CLAIM): Lease(
+            memory=GIB, owner=ME, worktree=W, vm='box',
+        )}
+        self.assertIsNone(claims.pick(
+            held, worktree=W, uid=SERVER, server=SERVER, alive=_alive,
+        ))
+
+
 class _OnDisk(unittest.TestCase):
     """One user, who owns the folder: the server and its runner."""
 
@@ -158,6 +217,41 @@ class TestTakingAnotherUsersClaim(_OnDisk):
         lease = leases.read_all(self.folder)['vm-box.json']
         self.assertTrue(lease.created)
         self.assertEqual(lease.took, Taken(uid=RUNNER, name=CLAIM))
+
+
+class TestTakingAClaimForTheService(_OnDisk):
+    """One user on disk: the service and its caller share the uid."""
+
+    def lease(self) -> Lease:
+        return Lease(memory=GIB, owner=ME, sandbox='box')
+
+    def test_the_claim_becomes_the_vms_lease(self) -> None:
+        self.write(CLAIM, _for_box())
+        taken = claims.take_vm(
+            self.top, 'vm-box.json', self.lease(), claimant=self.uid,
+            uid=self.uid, alive=_alive,
+        )
+        self.assertEqual(taken, self.lease())
+        self.assertEqual(self.names(), ['vm-box.json'])
+
+    def test_no_claim_takes_nothing(self) -> None:
+        taken = claims.take_vm(
+            self.top, 'vm-box.json', self.lease(), claimant=self.uid,
+            uid=self.uid, alive=_alive,
+        )
+        self.assertIsNone(taken)
+        self.assertEqual(self.names(), [])
+
+    def test_another_users_claim_is_named_not_removed(self) -> None:
+        found = Filed(RUNNER, CLAIM)
+        with mock.patch.object(claims, 'pick_vm', return_value=found):
+            taken = claims.take_vm(
+                self.top, 'vm-box.json', self.lease(), claimant=RUNNER,
+                uid=self.uid, alive=_alive,
+            )
+        self.assertEqual(taken.took if taken else None,
+                         Taken(uid=RUNNER, name=CLAIM))
+        self.assertEqual(self.names(), ['vm-box.json'])
 
 
 class TestTakenModel(unittest.TestCase):

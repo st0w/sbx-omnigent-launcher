@@ -306,6 +306,63 @@ class TestClaims(_Case):
         self.assertEqual(left.owner, OTHER)
 
 
+class TestVmsTheServiceMakes(_Case):
+    """A runner's claim for a VM the sbx service makes for it."""
+
+    def test_the_service_takes_the_claim_without_waiting(self) -> None:
+        runner = self.ledger(OTHER)
+        with runner.claim_vm('box', memory='4g'):
+            self.full_but_one()
+            with self.ledger().made_for(os.geteuid(), 'box', memory='4g'):
+                pass
+        self.assertIn('vm-box.json', self.held())
+        self.assertEqual(self.host.slept, 0)
+
+    def test_the_vm_is_left_to_the_listing_once_made(self) -> None:
+        with self.ledger(OTHER).claim_vm('box', memory='4g'):
+            with self.ledger().made_for(os.geteuid(), 'box', memory='4g'):
+                pass
+        self.assertTrue(self.held()['vm-box.json'].created)
+
+    def test_no_claim_is_refused_without_waiting(self) -> None:
+        with self.assertRaisesRegex(BudgetError, 'no room was set aside'):
+            with self.ledger().made_for(os.geteuid(), 'box', memory='4g'):
+                pass
+        self.assertEqual(self.held(), {})
+        self.assertEqual(self.host.slept, 0)
+
+    def test_a_claim_too_small_for_the_vm_is_refused(self) -> None:
+        with self.ledger(OTHER).claim_vm('box', memory='1g'):
+            with self.assertRaisesRegex(BudgetError, 'no room was set'):
+                with self.ledger().made_for(
+                    os.geteuid(), 'box', memory='4g'
+                ):
+                    pass
+
+    def test_the_claim_is_removed_when_the_runner_is_done(self) -> None:
+        with self.ledger(OTHER).claim_vm('box', memory='4g'):
+            self.assertEqual(len(self.held()), 1)
+        self.assertEqual(self.held(), {})
+
+    def test_a_claim_waits_for_room(self) -> None:
+        self.full()
+        self.host.on_sleep = (
+            lambda n: self.host.listed.discard('a') if n == 3 else None
+        )
+        with self.ledger(OTHER).claim_vm('box', memory='4g'):
+            pass
+        self.assertEqual(self.host.slept, 3)
+
+    def test_a_size_it_cannot_read_is_refused(self) -> None:
+        with self.assertRaisesRegex(BudgetError, 'cannot size sandbox box'):
+            with self.ledger().claim_vm('box', memory='lots'):
+                pass
+
+    def full_but_one(self) -> None:
+        for name in ('a', 'b'):
+            self.vm(name)
+
+
 class TestSettling(_Case):
     def test_a_lease_it_cannot_settle_does_not_fail_the_vm(self) -> None:
         with self.assertLogs(ledger_mod.__name__, 'WARNING') as logs:
