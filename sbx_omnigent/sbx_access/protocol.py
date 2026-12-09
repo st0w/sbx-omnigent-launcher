@@ -16,6 +16,8 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    StrictFloat,
+    StrictInt,
     StrictStr,
     TypeAdapter,
     ValidationError,
@@ -97,8 +99,99 @@ class CheckEgress(BaseModel):
     )
 
 
+#: A pipeline's name, as the pipeline loader sanitizes it.
+_PIPELINE = r'^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$'
+
+#: A memory size in sbx's notation, e.g. ``8g``.
+_MEMORY = r'^[0-9]{1,9}[kmgtKMGT]$'
+
+#: A Claude Code plugin id, ``<name>@<marketplace>``.
+_PLUGIN = r'^[a-z0-9][a-z0-9._-]{0,99}@[a-z0-9][a-z0-9._-]{0,99}$'
+
+#: The longest image setup a request carries.
+MAX_SETUP = 48 * 1024
+
+#: The longest an image setup may run: a day.
+MAX_SETUP_S = 86400.0
+
+#: The most CPUs a build sandbox may ask for.
+MAX_CPUS = 256
+
+#: The most Claude Code plugins one image may carry.
+MAX_PLUGINS = 32
+
+
+class Recipe(BaseModel):
+    """
+    A pipeline's ``image:`` block, as a request carries it.
+
+    :param base: The image the build starts from.
+    :param setup: The shell run once, as root, in the build sandbox.
+    :param cpus: CPUs for the build sandbox; ``None`` for sbx's
+        default.
+    :param memory: Its memory; ``None`` for sbx's default.
+    :param timeout_s: How long the setup may run.
+    :param claude_plugins: Plugins of the service's user's Claude Code
+        to copy in.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    base: StrictStr = Field(pattern=_IMAGE)
+    setup: StrictStr = Field(min_length=1, max_length=MAX_SETUP)
+    cpus: StrictInt | None = Field(default=None, ge=1, le=MAX_CPUS)
+    memory: StrictStr | None = Field(default=None, pattern=_MEMORY)
+    timeout_s: StrictFloat = Field(gt=0, le=MAX_SETUP_S)
+    claude_plugins: tuple[
+        Annotated[StrictStr, Field(pattern=_PLUGIN)], ...
+    ] = Field(default=(), max_length=MAX_PLUGINS)
+
+
+class ImageState(BaseModel):
+    """
+    The tag a pipeline's image is built as, and whether it is built.
+
+    A build of that tag already under way is waited for, so a second
+    runner of the pipeline reuses it rather than setting room aside to
+    build it again.
+
+    :param pipeline: The pipeline's name.
+    :param recipe: Its ``image:`` block.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    call: Literal['image']
+    pipeline: StrictStr = Field(pattern=_PIPELINE)
+    recipe: Recipe
+
+
+class BuildImage(BaseModel):
+    """
+    Build a pipeline's image, unless it is built by then.
+
+    The service names the image itself, from the recipe, so a caller
+    cannot save a build under a name another pipeline boots. The
+    allowlist the build sandbox gets is the operator's.
+
+    :param sandbox: The build sandbox's name, the caller's to make
+        (see :mod:`sbx_omnigent.sbx_access.names`).
+    :param pipeline: The pipeline's name.
+    :param recipe: Its ``image:`` block.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    call: Literal['build-image']
+    sandbox: StrictStr = Field(pattern=_SANDBOX)
+    pipeline: StrictStr = Field(pattern=_PIPELINE)
+    recipe: Recipe
+
+
 #: Every request the service answers.
-AnyRequest = Probe | ListSandboxes | WhoAmI | CheckEgress
+AnyRequest = (
+    Probe | ListSandboxes | WhoAmI | CheckEgress | ImageState | BuildImage
+)
 
 Request = Annotated[AnyRequest, Field(discriminator='call')]
 
@@ -130,6 +223,8 @@ class Reply(BaseModel):
     :param sandboxes: The names a listing found.
     :param project: The caller's project.
     :param verdicts: An egress check's verdict on each host.
+    :param tag: The template a pipeline's image is built as.
+    :param built: Whether that template exists.
     """
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -139,6 +234,8 @@ class Reply(BaseModel):
     sandboxes: tuple[StrictStr, ...] | None = None
     project: StrictStr | None = None
     verdicts: tuple[Verdict, ...] | None = None
+    tag: StrictStr | None = None
+    built: StrictBool | None = None
 
 
 def read_request(line: bytes) -> AnyRequest:

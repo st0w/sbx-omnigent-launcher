@@ -1322,7 +1322,9 @@ image:
 **Claude Code plugins come from the host, not the network.** The VMs can't reach
 the plugin marketplaces' hosts, so `claude_plugins` names plugins already
 installed on the host where the server and runner run (`claude plugin install
-<name>@<marketplace>`). For each one, the build copies the host's installed
+<name>@<marketplace>`). A runner given `--sbx-service` has the
+[sbx service](CLOUD.md#the-sbx-service) build the image, so its plugins are
+the ones installed for the user the service runs as. For each one, the build copies the host's installed
 copy (recorded in `~/.claude/plugins/installed_plugins.json`) into a local
 marketplace, `omni-sbx-plugins`, copies that into the build sandbox, and runs
 `claude plugin marketplace add` and `claude plugin install` there, after the
@@ -1353,13 +1355,16 @@ the image the same on every machine, and make a version change a recipe change.
 `from` and `setup`. If sbx already has a template by that name, it is used. If
 not, it's built: a sandbox is created from `from` with nothing mounted, given the
 per-VM network allowlist, runs `setup` under `set -e`, and is then stopped and
-saved as the template. The sandbox is removed whether or not the build succeeds.
+saved as the template. The sandbox is removed whether or not the build succeeds,
+once its create has made it: a create that fails or times out removes nothing,
+since a name in use may be another's (remove a partial one with `sbx rm`).
 
 **Who builds it, and who waits.** The runner builds a missing image before the
 run's first turn. A runner that finds a build already in progress (another run
 of the same pipeline) waits for it rather than starting a second one. One build
-at a time is enforced by `.sbx-omnigent-image.lock` in `sbx.worktree_root`. A
-failed build stops the run with the end of the setup's output. Stopping the
+at a time is enforced by `.sbx-omnigent-image.lock` in `sbx.worktree_root`; the
+sbx service builds one image of a name at a time instead, and never holds back
+a build of another. A failed build stops the run with the end of the setup's output. Stopping the
 runner during a build abandons it, and the next run builds again; remove the
 leftover `image-build-*` sandbox with `sbx rm`. Changing `from` or `setup` names
 a new image, so the next run builds again. `cpus`, `memory` and `timeout` affect

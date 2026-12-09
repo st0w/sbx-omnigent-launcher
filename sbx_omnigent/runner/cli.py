@@ -10,7 +10,6 @@ from collections.abc import Callable
 import click
 
 from sbx_omnigent import agy
-from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW
 from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.agents import AgentInstaller, install_agents
@@ -326,12 +325,7 @@ def main(
     )
     # After the egress check, whose hosts the build needs; before the
     # harvester and the run, so a failed build costs no turn.
-    ensure_pipeline_image(
-        config,
-        worktree_root,
-        DEFAULT_EGRESS_ALLOW if operator_egress is None else operator_egress,
-        vm_budget,
-    )
+    pipeline_image = ensure_pipeline_image(config, access, vm_budget)
     harvester: subprocess.Popen[bytes] | None = None
     if not skip_agy_check:
         # An agy pipeline needs a live harvester or every agy turn dies
@@ -357,6 +351,7 @@ def main(
             plan_approval=plan_approval,
             gate_egress=operator_egress,
             vm_budget=vm_budget,
+            pipeline_image=pipeline_image,
         )
     except KeyboardInterrupt:
         interrupted = True
@@ -435,6 +430,7 @@ def _drive(
     plan_approval: str = 'session',
     gate_egress: tuple[str, ...] | None = None,
     vm_budget: Ledger | None = None,
+    pipeline_image: str | None = None,
 ) -> None:
     """
     Build the runner, drive the run, and report its outcome.
@@ -467,6 +463,7 @@ def _drive(
         resume=resume,
         gate_egress=gate_egress,
         vm_budget=vm_budget,
+        image=pipeline_image,
         status=status,
         approval=approval_source(
             plan_approval,

@@ -179,13 +179,20 @@ class TestBuildingTheImage(unittest.TestCase):
                     sbx.calls[-1], ['sbx', 'rm', '--force', _BOX]
                 )
 
-    def test_a_failed_create_still_removes_any_partial_box(self) -> None:
+    def test_a_failed_create_removes_nothing(self) -> None:
+        # Through the sbx service the name is the caller's: a create
+        # refused because the name is taken must not remove its holder.
         sbx = _FakeSbx(fail='create')
         with self.assertRaises(image.ImageError) as caught:
             _build(sbx)
         self.assertIn('could not create', str(caught.exception))
-        self.assertEqual(len(sbx.calls), 2)
-        self.assertEqual(sbx.calls[-1], ['sbx', 'rm', '--force', _BOX])
+        self.assertEqual([call[1] for call in sbx.calls], ['create'])
+
+    def test_a_stuck_create_removes_nothing(self) -> None:
+        sbx = _FakeSbx(hang='create')
+        with self.assertRaises(image.ImageError):
+            _build(sbx)
+        self.assertEqual([call[1] for call in sbx.calls], ['create'])
 
     def test_a_stuck_daemon_is_named(self) -> None:
         sbx = _FakeSbx(hang='create')
@@ -200,16 +207,6 @@ class TestBuildingTheImage(unittest.TestCase):
         with self.assertRaises(image.ImageError) as caught:
             _build(sbx)
         self.assertNotIn('s3cr3t-value', str(caught.exception))
-
-
-class TestTheBuildBoxName(unittest.TestCase):
-    def test_it_names_the_pipeline_and_is_unique(self) -> None:
-        first = image.build_box_name('demo')
-        self.assertRegex(first, r'^image-build-demo-[0-9a-f]{6}$')
-        self.assertNotEqual(first, image.build_box_name('demo'))
-
-    def test_a_long_name_fits(self) -> None:
-        self.assertLessEqual(len(image.build_box_name('p' * 200)), 56)
 
 
 class TestTheTimeoutTiers(unittest.TestCase):

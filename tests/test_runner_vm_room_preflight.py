@@ -28,6 +28,7 @@ from sbx_omnigent.runner.preflight.egress import preflight_egress
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.sbx_access.access import DirectAccess
 from sbx_omnigent.sbx_access.client import ServiceAccess
+from sbx_omnigent.sbx_access.recipes import ImageStatus
 from sbx_omnigent.verify import VerifyOutcome
 from sbx_omnigent.vm_budget import folders, leases, record
 from sbx_omnigent.vm_budget.leases import Lease
@@ -188,16 +189,15 @@ class TestTheImageBuild(_Budgeted):
     def _ensure(self) -> list[dict[str, Lease]]:
         seen: list[dict[str, Lease]] = []
 
-        def build(**kwargs: object) -> bool:
+        def build(**_kwargs: object) -> bool:
             seen.append(self.held())
-            image.release_build_lock(kwargs['held'])
             return True
 
         with mock.patch.object(image, 'image_built', return_value=False), \
                 mock.patch.object(image, 'ensure_image', build), \
                 contextlib.redirect_stdout(io.StringIO()):
             preflight_sandbox.ensure_pipeline_image(
-                self.config, self.wt, (), self.ledger
+                self.config, direct_access(self.wt), self.ledger
             )
         return seen
 
@@ -206,7 +206,7 @@ class TestTheImageBuild(_Budgeted):
         (lease,) = leased.values()
         self.assertEqual(lease.memory, 6 * GIB)
 
-    def test_a_build_that_can_never_fit_lets_go_of_the_lock(self) -> None:
+    def test_a_build_that_can_never_fit_holds_no_lock(self) -> None:
         record.publish(self.wt, Budget(budget=5 * GIB, session_vm=4 * GIB))
         with self.assertRaises(click.ClickException), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -215,6 +215,52 @@ class TestTheImageBuild(_Budgeted):
         self.assertIsNotNone(lock)
         if lock is not None:
             image.release_build_lock(lock)
+
+
+class TestTheImageBuildThroughTheService(_Budgeted):
+    """The service builds it; the runner sets room aside for it."""
+
+    _TAG = 'localhost/omni-sbx-app:0123456789abcdef'
+
+    def _ensure(self, *, built: bool = False) -> list[tuple[
+        str, dict[str, Lease]
+    ]]:
+        seen: list[tuple[str, dict[str, Lease]]] = []
+
+        def build(_access: ServiceAccess, **kwargs: str) -> str:
+            seen.append((kwargs['name'], self.held()))
+            return self._TAG
+
+        access = ServiceAccess('/nonexistent/sbx.sock')
+        with mock.patch.object(
+            ServiceAccess, 'project', return_value='alpha'
+        ), mock.patch.object(
+            ServiceAccess, 'image_status',
+            return_value=ImageStatus(self._TAG, built),
+        ), mock.patch.object(ServiceAccess, 'build_image', build), \
+                contextlib.redirect_stdout(io.StringIO()):
+            tag = preflight_sandbox.ensure_pipeline_image(
+                self.config, access, self.ledger
+            )
+        self.assertEqual(tag, self._TAG)
+        return seen
+
+    def test_the_vm_is_named_for_the_project(self) -> None:
+        ((name, _held),) = self._ensure()
+        self.assertTrue(name.startswith('image-build-alpha-app-'))
+
+    def test_room_is_claimed_for_it_by_name(self) -> None:
+        ((name, held),) = self._ensure()
+        (claim,) = held.values()
+        self.assertEqual((claim.vm, claim.sandbox, claim.memory),
+                         (name, None, 6 * GIB))
+
+    def test_the_claim_is_gone_once_it_is_built(self) -> None:
+        self._ensure()
+        self.assertEqual(self.held(), {})
+
+    def test_a_built_image_sets_no_room_aside(self) -> None:
+        self.assertEqual(self._ensure(built=True), [])
 
 
 class TestTheVerifyGate(_Budgeted):

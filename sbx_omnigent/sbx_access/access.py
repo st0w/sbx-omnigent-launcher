@@ -12,9 +12,14 @@ import contextlib
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-from sbx_omnigent import egress, sbx_cli
+import click
+
+from sbx_omnigent import egress, image, sbx_cli
+from sbx_omnigent.pipeline.errors import PipelineError
+from sbx_omnigent.pipeline.image_spec import ImageSpec, tag_for
 from sbx_omnigent.sbx_access import names
 from sbx_omnigent.sbx_access.client import ServiceAccess
+from sbx_omnigent.sbx_access.recipes import ImageStatus
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.listing import Listing, local_listing
 
@@ -45,6 +50,14 @@ class SbxAccess(Protocol):
         self, *, name: str, hosts: Sequence[str], image: str
     ) -> tuple[egress.HostVerdict, ...]:
         """sbx's verdict on each host, for a VM scoped like the gate."""
+
+    def image_status(self, pipeline: str, spec: ImageSpec) -> ImageStatus:
+        """The tag *spec* is built as, and whether it is built."""
+
+    def build_image(
+        self, *, name: str, pipeline: str, spec: ImageSpec
+    ) -> str:
+        """Build *spec* unless it is built by then; its tag."""
 
 
 class DirectAccess:
@@ -124,6 +137,68 @@ class DirectAccess:
         return egress.check_declared_hosts(
             name=name, hosts=hosts, allowlist=allowlist, image=image
         )
+
+    def image_status(self, pipeline: str, spec: ImageSpec) -> ImageStatus:
+        """
+        The tag *spec* is built as, and whether it is built.
+
+        A build under way elsewhere holds the build lock; it is waited
+        for, without room set aside, then let go.
+
+        :param pipeline: The pipeline's name.
+        :param spec: Its ``image:`` block.
+        :returns: The tag, and whether sbx holds it.
+        :raises ImageError: If a plugin cannot be read, or sbx cannot
+            list its templates.
+        """
+        tag = _tag(pipeline, spec)
+        held = image.try_build_lock(self._root)
+        if held is None:
+            click.echo(f'[image] {tag} is being built elsewhere; waiting.')
+            held = image.acquire_build_lock(self._root)
+        try:
+            return ImageStatus(tag, image.image_built(tag))
+        finally:
+            image.release_build_lock(held)
+
+    def build_image(
+        self, *, name: str, pipeline: str, spec: ImageSpec
+    ) -> str:
+        """
+        Build *spec* unless it is built by then, scoped like the gate.
+
+        :param name: The build sandbox's name, from :meth:`box_name`.
+        :param pipeline: The pipeline's name.
+        :param spec: Its ``image:`` block.
+        :returns: Its tag.
+        :raises ImageError: If the allowlist or a plugin cannot be
+            read, or the build fails.
+        """
+        tag = _tag(pipeline, spec)
+        try:
+            allowlist = egress.read_policy(self._root)
+        except egress.PolicyError as exc:
+            raise image.ImageError(str(exc)) from exc
+        image.ensure_image(
+            tag=tag, spec=spec, name=name, egress=allowlist,
+            worktree_root=self._root,
+        )
+        return tag
+
+
+def _tag(pipeline: str, spec: ImageSpec) -> str:
+    """
+    The tag *spec* is built as, from this user's plugin installs.
+
+    :param pipeline: The pipeline's name.
+    :param spec: Its ``image:`` block.
+    :returns: The tag.
+    :raises ImageError: If a listed plugin cannot be read.
+    """
+    try:
+        return tag_for(pipeline, spec)
+    except PipelineError as exc:
+        raise image.ImageError(str(exc)) from exc
 
 
 def sbx_access(service: str | None, worktree_root: str) -> SbxAccess:

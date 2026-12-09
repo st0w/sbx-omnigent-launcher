@@ -37,6 +37,8 @@ class RunContext:
     :param free_idle_vms: Frees the writer VMs the run keeps idle for
         a re-drive, when one of its VMs has waited long for room; see
         :mod:`sbx_omnigent.runner.vm_room`.
+    :param image: The pipeline image the run's VMs boot, or ``None``
+        when the pipeline has none.
     """
 
     config: PipelineConfig
@@ -49,3 +51,4 @@ class RunContext:
     max_rounds: int
     vm_budget: Ledger | None = None
     free_idle_vms: Callable[[], list[str]] | None = None
+    image: str | None = None

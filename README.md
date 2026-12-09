@@ -118,9 +118,9 @@ Such a runner gets no access to sbx: it asks the sbx service
 (`omni-sbx-service`, running as the server's user) to do its sbx work,
 through the runner's `--sbx-service` option. The service is described
 in [docs/CLOUD.md](docs/CLOUD.md#the-sbx-service). It is still being
-built: so far the check that sbx responds, the listing of sandboxes
-and the declared-egress check go through it, and a runner of its own
-user cannot yet complete a run. The host setup and a guide for this way of running
+built: so far the check that sbx responds, the listing of sandboxes,
+the declared-egress check and image builds go through it, and a runner
+of its own user cannot yet complete a run. The host setup and a guide for this way of running
 will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
 If you run as one user, skip all of this: nothing changes for you.
 
