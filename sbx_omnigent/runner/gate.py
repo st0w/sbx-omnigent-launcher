@@ -15,6 +15,7 @@ import click
 
 from sbx_omnigent import verify
 from sbx_omnigent.defaults import DEFAULT_EGRESS_ALLOW, DEFAULT_HOST_IMAGE
+from sbx_omnigent.gate_job import job_for, run_here
 from sbx_omnigent.pipeline.model import PipelineStage, _iter_stages
 from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.context import RunContext
@@ -26,6 +27,7 @@ from sbx_omnigent.runner.prompts.writer import (
 )
 from sbx_omnigent.runner.redrive import RedriveWriter
 from sbx_omnigent.runner.stage_kinds import stage_kind
+from sbx_omnigent.sbx_access.access import SbxAccess
 from sbx_omnigent.verify_spec import VerifySpec
 from sbx_omnigent.vm_budget.record import BudgetError
 
@@ -52,6 +54,8 @@ class VerifyGate:
     :param redrive_writer: Re-drives a writer stage with findings.
     :param rerun_stage: Runs a stage again from scratch, its earlier
         completion cleared.
+    :param access: How the runner reaches sbx: the gate's VM is made
+        there, itself or by the sbx service. ``None`` makes it here.
     """
 
     def __init__(
@@ -61,9 +65,11 @@ class VerifyGate:
         egress: tuple[str, ...] | None,
         redrive_writer: RedriveWriter,
         rerun_stage: Callable[[PipelineStage], None],
+        access: SbxAccess | None = None,
     ) -> None:
         self.ctx = ctx
         self._egress = egress
+        self._access = access
         self._redrive_writer = redrive_writer
         self._rerun_stage = rerun_stage
 
@@ -164,54 +170,60 @@ class VerifyGate:
             f'[verify] {winner}: running the gate in a disposable '
             f'sandbox (this installs a toolchain and builds from clean).'
         )
-        name = verify.sandbox_name(self.ctx.config.name, run_id, node_id)
+        name = self._box_name(node_id)
         with vm_room.held(
-            self.ctx.vm_budget, name, spec.memory, self.ctx.free_idle_vms
+            self.ctx.vm_budget,
+            name,
+            spec.memory,
+            self.ctx.free_idle_vms,
+            access=self._access,
         ):
             return self._verify(name, workspace, spec)
+
+    def _box_name(self, node_id: str) -> str:
+        """
+        A unique name for the gate's sandbox.
+
+        :param node_id: The gate's node.
+        :returns: ``verify-<pipeline>-<run>-<node>-<suffix>``, carrying
+            the project first when the sbx service makes it.
+        :raises VerifyError: If the sbx service cannot say the project.
+        """
+        parts = (self.ctx.config.name, self.ctx.run_id, node_id)
+        if self._access is None:
+            return verify.sandbox_name(*parts)
+        try:
+            return self._access.box_name('verify', *parts)
+        except click.ClickException as exc:
+            # The sbx service could not say this runner's project.
+            raise verify.VerifyError(exc.format_message()) from exc
 
     def _verify(
         self, name: str, workspace: str, spec: VerifySpec
     ) -> verify.VerifyOutcome:
         """
-        Run the gate in its own sandbox, made and removed here.
+        Run the gate in its own sandbox, made and removed for it.
 
         :param name: The sandbox's name.
         :param workspace: The clean clone to verify.
         :param spec: The configured gate.
         :returns: The outcome.
         """
-        return verify.run_verification(
-            name=name,
-            workspace=workspace,
-            # spec.setup, NOT config.setup: the latter is prose
-            # addressed to an agent and is not runnable (see
-            # verify.build_script).
-            script=verify.build_script(spec.setup, spec.rendered()),
-            demo_script=(
-                verify.build_script(spec.setup, demo)
-                if (demo := spec.rendered_demo())
-                else None
-            ),
+        job = job_for(
+            spec,
             # The pipeline's image when it has one: the gate then runs
             # on the same toolchain every agent built with (#38).
-            image=(
-                self.ctx.image
-                or spec.image
-                or DEFAULT_HOST_IMAGE
-            ),
+            image=self.ctx.image or spec.image or DEFAULT_HOST_IMAGE,
             # The operator's list, not the built-in default: the gate
             # got the default even under `egress_allow: []` (#41).
             egress=(
                 DEFAULT_EGRESS_ALLOW if self._egress is None else self._egress
             ),
-            # The gate builds its own sandbox, so the SERVER's
-            # per-sandbox limits never reach it — these are the only
-            # way it gets any.
-            cpus=spec.cpus,
-            memory=spec.memory,
-            user=spec.user,
-            timeout_s=spec.timeout_s,
+        )
+        if self._access is None:
+            return run_here(name, workspace, job)
+        return self._access.run_gate(
+            name=name, workspace=workspace, job=job
         )
 
     def _fixer(self, winner: str) -> str | None:

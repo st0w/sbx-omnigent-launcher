@@ -30,7 +30,6 @@ from sbx_omnigent.runner.preflight.publish import resolve_publish_token
 from sbx_omnigent.runner.preflight.sandbox import (
     ensure_pipeline_image,
     preflight_sbx,
-    refuse_unserved,
 )
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
@@ -47,7 +46,7 @@ from sbx_omnigent.runner.server_client import (
     share_target,
 )
 from sbx_omnigent.runner.status import RunStatus, status_path
-from sbx_omnigent.sbx_access.access import sbx_access
+from sbx_omnigent.sbx_access.access import SbxAccess, sbx_access
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.vm_budget.disk import DiskReservations
 from sbx_omnigent.vm_budget.ledger import Ledger
@@ -249,9 +248,13 @@ def main(
     # later, because a token captured here can be rotated or expired by
     # then and a run that publishes at the end has no way to notice.
     publish_token_provider()
-    refuse_unserved(config, sbx_service)
     # A config problem, so it refuses in seconds, before sbx is asked.
-    operator_egress = read_operator_egress(config, worktree_root)
+    # The sbx service gives the gate the operator's list itself.
+    operator_egress = (
+        None
+        if sbx_service
+        else read_operator_egress(config, worktree_root)
+    )
     # Published beside the allowlist; every VM of the run waits for
     # room on it.
     access = sbx_access(sbx_service, worktree_root)
@@ -352,6 +355,7 @@ def main(
             gate_egress=operator_egress,
             vm_budget=vm_budget,
             pipeline_image=pipeline_image,
+            access=access,
         )
     except KeyboardInterrupt:
         interrupted = True
@@ -431,6 +435,7 @@ def _drive(
     gate_egress: tuple[str, ...] | None = None,
     vm_budget: Ledger | None = None,
     pipeline_image: str | None = None,
+    access: SbxAccess | None = None,
 ) -> None:
     """
     Build the runner, drive the run, and report its outcome.
@@ -464,6 +469,7 @@ def _drive(
         gate_egress=gate_egress,
         vm_budget=vm_budget,
         image=pipeline_image,
+        access=access,
         status=status,
         approval=approval_source(
             plan_approval,

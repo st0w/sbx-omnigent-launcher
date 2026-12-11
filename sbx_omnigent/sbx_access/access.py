@@ -14,7 +14,8 @@ from typing import Protocol
 
 import click
 
-from sbx_omnigent import egress, image, sbx_cli
+from sbx_omnigent import egress, image, sbx_cli, verify
+from sbx_omnigent.gate_job import GateJob, run_here
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.image_spec import ImageSpec, tag_for
 from sbx_omnigent.sbx_access import names
@@ -58,6 +59,11 @@ class SbxAccess(Protocol):
         self, *, name: str, pipeline: str, spec: ImageSpec
     ) -> str:
         """Build *spec* unless it is built by then; its tag."""
+
+    def run_gate(
+        self, *, name: str, workspace: str, job: GateJob
+    ) -> verify.VerifyOutcome:
+        """Run the verify gate on the branch in *workspace*."""
 
 
 class DirectAccess:
@@ -184,6 +190,21 @@ class DirectAccess:
             worktree_root=self._root,
         )
         return tag
+
+
+    def run_gate(
+        self, *, name: str, workspace: str, job: GateJob
+    ) -> verify.VerifyOutcome:
+        """
+        Run the gate in a VM made here, with *workspace* mounted.
+
+        :param name: The gate's sandbox name, from :meth:`box_name`.
+        :param workspace: The clean clone of the branch.
+        :param job: The gate.
+        :returns: What the gate found.
+        :raises VerifyError: If the gate cannot run.
+        """
+        return run_here(name, workspace, job)
 
 
 def _tag(pipeline: str, spec: ImageSpec) -> str:

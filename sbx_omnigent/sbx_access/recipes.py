@@ -14,8 +14,8 @@ from pydantic import ValidationError
 
 from sbx_omnigent import image, sbx_cli
 from sbx_omnigent.pipeline.image_spec import ImageSpec
+from sbx_omnigent.sbx_access.patterns import MAX_CPUS
 from sbx_omnigent.sbx_access.protocol import (
-    MAX_CPUS,
     MAX_PLUGINS,
     MAX_SETUP,
     MAX_SETUP_S,

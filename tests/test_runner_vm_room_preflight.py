@@ -290,6 +290,32 @@ class TestTheVerifyGate(_Budgeted):
         self.assertEqual(lease.memory, 3 * GIB)
         self.assertFalse(lease.created)
 
+    def test_through_the_service_its_room_is_a_claim(self) -> None:
+        access = ServiceAccess('/nonexistent/sbx.sock')
+        runner = PipelineRunner(
+            self.config, session_client=mock.Mock(),
+            worktree_manager=mock.Mock(name='worktrees'), run_id='r1',
+            agent_ids={'build': 'ag-build'}, swap_age_s=lambda: 0.0,
+            vm_budget=self.ledger, access=access,
+        )
+        runner._wt.create_node_worktree.return_value = self.wt
+        seen: list[tuple[str, dict[str, Lease]]] = []
+
+        def gate(_access: ServiceAccess, **kwargs: object) -> VerifyOutcome:
+            seen.append((str(kwargs['name']), self.held()))
+            return VerifyOutcome(ok=True, exit_code=0, output='')
+
+        assert self.config.verify is not None
+        with mock.patch.object(
+            ServiceAccess, 'project', return_value='alpha'
+        ), mock.patch.object(ServiceAccess, 'run_gate', gate), \
+                contextlib.redirect_stdout(io.StringIO()):
+            runner._gate._run('build', self.config.verify)
+        ((name, held),) = seen
+        (claim,) = held.values()
+        self.assertTrue(name.startswith('verify-alpha-'))
+        self.assertEqual((claim.vm, claim.memory), (name, 3 * GIB))
+
 
 if __name__ == '__main__':
     unittest.main()

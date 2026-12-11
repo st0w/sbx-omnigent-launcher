@@ -106,22 +106,31 @@ class TestTheRunnersSbx(_Starting):
         self.assertEqual(drive.kwargs['pipeline_image'], _TAG)
 
 
-class TestWhatTheServiceCannotDoYet(_Starting):
-    """The gate moves to the service after the image build."""
+class TestTheGate(_Starting):
+    """The gate's VM is made where the runner reaches sbx."""
 
-    def test_a_gate_is_refused_before_anything_is_spent(self) -> None:
+    def test_a_gated_pipeline_runs_through_the_service(self) -> None:
         self.verify = mock.Mock(name='verify')
         result = self.start('--sbx-service', '/run/sbx.sock')
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('cannot yet run the verify gate', result.output)
-        self.assertIn('verify:', result.output)
-        self.patched['preflight_sbx'].assert_not_called()
+        self.assertEqual(result.exit_code, 0, result.output)
+        drive = self.patched['_drive'].call_args
+        self.assertIs(drive.kwargs['access'], self.access())
+
+    def test_the_runner_reads_no_allowlist_for_the_service(self) -> None:
+        self.verify = mock.Mock(name='verify')
+        self.start('--sbx-service', '/run/sbx.sock')
+        self.patched['read_operator_egress'].assert_not_called()
+        drive = self.patched['_drive'].call_args
+        self.assertIsNone(drive.kwargs['gate_egress'])
 
     def test_without_the_service_a_gate_runs_as_before(self) -> None:
         self.image = mock.Mock(name='image')
         self.verify = mock.Mock(name='verify')
         result = self.start(env={'OMNI_SBX_SERVICE': ''})
         self.assertEqual(result.exit_code, 0, result.output)
+        self.patched['read_operator_egress'].assert_called_once()
+        drive = self.patched['_drive'].call_args
+        self.assertIsInstance(drive.kwargs['access'], DirectAccess)
 
 
 if __name__ == '__main__':

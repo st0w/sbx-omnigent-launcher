@@ -23,11 +23,14 @@ from pydantic import (
     ValidationError,
 )
 
+from sbx_omnigent.sbx_access.gate_protocol import GateResult, RunGate
+from sbx_omnigent.sbx_access.patterns import IMAGE, MAX_CPUS, MEMORY, SANDBOX
+
 #: The longest request line the service reads.
 MAX_REQUEST = 64 * 1024
 
-#: The longest reply line a caller reads.
-MAX_REPLY = 1024 * 1024
+#: The longest reply line a caller reads: a gate's output fits.
+MAX_REPLY = 4 * 1024 * 1024
 
 
 class ProtocolError(Exception):
@@ -58,12 +61,6 @@ class WhoAmI(BaseModel):
     call: Literal['caller']
 
 
-#: A sandbox name: never a flag.
-_SANDBOX = r'^[a-z0-9][a-z0-9-]{0,63}$'
-
-#: An image reference: never a flag, never two words.
-_IMAGE = r'^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$'
-
 #: One host, as a pipeline's ``egress:`` declares it: a name or IPv4
 #: address with an optional port. Never a flag, a pattern or a list.
 _HOST = (
@@ -92,8 +89,8 @@ class CheckEgress(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     call: Literal['check-egress']
-    sandbox: StrictStr = Field(pattern=_SANDBOX)
-    image: StrictStr = Field(pattern=_IMAGE)
+    sandbox: StrictStr = Field(pattern=SANDBOX)
+    image: StrictStr = Field(pattern=IMAGE)
     hosts: tuple[Annotated[StrictStr, Field(pattern=_HOST)], ...] = Field(
         min_length=1, max_length=MAX_HOSTS
     )
@@ -101,9 +98,6 @@ class CheckEgress(BaseModel):
 
 #: A pipeline's name, as the pipeline loader sanitizes it.
 _PIPELINE = r'^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$'
-
-#: A memory size in sbx's notation, e.g. ``8g``.
-_MEMORY = r'^[0-9]{1,9}[kmgtKMGT]$'
 
 #: A Claude Code plugin id, ``<name>@<marketplace>``.
 _PLUGIN = r'^[a-z0-9][a-z0-9._-]{0,99}@[a-z0-9][a-z0-9._-]{0,99}$'
@@ -113,9 +107,6 @@ MAX_SETUP = 48 * 1024
 
 #: The longest an image setup may run: a day.
 MAX_SETUP_S = 86400.0
-
-#: The most CPUs a build sandbox may ask for.
-MAX_CPUS = 256
 
 #: The most Claude Code plugins one image may carry.
 MAX_PLUGINS = 32
@@ -137,10 +128,10 @@ class Recipe(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
-    base: StrictStr = Field(pattern=_IMAGE)
+    base: StrictStr = Field(pattern=IMAGE)
     setup: StrictStr = Field(min_length=1, max_length=MAX_SETUP)
     cpus: StrictInt | None = Field(default=None, ge=1, le=MAX_CPUS)
-    memory: StrictStr | None = Field(default=None, pattern=_MEMORY)
+    memory: StrictStr | None = Field(default=None, pattern=MEMORY)
     timeout_s: StrictFloat = Field(gt=0, le=MAX_SETUP_S)
     claude_plugins: tuple[
         Annotated[StrictStr, Field(pattern=_PLUGIN)], ...
@@ -183,14 +174,20 @@ class BuildImage(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     call: Literal['build-image']
-    sandbox: StrictStr = Field(pattern=_SANDBOX)
+    sandbox: StrictStr = Field(pattern=SANDBOX)
     pipeline: StrictStr = Field(pattern=_PIPELINE)
     recipe: Recipe
 
 
 #: Every request the service answers.
 AnyRequest = (
-    Probe | ListSandboxes | WhoAmI | CheckEgress | ImageState | BuildImage
+    Probe
+    | ListSandboxes
+    | WhoAmI
+    | CheckEgress
+    | ImageState
+    | BuildImage
+    | RunGate
 )
 
 Request = Annotated[AnyRequest, Field(discriminator='call')]
@@ -225,6 +222,7 @@ class Reply(BaseModel):
     :param verdicts: An egress check's verdict on each host.
     :param tag: The template a pipeline's image is built as.
     :param built: Whether that template exists.
+    :param gate: What a verify gate's steps did.
     """
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -236,6 +234,7 @@ class Reply(BaseModel):
     verdicts: tuple[Verdict, ...] | None = None
     tag: StrictStr | None = None
     built: StrictBool | None = None
+    gate: GateResult | None = None
 
 
 def read_request(line: bytes) -> AnyRequest:

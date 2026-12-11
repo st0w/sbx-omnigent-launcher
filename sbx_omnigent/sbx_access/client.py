@@ -9,25 +9,37 @@ Every VM the service makes for this runner is named for the runner's
 project, which the service says, and charged to room the runner set
 aside for it (see :meth:`Ledger.claim_vm`). The service names a
 pipeline image itself, so the tag this runner records for its VMs is
-the service's.
+the service's. The verify gate's branch is packed here and sent after
+the request, so the service never reads a folder of this runner's.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
 import socket
+import tempfile
 from collections.abc import Callable, Sequence
+from typing import BinaryIO
 
 import click
 from pydantic import ValidationError
 
-from sbx_omnigent import egress, image, sbx_cli
+from sbx_omnigent import egress, image, sbx_cli, verify
+from sbx_omnigent.gate_job import GateJob
 from sbx_omnigent.pipeline.image_spec import ImageSpec
 from sbx_omnigent.sbx_access import names
+from sbx_omnigent.sbx_access.branch import (
+    gate_budget_s,
+    gate_request,
+    outcome_of,
+    pack,
+)
 from sbx_omnigent.sbx_access.peer import peer_of
 from sbx_omnigent.sbx_access.protocol import (
     MAX_HOSTS,
     MAX_REPLY,
+    MAX_REQUEST,
     AnyRequest,
     BuildImage,
     CheckEgress,
@@ -237,6 +249,44 @@ class ServiceAccess:
             self._image_call(request, 2 * build_budget_s(spec))
         )
 
+    def run_gate(
+        self, *, name: str, workspace: str, job: GateJob
+    ) -> verify.VerifyOutcome:
+        """
+        Have the service run the gate on the branch in *workspace*.
+
+        The branch is packed here, with this runner's own access to its
+        own files, and sent after the request: the service never reads
+        a folder of this runner's. Room for the gate's VM must already
+        be set aside under *name* (see :meth:`room`). The VM reaches
+        the operator's allowlist, which the service reads itself, not
+        ``job.egress``.
+
+        :param name: The gate's sandbox name, from :meth:`box_name`.
+        :param workspace: The clean clone of the branch.
+        :param job: The gate.
+        :returns: What the gate found.
+        :raises VerifyError: If the branch cannot be packed, or the
+            service cannot be reached, or refuses, or the gate cannot
+            run.
+        """
+        # Beside the clone, on the run's disk: never a /tmp in memory.
+        with tempfile.TemporaryFile(
+            prefix='.omni-sbx-branch-',
+            dir=os.path.dirname(os.path.normpath(workspace)),
+        ) as packed:
+            size = pack(workspace, packed)
+            request = gate_request(name, job, size)
+            try:
+                reply, _uid = self._call(
+                    request, gate_budget_s(job) + MARGIN_S, (packed, size)
+                )
+            except ServiceError as exc:
+                raise verify.VerifyError(exc.format_message()) from exc
+        if not reply.ok or reply.gate is None:
+            raise verify.VerifyError(f'the sbx service: {reply.error}')
+        return outcome_of(reply.gate, job)
+
     def _image_call(self, request: AnyRequest, timeout_s: float) -> Reply:
         """
         Ask the service about an image.
@@ -256,28 +306,58 @@ class ServiceAccess:
         return reply
 
     def _call(
-        self, request: AnyRequest, timeout_s: float
+        self,
+        request: AnyRequest,
+        timeout_s: float,
+        payload: tuple[BinaryIO, int] | None = None,
     ) -> tuple[Reply, int]:
         """
         Send one request and read its reply.
 
         :param request: The request.
-        :param timeout_s: Seconds the whole exchange may take.
+        :param timeout_s: Seconds any one wait of the exchange may take.
+        :param payload: A file and how many bytes of it, from its
+            start, to send after the request; ``None`` for none.
         :returns: The reply, and the uid of the user who answered.
-        :raises ServiceError: If the service cannot be reached, or its
-            reply cannot be read.
+        :raises ServiceError: If the request is too long, or the
+            service cannot be reached, or its reply cannot be read.
         """
+        line = write_request(request)
+        if len(line) > MAX_REQUEST:
+            raise ServiceError(
+                f'the request to the sbx service is {len(line):,} bytes; '
+                f'it takes at most {MAX_REQUEST:,}'
+            )
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(timeout_s)
                 sock.connect(self._path)
                 uid = peer_of(sock).uid
-                sock.sendall(write_request(request))
+                sock.sendall(line)
+                if payload is not None:
+                    _send_payload(sock, *payload)
                 return read_reply(_read_line(sock)), uid
         except (OSError, ProtocolError) as exc:
             raise ServiceError(
                 f'cannot use the sbx service at {self._path}: {exc}'
             ) from exc
+
+
+def _send_payload(sock: socket.socket, data: BinaryIO, size: int) -> None:
+    """
+    Send the first *size* bytes of *data* after a request.
+
+    A service that refuses the request replies without reading them
+    and hangs up, so the send stops there and its reply is read.
+
+    :param sock: The connection.
+    :param data: The file.
+    :param size: How many bytes.
+    :raises OSError: If the send fails for any other reason.
+    """
+    data.seek(0)
+    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+        sock.sendfile(data, 0, size)
 
 
 def _read_line(sock: socket.socket) -> bytes:

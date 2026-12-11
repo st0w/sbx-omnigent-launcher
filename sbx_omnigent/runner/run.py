@@ -112,6 +112,7 @@ from sbx_omnigent.runner.status import RunStatus
 from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
+from sbx_omnigent.sbx_access.access import SbxAccess
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
 )
@@ -152,6 +153,8 @@ class PipelineRunner:
     :param vm_budget: The host's VM budget, or ``None`` for none.
     :param approval: Where plan approvals come from; ``None`` for a
         phrase typed in the planner session.
+    :param access: How the runner reaches sbx, which makes the verify
+        gate's VM: itself, or the sbx service. ``None`` makes it here.
     """
 
     def __init__(
@@ -174,6 +177,7 @@ class PipelineRunner:
         status: RunStatus | None = None,
         vm_budget: Ledger | None = None,
         approval: ApprovalSource | None = None,
+        access: SbxAccess | None = None,
     ) -> None:
         self._config = config
         self._status = status or RunStatus(
@@ -453,6 +457,7 @@ class PipelineRunner:
             egress=gate_egress,
             redrive_writer=self._redrive_writer,
             rerun_stage=self._rerun_stage,
+            access=access,
         )
 
 

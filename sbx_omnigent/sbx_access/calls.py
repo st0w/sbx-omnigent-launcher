@@ -9,6 +9,8 @@ import click
 
 from sbx_omnigent import sbx_cli
 from sbx_omnigent.sbx_access.config import Caller
+from sbx_omnigent.sbx_access.gate_protocol import RunGate
+from sbx_omnigent.sbx_access.gates import run_gate
 from sbx_omnigent.sbx_access.images import Images, build_image, image_state
 from sbx_omnigent.sbx_access.protocol import (
     AnyRequest,
@@ -19,6 +21,7 @@ from sbx_omnigent.sbx_access.protocol import (
     Probe,
     Reply,
 )
+from sbx_omnigent.sbx_access.uploads import Upload
 from sbx_omnigent.sbx_access.vms import Vms, check_egress
 from sbx_omnigent.vm_budget.listing import listed_sandboxes
 from sbx_omnigent.vm_budget.record import BudgetError
@@ -41,13 +44,20 @@ class Sbx:
     images: Images = field(default_factory=Images)
 
 
-def answer(request: AnyRequest, caller: Caller, sbx: Sbx) -> Reply:
+def answer(
+    request: AnyRequest,
+    caller: Caller,
+    sbx: Sbx,
+    upload: Upload | None = None,
+) -> Reply:
     """
     Do what a request asks.
 
     :param request: The request.
     :param caller: Who asked.
     :param sbx: The sbx work.
+    :param upload: What the caller sent after the request line, read
+        only by a request that carries something; ``None`` for none.
     :returns: The reply, carrying sbx's refusal when it failed.
     """
     if isinstance(request, Probe):
@@ -60,6 +70,8 @@ def answer(request: AnyRequest, caller: Caller, sbx: Sbx) -> Reply:
         return image_state(request, sbx.images)
     if isinstance(request, BuildImage):
         return build_image(request, caller, sbx.vms, sbx.images)
+    if isinstance(request, RunGate):
+        return run_gate(request, upload, caller, sbx.vms)
     return Reply(ok=True, project=caller.project)
 
 

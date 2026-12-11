@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 
 from sbx_omnigent.sbx_access.calls import Sbx, answer
 from sbx_omnigent.sbx_access.config import Caller
+from sbx_omnigent.sbx_access.gate_protocol import RunGate
 from sbx_omnigent.sbx_access.peer import peer_of
 from sbx_omnigent.sbx_access.protocol import (
     MAX_REQUEST,
@@ -29,6 +30,7 @@ from sbx_omnigent.sbx_access.protocol import (
     read_request,
     write_reply,
 )
+from sbx_omnigent.sbx_access.uploads import Upload
 
 #: Connections answered at once.
 MAX_CONNECTIONS = 32
@@ -199,11 +201,12 @@ def _answer(
     :param say: Where the request and its outcome are logged.
     """
     try:
-        request = read_request(_read_line(conn))
+        line, rest = _read_line(conn)
+        request = read_request(line)
     except ProtocolError as exc:
         _refuse(conn, f'{caller.user}: {exc}', say)
         return
-    reply = answer(request, caller, sbx)
+    reply = answer(request, caller, sbx, Upload(conn, rest))
     outcome = 'ok' if reply.ok else f'failed: {reply.error}'
     say(f'[sbx-service] {caller.user} {_what(request)}: {outcome}')
     _send(conn, reply, say)
@@ -211,17 +214,18 @@ def _answer(
 
 def _what(request: AnyRequest) -> str:
     """:returns: The call, and the sandbox it makes, if any."""
-    if isinstance(request, CheckEgress | BuildImage):
+    if isinstance(request, CheckEgress | BuildImage | RunGate):
         return f'{request.call} {request.sandbox}'
     return request.call
 
 
-def _read_line(conn: socket.socket) -> bytes:
+def _read_line(conn: socket.socket) -> tuple[bytes, bytes]:
     """
     The caller's one request line.
 
     :param conn: The connection.
-    :returns: The line, without its newline.
+    :returns: The line, without its newline, and what was read past
+        it: the start of what the request carries, if anything.
     :raises ProtocolError: If it is too long, incomplete, or slow.
     """
     conn.settimeout(READ_TIMEOUT_S)
@@ -236,10 +240,10 @@ def _read_line(conn: socket.socket) -> bytes:
             data += chunk
     except TimeoutError as exc:
         raise ProtocolError('the request took too long to arrive') from exc
-    line = data.split(b'\n', 1)[0]
+    line, rest = data.split(b'\n', 1)
     if len(line) > MAX_REQUEST:
         raise ProtocolError('the request is too long')
-    return line
+    return line, rest
 
 
 def _refuse(
