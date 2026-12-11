@@ -5,7 +5,7 @@
 
 [file-length]
 "sbx_omnigent/agy.py" = 1857
-"sbx_omnigent/launcher.py" = 1451
+"sbx_omnigent/launcher.py" = 1449
 "sbx_omnigent/swarm.py" = 1606
 "sbx_omnigent/swarm_session.py" = 2510
 "sbx_omnigent/worktrees.py" = 2456

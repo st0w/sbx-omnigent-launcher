@@ -48,12 +48,14 @@ from sbx_omnigent.repo_request import (
     base_repo_kwargs,
     normalize_repo_request,
 )
+from sbx_omnigent.session_mounts import SessionMounts
 from sbx_omnigent.vm_budget.session import session_admission
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from sbx_omnigent._compat import RepoWorkspaceLike
+    from sbx_omnigent.session_mounts import Resolve
     from sbx_omnigent.vm_budget.ledger import Ledger
 
 _logger = logging.getLogger(__name__)
@@ -201,6 +203,9 @@ class SbxLauncher(ExecModelHostLauncher):
         that keeps a sandbox from bind-mounting an arbitrary host
         directory. ``None`` disables the mount path (sentinel sessions
         fail loud).
+    :param run_roots: Each runner account's run root: a session it
+        owns mounts only under its own; see
+        :mod:`sbx_omnigent.session_mounts`.
     :param provision_stagger_s: Minimum spacing (seconds) between
         consecutive ``sbx create`` calls, on top of the serialization
         that :data:`_CREATE_LOCK` always enforces. Prevents a swarm's
@@ -323,6 +328,7 @@ class SbxLauncher(ExecModelHostLauncher):
         memory: str | None = None,
         unset_env: tuple[str, ...] = (),
         worktree_root: str | None = None,
+        run_roots: Mapping[str, str] | None = None,
         provision_stagger_s: float = DEFAULT_PROVISION_STAGGER_S,
         egress_allow: tuple[str, ...] = (),
         scope_egress: bool = False,
@@ -339,7 +345,7 @@ class SbxLauncher(ExecModelHostLauncher):
         self._cpus = cpus
         self._memory = memory
         self._unset_env = tuple(unset_env)
-        self._worktree_root = worktree_root
+        self._mounts = SessionMounts(worktree_root, run_roots or {})
         self._provision_stagger_s = max(0.0, provision_stagger_s)
         self._egress_allow = tuple(egress_allow)
         self._scope_egress = scope_egress
@@ -655,39 +661,31 @@ class SbxLauncher(ExecModelHostLauncher):
             )
         return path, mode, credential
 
+    @property
+    def owner_credential_provider(self) -> str | None:
+        """
+        :returns: The name Omnigent binds the session owner under,
+            when ``run_roots`` is set; see
+            :mod:`sbx_omnigent.session_mounts`.
+        """
+        return self._mounts.provider
+
+    def bind_owner_credential(self, resolve: Resolve) -> None:
+        """
+        :param resolve: Omnigent's resolver for the session's owner.
+        """
+        self._mounts.bind(resolve)
+
     def _resolve_worktree_path(self, path: str) -> str:
         """
-        Validate a sentinel mount path against the allowed root.
+        The folder a sentinel may mount: the security choke point.
 
-        Security choke point: the mount source must be an existing
-        directory strictly UNDER the configured ``worktree_root``, with
-        symlinks resolved (``realpath``) so a symlink inside the root
-        cannot smuggle in an outside directory and ``..`` cannot escape.
-        Mounting the root itself is refused too — that would expose
-        every swarm's worktree to one VM.
-
-        :param path: The absolute host path from the sentinel, e.g.
-            ``"/srv/worktrees/swarm-a"``.
+        :param path: The absolute host path from the sentinel.
         :returns: The resolved (``realpath``) directory to mount.
-        :raises click.ClickException: If ``worktree_root`` is unset, the
-            path does not exist, or it resolves outside the root.
+        :raises click.ClickException: If this session may not mount it;
+            see :meth:`SessionMounts.resolve`.
         """
-        if self._worktree_root is None:
-            raise click.ClickException(
-                "a mount sentinel was used but 'sandbox.sbx."
-                "worktree_root' is not configured — set it to the "
-                'directory that holds per-swarm worktrees'
-            )
-        root = os.path.realpath(self._worktree_root)
-        real = os.path.realpath(path)
-        if not os.path.isdir(real):
-            raise click.ClickException(f'worktree path does not exist: {path}')
-        if not real.startswith(root + os.sep):
-            raise click.ClickException(
-                f'worktree path {path!r} resolves to {real!r}, which '
-                f'is not under the allowed root {root!r}'
-            )
-        return real
+        return self._mounts.resolve(path)
 
     def _make_scratch(self, name: str) -> str:
         """

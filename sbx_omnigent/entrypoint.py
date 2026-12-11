@@ -47,7 +47,7 @@ from omnigent.server.managed_hosts import (
     _parse_host_config,
 )
 
-from sbx_omnigent import agy, claude, egress
+from sbx_omnigent import agy, claude, egress, session_mounts
 from sbx_omnigent._compat import load_agy_bridge
 from sbx_omnigent.defaults import (
     DEFAULT_EGRESS_ALLOW,
@@ -714,6 +714,9 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
     egress_allow = _as_egress_allow(sbx.get('egress_allow'))
     warn_on_dropped_gap_hosts(sbx.get('egress_allow'))
     worktree_root = _parse_worktree_root(sbx)
+    run_roots = session_mounts.parse_run_roots(
+        sbx.get('run_roots'), worktree_root
+    )
     cpus = _as_int(sbx.get('cpus'), 'sbx.cpus')
     provision_stagger_s = _as_stagger(sbx.get('provision_stagger_s'))
     agy_enabled = _as_bool(sbx.get('agy_enabled'), 'sbx.agy_enabled')
@@ -750,6 +753,7 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
             memory=memory,
             unset_env=tuple(unset_env_raw),
             worktree_root=worktree_root,
+            run_roots=run_roots,
             provision_stagger_s=provision_stagger_s,
             egress_allow=egress_allow,
             scope_egress=True,
@@ -849,8 +853,8 @@ class _SbxParseSandboxConfig:
         if isinstance(raw, dict):
             _refuse_unsupported_sbx(raw)
             if raw.get('provider') == 'sbx':
-                return ManagedSandboxDeployment.single(
-                    _build_sbx_config(raw)
+                return session_mounts.with_owner(
+                    ManagedSandboxDeployment.single(_build_sbx_config(raw))
                 )
         return self._original(raw)
 
