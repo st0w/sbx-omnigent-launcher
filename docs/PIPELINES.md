@@ -1854,7 +1854,10 @@ publishes, the runner stands up a **fresh, disposable microVM** on a clean clone
 of exactly that branch, runs `verify.setup` followed by `verify.command`, and
 believes only the exit status. Both run in a copy of the branch on the sandbox's
 own disk, so nothing is built through the mount: a build that writes through
-the mount to the host was several times slower live.
+the mount to the host was several times slower live. A runner given
+`--sbx-service` has the [sbx service](CLOUD.md#the-sbx-service) make the gate's
+VM: the runner sends the clean clone as a tar, and the VM mounts nothing of the
+host's.
 
 ```yaml
 verify:

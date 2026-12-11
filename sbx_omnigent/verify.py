@@ -43,7 +43,7 @@ _NAME_MAX = 56
 #: Extra seconds allowed for the ``sbx exec`` round-trip beyond the
 #: command's own budget, so the in-VM command hits ITS deadline first
 #: and we get its output rather than an opaque outer timeout.
-_EXEC_MARGIN_S = 120.0
+EXEC_MARGIN_S = 120.0
 
 #: How much command output to carry back into a loop-back finding. A
 #: coverage tool's per-file table is the useful part and it is the tail.
@@ -80,6 +80,10 @@ _SETUP_MARKER = '__omni_verify_setup_ok__'
 #: ``cargo clippy`` with its CPUs idle. The gate never uses the build
 #: cache, so the mount gave it nothing.
 LOCAL_WORKDIR = 'omni-verify'
+
+#: Where a branch sent as a tar lands in the gate's sandbox, when no
+#: folder of the host is mounted (see :func:`run_verification`).
+BRANCH_ARCHIVE = '/tmp/omni-branch.tar'
 
 #: ANSI/VT escapes a test runner emits when it thinks it has a terminal.
 #: Stripped because this output is embedded in a pull request, where
@@ -351,25 +355,32 @@ def build_script(setup: str | None, command: str) -> str:
     return '\n'.join(parts) + '\n'
 
 
-def on_own_disk(workspace: str, program: str) -> str:
+def on_own_disk(workspace: str | None, program: str) -> str:
     """
-    Wrap a gate step so it runs in a copy of *workspace* on the sandbox.
+    Wrap a gate step so it runs in a copy of the branch on the sandbox.
 
-    The first step copies the mounted branch to :data:`LOCAL_WORKDIR`;
-    a later step (the demonstration) finds it there and runs in the
-    same copy, against the build the tests step just made. A failed
-    copy stops before the setup marker, so it is reported as the gate's
-    own prologue failing, never as the branch.
+    The first step copies the mounted branch to :data:`LOCAL_WORKDIR`,
+    or unpacks the branch's tar there when none is mounted (see
+    :data:`BRANCH_ARCHIVE`); a later step (the demonstration) finds it
+    there and runs in the same copy, against the build the tests step
+    just made. A failed copy stops before the setup marker, so it is
+    reported as the gate's own prologue failing, never as the branch.
 
-    :param workspace: The branch's path as mounted in the sandbox.
+    :param workspace: The branch's path as mounted in the sandbox, or
+        ``None`` when it arrived as :data:`BRANCH_ARCHIVE`.
     :param program: A step program from :func:`build_script`.
     :returns: The program the sandbox runs.
     """
     local = f'"$HOME"/{LOCAL_WORKDIR}'
+    fill = (
+        f'mkdir {local}\n'
+        f'tar -x --no-same-owner -f {BRANCH_ARCHIVE} -C {local}'
+        if workspace is None
+        else f'cp -a {shlex.quote(workspace)} {local}'
+    )
     return (
         'set -e\n'
-        f'if [ ! -d {local} ]; then '
-        f'cp -a {shlex.quote(workspace)} {local}; fi\n'
+        f'if [ ! -d {local} ]; then\n{fill}\nfi\n'
         f'cd {local}\n'
         + program
     )
@@ -408,7 +419,7 @@ def _manage(
 
 def create_command(
     name: str,
-    workspace: str,
+    workspace: str | None,
     *,
     image: str,
     cpus: int | None = None,
@@ -418,14 +429,16 @@ def create_command(
     The ``sbx create`` argv for a verification sandbox.
 
     :param name: Sandbox name.
-    :param workspace: Host path to mount read-write.
+    :param workspace: Host path to mount read-write, or ``None`` to
+        mount nothing.
     :param image: Template image to boot.
     :param cpus: CPUs, or ``None`` for sbx's default.
     :param memory: Memory limit, or ``None`` for sbx's default.
     :returns: The argv.
     """
+    mount = [] if workspace is None else [workspace]
     argv = [
-        'sbx', 'create', 'shell', workspace,
+        'sbx', 'create', 'shell', *mount,
         '--template', image, *sbx_cli.pull_args(image),
         '--name', name, '--quiet',
     ]
@@ -436,10 +449,40 @@ def create_command(
     return argv
 
 
+def _send_branch(
+    run: Callable[..., subprocess.CompletedProcess[str]],
+    name: str,
+    archive: str,
+) -> None:
+    """
+    Copy the branch's tar into the sandbox, readable by any gate user.
+
+    :param run: Command runner.
+    :param name: The sandbox.
+    :param archive: The tar on the host.
+    :raises VerifyError: If it cannot be copied or opened up.
+    """
+    _manage(
+        run,
+        ['sbx', 'cp', archive, f'{name}:{BRANCH_ARCHIVE}'],
+        timeout_s=sbx_cli.CREATE_TIMEOUT_S,
+        failure=f'could not copy the branch into {name!r}',
+    )
+    # Whatever owner and mode the copy got, the gate user reads it.
+    _manage(
+        run,
+        ['sbx', 'exec', '-u', 'root', name, '--',
+         'chmod', '0644', BRANCH_ARCHIVE],
+        timeout_s=sbx_cli.MANAGE_TIMEOUT_S,
+        failure=f'could not open the branch up in {name!r}',
+    )
+
+
 def run_verification(
     *,
     name: str,
-    workspace: str,
+    workspace: str | None = None,
+    archive: str | None = None,
     script: str,
     demo_script: str | None = None,
     image: str,
@@ -467,6 +510,10 @@ def run_verification(
 
     :param name: Sandbox name (see :func:`sandbox_name`).
     :param workspace: Host path to mount read-write.
+    :param archive: Instead of *workspace*, a tar of the branch on the
+        host, copied into the sandbox, which then mounts nothing of the
+        host's. The sbx service sends a branch this way, so it never
+        reads a folder its caller controls.
     :param script: The gate program (see :func:`build_script`).
     :param demo_script: Optional demonstration run AFTER the gate
         passes, in the SAME sandbox — so what it exercises is the code
@@ -491,8 +538,13 @@ def run_verification(
         gate's own setup, never as the branch.
     :param run: Command runner (injected in tests).
     :returns: The :class:`VerifyOutcome`.
-    :raises VerifyError: If the sandbox could not be created or scoped.
+    :raises VerifyError: If the sandbox could not be created, scoped or
+        given the branch.
+    :raises ValueError: Unless exactly one of *workspace* and *archive*
+        is given.
     """
+    if (workspace is None) == (archive is None):
+        raise ValueError('a gate takes a workspace or an archive')
     _manage(
         run,
         create_command(
@@ -512,6 +564,8 @@ def run_verification(
                 timeout_s=sbx_cli.MANAGE_TIMEOUT_S,
                 failure=f'could not scope egress for {name!r}',
             )
+        if archive is not None:
+            _send_branch(run, name, archive)
         as_user = ['-u', user] if user else []
         ran_as = f', running as {user!r}' if user else ''
 
@@ -522,7 +576,7 @@ def run_verification(
                         'sbx', 'exec', *as_user, name, '--', 'sh', '-c',
                         on_own_disk(workspace, program),
                     ],
-                    timeout=timeout_s + _EXEC_MARGIN_S,
+                    timeout=timeout_s + EXEC_MARGIN_S,
                 )
             except subprocess.TimeoutExpired:
                 # A command that never terminates is the BRANCH's

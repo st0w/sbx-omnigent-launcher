@@ -23,7 +23,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from sbx_omnigent import egress
+from sbx_omnigent import egress, verify
 from sbx_omnigent.sbx_access import names
 from sbx_omnigent.sbx_access.config import Caller
 from sbx_omnigent.sbx_access.protocol import CheckEgress, Reply, Verdict
@@ -50,6 +50,26 @@ class CheckHosts(Protocol):
         """See :func:`egress.check_declared_hosts`."""
 
 
+class Verify(Protocol):
+    """Runs the verify gate: :func:`verify.run_verification`."""
+
+    def __call__(
+        self,
+        *,
+        name: str,
+        archive: str,
+        script: str,
+        demo_script: str | None,
+        image: str,
+        egress: tuple[str, ...],
+        timeout_s: float,
+        cpus: int | None,
+        memory: str | None,
+        user: str | None,
+    ) -> verify.VerifyOutcome:
+        """See :func:`verify.run_verification`."""
+
+
 @dataclass(frozen=True)
 class Vms:
     """
@@ -58,11 +78,17 @@ class Vms:
     :param allowlist: Reads the operator's egress allowlist.
     :param made_for: Charges a VM made for a uid to its claim.
     :param check_hosts: Runs an egress check.
+    :param gate: Runs the verify gate.
+    :param scratch: Where a branch sent for the gate is written, in a
+        private folder of its own; ``None`` for the system's temporary
+        folder.
     """
 
     allowlist: Callable[[], tuple[str, ...]]
     made_for: MadeFor
     check_hosts: CheckHosts = egress.check_declared_hosts
+    gate: Verify = verify.run_verification
+    scratch: str | None = None
 
     @classmethod
     def at(cls, worktree_root: str) -> Vms:
@@ -70,7 +96,8 @@ class Vms:
         The VM work over the server's ``worktree_root``.
 
         :param worktree_root: Where the server publishes its budget and
-            allowlist.
+            allowlist, and keeps its worktrees: a branch sent for the
+            gate is written there, on the disk sized for them.
         :returns: It.
         """
         ledger = Ledger(worktree_root)
@@ -83,6 +110,7 @@ class Vms:
         return cls(
             allowlist=functools.partial(egress.read_policy, worktree_root),
             made_for=made_for,
+            scratch=worktree_root,
         )
 
 

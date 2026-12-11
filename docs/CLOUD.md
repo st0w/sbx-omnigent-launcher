@@ -310,12 +310,19 @@ runs `sbx` itself, as before.
   runner's, so one project cannot keep another waiting.
 - Every request and refusal is logged with the caller's user, and with
   the sandbox a request makes.
+- It runs the [verify gate](PIPELINES.md#verification--the-one-check-the-orchestrator-makes-itself).
+  The runner packs the gate's clean clone as a tar, with its own
+  access to its own files, and sends it after the request, at most
+  4 GiB. The service writes it to a private folder under the worktree
+  root and copies it into the gate's VM, which mounts nothing of the
+  host's. The service never reads a folder the runner controls and
+  never unpacks the tar itself: only the VM does. A step's whole
+  output comes back cut to its last 256 KiB.
 - So far it answers whether sbx responds, which sandboxes sbx lists,
-  the [declared egress](PIPELINES.md#declared-egress) check, and
-  image builds. The verify gate, reads from a runner's agent VMs and
-  the disk check still run sbx in the runner; they move to the
-  service next. Until then a runner given `--sbx-service` refuses a
-  pipeline with `verify:`.
+  the [declared egress](PIPELINES.md#declared-egress) check, image
+  builds and the verify gate. Reads from a runner's agent VMs and the
+  disk check still run sbx in the runner; they move to the service
+  next.
 
 ## Reaching the UI without exposing it
 

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import threading
 from collections.abc import Iterator, Sequence
 
-from sbx_omnigent import egress, image
+from sbx_omnigent import egress, image, verify
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.image_spec import ImageSpec, tag_for
 from sbx_omnigent.sbx_access.access import DirectAccess
@@ -39,6 +40,18 @@ class FakeVms:
         ] = []
         self.open = 0
         self.charged_while_checking: list[int] = []
+        #: Each gate's keyword arguments, ``archive`` replaced by the
+        #: bytes it held and ``beside`` by what its folder held.
+        self.gates: list[dict[str, object]] = []
+        self.charged_while_gating: list[int] = []
+        self.gate_error: verify.VerifyError | None = None
+        self.outcome = verify.VerifyOutcome(
+            ok=True, exit_code=0, output='all green',
+            steps=(verify.StepOutcome(
+                label='tests', command='(service side)', exit_code=0,
+                output='all green', full_output='all green\n',
+            ),),
+        )
 
     def allowlist(self) -> tuple[str, ...]:
         if self.policy_error is not None:
@@ -76,11 +89,26 @@ class FakeVms:
             for host in hosts
         )
 
-    def vms(self) -> Vms:
+    def gate(self, **kw: object) -> verify.VerifyOutcome:
+        archive = str(kw.pop('archive'))
+        with open(archive, 'rb') as handle:
+            kw['archive'] = handle.read()
+        kw['beside'] = sorted(os.listdir(os.path.dirname(archive)))
+        kw['mode'] = os.stat(archive).st_mode & 0o777
+        kw['path'] = archive
+        self.gates.append(kw)
+        self.charged_while_gating.append(self.open)
+        if self.gate_error is not None:
+            raise self.gate_error
+        return self.outcome
+
+    def vms(self, scratch: str | None = None) -> Vms:
         return Vms(
             allowlist=self.allowlist,
             made_for=self.made_for,
             check_hosts=self.check_hosts,
+            gate=self.gate,
+            scratch=scratch,
         )
 
 

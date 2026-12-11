@@ -5,6 +5,7 @@ Run: python -m unittest tests.test_runner_gate
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import tempfile
 import threading
@@ -98,6 +99,7 @@ class _GateTest(unittest.TestCase):
     def gate(
         self, cfg: PipelineConfig | None = None, *,
         max_rounds: int = 3, egress: tuple[str, ...] | None = None,
+        access: object = None,
     ) -> VerifyGate:
         cfg = cfg or self.config()
         ctx = RunContext(
@@ -109,6 +111,7 @@ class _GateTest(unittest.TestCase):
             stage_by_id={s.id: s for s in _iter_stages(cfg.stages)},
             lock=threading.RLock(),
             max_rounds=max_rounds,
+            vm_budget=mock.Mock(name='ledger') if access else None,
         )
 
         def redrive(stage_id, findings, *, message=None, **_kw):
@@ -119,6 +122,7 @@ class _GateTest(unittest.TestCase):
             egress=egress,
             redrive_writer=redrive,
             rerun_stage=lambda stage: self.rerun.append(stage.id),
+            access=access,
         )
 
     def run_gate(self, outcomes, winner='build', **kw):
@@ -247,6 +251,54 @@ class TestTheFixerIsShownTheGap(_GateTest):
         ):
             gate.check('build', cfg.stages)
         self.assertIn('apt-get install cargo', self.redriven[0][1])
+
+
+class TestThroughTheAccess(_GateTest):
+    """A runner given an access makes the gate's VM through it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.access = mock.Mock(name='access')
+        self.access.box_name.return_value = 'verify-alpha-demo-r1-x-1a2b3c'
+        self.access.run_gate.return_value = _PASSED
+        self.access.room.return_value = contextlib.nullcontext()
+
+    def check(self) -> verify.VerifyOutcome | None:
+        gate = self.gate(access=self.access)
+        with mock.patch.object(verify, 'run_verification') as here:
+            result = gate.check('build', gate.ctx.config.stages)
+        here.assert_not_called()
+        return result
+
+    def test_it_runs_there(self) -> None:
+        self.assertIs(self.check(), _PASSED)
+        run = self.access.run_gate.call_args.kwargs
+        self.assertEqual(
+            (run['name'], run['workspace'], run['job'].image),
+            ('verify-alpha-demo-r1-x-1a2b3c', '/w/build-verify',
+             DEFAULT_HOST_IMAGE),
+        )
+
+    def test_it_names_the_vm_there(self) -> None:
+        self.check()
+        self.access.box_name.assert_called_once_with(
+            'verify', 'demo', 'r1', 'build-verify'
+        )
+
+    def test_it_sets_room_aside_there(self) -> None:
+        self.check()
+        room = self.access.room.call_args
+        self.assertEqual(
+            (room.args[1], room.kwargs['memory']),
+            ('verify-alpha-demo-r1-x-1a2b3c', None),
+        )
+
+    def test_a_project_it_cannot_learn_fails_the_run(self) -> None:
+        self.access.box_name.side_effect = click.ClickException('no service')
+        with self.assertRaises(PipelineRunError) as caught:
+            self.check()
+        self.assertIn('no service', str(caught.exception))
+        self.access.run_gate.assert_not_called()
 
 
 class TestWhatIsRechecked(_GateTest):
