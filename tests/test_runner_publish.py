@@ -279,11 +279,27 @@ class TestASinglePass(_PublishTest):
             'build', plan='# the plan', module=None,
         )
         (call,) = self.wt.published
-        self.assertEqual(call['title'], '[pipeline] mods')
         self.assertIn('the shared project brief', call['body'])
         self.assertNotIn('remote_branch', call)
         self.assertEqual(publisher.published, [result])
         self.assertEqual(self.saves, 1)
+
+    def test_its_title_is_the_plans_title(self) -> None:
+        self.publisher().publish_run(
+            'build', plan='# Retry failed uploads\n\n## Files\n',
+            module=None,
+        )
+        (call,) = self.wt.published
+        self.assertEqual(
+            call['title'], '[pipeline] mods: Retry failed uploads',
+        )
+
+    def test_without_a_plan_its_title_is_the_tasks(self) -> None:
+        self.publisher().publish_run('build', plan=None, module=None)
+        (call,) = self.wt.published
+        self.assertEqual(
+            call['title'], '[pipeline] mods: the shared project brief',
+        )
 
     def test_with_a_plan_the_plan_and_session_are_committed(self) -> None:
         self.publisher().publish_run(
