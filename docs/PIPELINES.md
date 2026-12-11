@@ -372,6 +372,14 @@ Stage keys:
 
 Or a mapping to publish a specific node's branch: `publish: { mode: pr, branch: pick }`.
 
+**Pull request titles.** A campaign module's request is titled
+`[pipeline] <name> — <id>: <module title>`. A single pass's is
+`[pipeline] <name>: <title>`, where the title is the heading the plan of record
+opens with: a `# <title>` line that is the plan's first line, which the stock
+`planner` template asks for. With no such line, or no planner, it is the first
+line of `task:`, and with neither it is `[pipeline] <name>`. A planner template
+of your own should open its plan the same way.
+
 **Reviewing a campaign's pull requests.** Every module's request targets
 `base_branch`, so you never choose what to merge into, and merging one with its
 branch deleted never affects another.

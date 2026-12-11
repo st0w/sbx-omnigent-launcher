@@ -24,6 +24,7 @@ from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import _COMMIT_RE, ChunkSpan
 from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.render.pr_body import render_pr_body, short_title
+from sbx_omnigent.runner.render.pr_title import run_title
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.security_records import SecurityRecords
 from sbx_omnigent.runner.stage_kinds import is_planner
@@ -260,7 +261,9 @@ class Publisher:
             self.ctx.run_id,
             branch_node,
             self._publish_repo,
-            title=f'[pipeline] {self.ctx.config.name}',
+            title=run_title(
+                self.ctx.config.name, plan=plan, task=self.ctx.config.task,
+            ),
             body=self.pr_body(
                 branch_node,
                 plan_artifact_path(self.ctx.config),
