@@ -155,7 +155,7 @@ def load(
         raise ConfigError(f'{path}: {_problem(exc)}') from exc
     callers = _callers(config.runners, path, uid_of)
     for caller in callers.values():
-        if _within(config.worktree_root, caller.run_root):
+        if within(config.worktree_root, caller.run_root):
             raise ConfigError(
                 f'{path}: the run root of {caller.project!r} holds the '
                 f'worktree root, where the server publishes what every '
@@ -281,7 +281,7 @@ def _refuse_clash(new: Caller, old: Caller, path: str) -> None:
                 f'{path}: projects {one.project!r} and {two.project!r} '
                 f'would be confused in the names of their VMs'
             )
-    if _within(new.run_root, old.run_root) or _within(
+    if within(new.run_root, old.run_root) or within(
         old.run_root, new.run_root
     ):
         raise ConfigError(
@@ -290,7 +290,7 @@ def _refuse_clash(new: Caller, old: Caller, path: str) -> None:
         )
 
 
-def _within(path: str, root: str) -> bool:
+def within(path: str, root: str) -> bool:
     """:returns: Whether *path* is *root* or lies below it."""
     return path == root or path.startswith(root.rstrip('/') + '/')
 

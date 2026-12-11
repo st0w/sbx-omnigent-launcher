@@ -59,9 +59,7 @@ class HarnessRecord:
         sandbox = sandbox_for(self.ctx.sessions, session)
         if sandbox is None:
             return
-        self.note(
-            session, read_versions(sandbox)
-        )
+        self.note(session, self.ctx.vm_reads.versions(sandbox))
 
     def note(
         self, session: str, versions: dict[str, str]
@@ -168,21 +166,6 @@ class HarnessRecord:
                 f'misbehaves, compare against docs/HARNESS-VERSIONS.md.'
             )
         return warnings
-
-
-def read_versions(sandbox: str) -> dict[str, str]:
-    """
-    Read *sandbox*'s harness CLI versions; never raises.
-
-    :param sandbox: The microVM name.
-    :returns: ``{cli: version}``, empty when nothing could be read.
-    """
-    # read_versions never raises by contract. Guarded anyway: the
-    # record is for later comparison, and must never fail a run.
-    try:
-        return harness_versions.read_versions(sandbox)
-    except Exception:
-        return {}
 
 
 def _recorded_version(entry: dict[str, object], cli: str) -> str | None:

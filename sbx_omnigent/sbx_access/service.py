@@ -26,6 +26,7 @@ from sbx_omnigent.sbx_access.protocol import (
     BuildImage,
     CheckEgress,
     ProtocolError,
+    ReadVm,
     Reply,
     read_request,
     write_reply,
@@ -213,9 +214,11 @@ def _answer(
 
 
 def _what(request: AnyRequest) -> str:
-    """:returns: The call, and the sandbox it makes, if any."""
+    """:returns: The call, and the sandbox it makes or reads, if any."""
     if isinstance(request, CheckEgress | BuildImage | RunGate):
         return f'{request.call} {request.sandbox}'
+    if isinstance(request, ReadVm):
+        return f'{request.call} {request.what} {request.sandbox}'
     return request.call
 
 

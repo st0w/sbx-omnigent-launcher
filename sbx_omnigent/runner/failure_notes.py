@@ -86,9 +86,7 @@ class FailureNotes:
             if sandbox is None:
                 return ''
             try:
-                phrase = guest_log.auth_failure(
-                    guest_log.read_runner_log(sandbox)
-                )
+                phrase = self.ctx.vm_reads.auth_failure(sandbox)
             except Exception:
                 return ''
             if phrase is None:
