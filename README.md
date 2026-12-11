@@ -120,8 +120,11 @@ through the runner's `--sbx-service` option. The service is described
 in [docs/CLOUD.md](docs/CLOUD.md#the-sbx-service). It is still being
 built. Every piece of a runner's sbx work now goes through it,
 including the disk check, and the service's user runs agy's token
-harvester. Runs do not yet live under a root of each project's own,
-and the host setup and a guide for this way of running will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
+harvester. Each project's runs, repo mirrors and records can live in
+a run root of its own: the runner's `--run-root` names it, and the
+server's `sbx.run_roots` limits that account's sessions to it (see
+[docs/PIPELINES.md](docs/PIPELINES.md) for the flag). The host setup
+and a guide for this way of running will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
 If you run as one user, skip all of this: nothing changes for you.
 
 ## Quickstart
