@@ -16,7 +16,7 @@ from dataclasses import replace
 
 import click
 
-from sbx_omnigent import agy, background, claude, codex, pane, readback
+from sbx_omnigent import agy, background, claude, codex, readback
 from sbx_omnigent.launch_args import launch_args_for
 from sbx_omnigent.runner import vm_room
 from sbx_omnigent.runner.captures import TurnCapture
@@ -395,10 +395,10 @@ class SessionDriver:
         sandbox = sandbox_for(self.ctx.sessions, session)
         if sandbox is None:
             return
-        # capture_pane never raises by contract. Guarded anyway: this
+        # The read never raises by contract. Guarded anyway: this
         # read-back only warns, and must never be what fails a run.
         try:
-            text = pane.capture_pane(sandbox) or ''
+            text = self.ctx.vm_reads.pane(sandbox) or ''
         except Exception:
             return
         mode = None

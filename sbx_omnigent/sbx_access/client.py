@@ -11,6 +11,8 @@ aside for it (see :meth:`Ledger.claim_vm`). The service names a
 pipeline image itself, so the tag this runner records for its VMs is
 the service's. The verify gate's branch is packed here and sent after
 the request, so the service never reads a folder of this runner's.
+Reads of this runner's agent VMs are made by the service too, with
+scripts it holds.
 """
 
 from __future__ import annotations
@@ -59,6 +61,8 @@ from sbx_omnigent.sbx_access.recipes import (
     recipe_of,
     tag_of,
 )
+from sbx_omnigent.sbx_access.vm_read_client import ServiceReads
+from sbx_omnigent.sbx_access.vm_reads import VmReads
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.listing import Listing
 from sbx_omnigent.vm_budget.record import BudgetError
@@ -78,6 +82,7 @@ class ServiceAccess:
     def __init__(self, path: str) -> None:
         self._path = path
         self._project: str | None = None
+        self._reads = ServiceReads(self._call)
 
     def probe(self) -> None:
         """
@@ -286,6 +291,14 @@ class ServiceAccess:
         if not reply.ok or reply.gate is None:
             raise verify.VerifyError(f'the sbx service: {reply.error}')
         return outcome_of(reply.gate, job)
+
+    def vm_reads(self) -> VmReads:
+        """
+        :returns: Reads of this runner's agent VMs, made by the
+            service, which reads a VM only when it mounts a folder
+            under this runner's run root.
+        """
+        return self._reads
 
     def _image_call(self, request: AnyRequest, timeout_s: float) -> Reply:
         """

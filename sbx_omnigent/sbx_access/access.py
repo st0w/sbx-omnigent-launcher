@@ -21,6 +21,7 @@ from sbx_omnigent.pipeline.image_spec import ImageSpec, tag_for
 from sbx_omnigent.sbx_access import names
 from sbx_omnigent.sbx_access.client import ServiceAccess
 from sbx_omnigent.sbx_access.recipes import ImageStatus
+from sbx_omnigent.sbx_access.vm_reads import LocalReads, VmReads
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.vm_budget.listing import Listing, local_listing
 
@@ -64,6 +65,9 @@ class SbxAccess(Protocol):
         self, *, name: str, workspace: str, job: GateJob
     ) -> verify.VerifyOutcome:
         """Run the verify gate on the branch in *workspace*."""
+
+    def vm_reads(self) -> VmReads:
+        """How this runner reads its agents' VMs."""
 
 
 class DirectAccess:
@@ -191,7 +195,6 @@ class DirectAccess:
         )
         return tag
 
-
     def run_gate(
         self, *, name: str, workspace: str, job: GateJob
     ) -> verify.VerifyOutcome:
@@ -205,6 +208,12 @@ class DirectAccess:
         :raises VerifyError: If the gate cannot run.
         """
         return run_here(name, workspace, job)
+
+    def vm_reads(self) -> VmReads:
+        """
+        :returns: Reads made with this process's own sbx.
+        """
+        return LocalReads()
 
 
 def _tag(pipeline: str, spec: ImageSpec) -> str:

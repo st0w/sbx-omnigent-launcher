@@ -113,6 +113,7 @@ from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
 from sbx_omnigent.sbx_access.access import SbxAccess
+from sbx_omnigent.sbx_access.vm_reads import LocalReads
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
 )
@@ -235,6 +236,9 @@ class PipelineRunner:
             vm_budget=vm_budget,
             free_idle_vms=lambda: self._idle.free(),
             image=self._image,
+            vm_reads=(
+                access.vm_reads() if access is not None else LocalReads()
+            ),
         )
         self._book = ReviewBook(
             self._ctx, progress=self._progress, save_state=self._save_state

@@ -179,6 +179,26 @@ class BuildImage(BaseModel):
     recipe: Recipe
 
 
+class ReadVm(BaseModel):
+    """
+    Read one of the caller's agent VMs, with a script the service holds.
+
+    Agent VMs are the server's, named by it, so the name says nothing
+    about whose a VM is: the service reads one only when it mounts a
+    folder under the caller's run root.
+
+    :param sandbox: The VM's name.
+    :param what: The read: its TUI pane, its harness CLI versions, or
+        the authentication failure its runner log shows.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    call: Literal['read-vm']
+    sandbox: StrictStr = Field(pattern=SANDBOX)
+    what: Literal['pane', 'versions', 'auth-failure']
+
+
 #: Every request the service answers.
 AnyRequest = (
     Probe
@@ -188,6 +208,7 @@ AnyRequest = (
     | ImageState
     | BuildImage
     | RunGate
+    | ReadVm
 )
 
 Request = Annotated[AnyRequest, Field(discriminator='call')]
@@ -223,6 +244,9 @@ class Reply(BaseModel):
     :param tag: The template a pipeline's image is built as.
     :param built: Whether that template exists.
     :param gate: What a verify gate's steps did.
+    :param text: What a read of a VM found, when it found something:
+        its pane, or the authentication failure its log shows.
+    :param versions: The harness CLI versions a read of a VM found.
     """
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -235,6 +259,8 @@ class Reply(BaseModel):
     tag: StrictStr | None = None
     built: StrictBool | None = None
     gate: GateResult | None = None
+    text: StrictStr | None = None
+    versions: dict[StrictStr, StrictStr] | None = None
 
 
 def read_request(line: bytes) -> AnyRequest:

@@ -318,11 +318,24 @@ runs `sbx` itself, as before.
   host's. The service never reads a folder the runner controls and
   never unpacks the tar itself: only the VM does. A step's whole
   output comes back cut to its last 256 KiB.
+- It reads a runner's agent VMs for it: the TUI pane, the harness CLI
+  versions, and whether the guest's runner log shows an
+  authentication failure. Each is a script the service holds. The
+  server makes and names agent VMs, so a VM is the runner's only when
+  `sbx ls --json` lists a folder it mounts under the runner's run
+  root. The server resolves links before it mounts a worktree, so a
+  link in a run root counts as where it leads. Only the matched
+  phrase of the runner log is sent back (such as `401 unauthorized`),
+  never a line of it: a line can carry a token. A runner whose reads
+  are refused says why once, and runs on without them.
+- A run root must be where that runner's runs live, written as its
+  real path, with no link in it: until runs move to a root of each
+  project's own, that is `<worktree_root>/runs/<pipeline>`, the
+  folder a pipeline's runs live in.
 - So far it answers whether sbx responds, which sandboxes sbx lists,
   the [declared egress](PIPELINES.md#declared-egress) check, image
-  builds and the verify gate. Reads from a runner's agent VMs and the
-  disk check still run sbx in the runner; they move to the service
-  next.
+  builds, the verify gate and reads of agent VMs. The disk check
+  still runs in the runner; it moves to the service next.
 
 ## Reaching the UI without exposing it
 

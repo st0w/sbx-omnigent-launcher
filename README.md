@@ -119,9 +119,9 @@ Such a runner gets no access to sbx: it asks the sbx service
 through the runner's `--sbx-service` option. The service is described
 in [docs/CLOUD.md](docs/CLOUD.md#the-sbx-service). It is still being
 built: so far the check that sbx responds, the listing of sandboxes,
-the declared-egress check, image builds and the verify gate go through
-it. Reads from agent VMs and the disk check do not yet, so a runner of
-its own user cannot yet complete a run. The host setup and a guide for
+the declared-egress check, image builds, the verify gate and reads
+from agent VMs go through it. The disk check does not yet, so a runner
+of its own user cannot yet complete a run. The host setup and a guide for
 this way of running will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
 If you run as one user, skip all of this: nothing changes for you.
 

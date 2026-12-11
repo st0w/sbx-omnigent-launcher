@@ -13,7 +13,7 @@ import click
 
 from sbx_omnigent import harness_versions, pane
 from sbx_omnigent.runner.context import RunContext
-from sbx_omnigent.runner.harness_record import HarnessRecord, read_versions
+from sbx_omnigent.runner.harness_record import HarnessRecord
 from sbx_omnigent.runner.render.sessions import render_turn_capture
 from sbx_omnigent.runner.sandboxes import sandbox_for
 from sbx_omnigent.runner.session_registry import SessionRegistry
@@ -135,13 +135,13 @@ class TurnCapture:
             return None
         # Read before the pane, and kept even when there is no pane: a
         # failed turn is the one whose versions matter most (#17).
-        versions = read_versions(sandbox)
+        versions = self.ctx.vm_reads.versions(sandbox)
         self._harness.note(session, versions)
-        # capture_pane never raises by contract. Guarded anyway: this
+        # The read never raises by contract. Guarded anyway: this
         # runs while a turn is already failing, and a regression in the
         # diagnostic must not replace the failure it was diagnosing.
         try:
-            text = pane.capture_pane(sandbox)
+            text = self.ctx.vm_reads.pane(sandbox)
         except Exception:
             return None
         if not text:

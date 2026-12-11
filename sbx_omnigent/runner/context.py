@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sbx_omnigent.pipeline.model import PipelineConfig, PipelineStage
 from sbx_omnigent.runner.records.results import NodeResult
+from sbx_omnigent.sbx_access.vm_reads import LocalReads, VmReads
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.vm_budget.ledger import Ledger
 from sbx_omnigent.worktrees import WorktreeManager
@@ -39,6 +40,8 @@ class RunContext:
         :mod:`sbx_omnigent.runner.vm_room`.
     :param image: The pipeline image the run's VMs boot, or ``None``
         when the pipeline has none.
+    :param vm_reads: How the run reads its agents' VMs: with its own
+        sbx, or through the sbx service.
     """
 
     config: PipelineConfig
@@ -52,3 +55,4 @@ class RunContext:
     vm_budget: Ledger | None = None
     free_idle_vms: Callable[[], list[str]] | None = None
     image: str | None = None
+    vm_reads: VmReads = field(default_factory=LocalReads)

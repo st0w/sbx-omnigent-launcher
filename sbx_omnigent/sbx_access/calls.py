@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import click
 
 from sbx_omnigent import sbx_cli
+from sbx_omnigent.sbx_access.agent_vms import AgentVms, read_vm
 from sbx_omnigent.sbx_access.config import Caller
 from sbx_omnigent.sbx_access.gate_protocol import RunGate
 from sbx_omnigent.sbx_access.gates import run_gate
@@ -19,6 +20,7 @@ from sbx_omnigent.sbx_access.protocol import (
     ImageState,
     ListSandboxes,
     Probe,
+    ReadVm,
     Reply,
 )
 from sbx_omnigent.sbx_access.uploads import Upload
@@ -36,12 +38,14 @@ class Sbx:
     :param probe: Refuses unless sbx answers.
     :param listed: The sandboxes sbx lists.
     :param images: Builds pipeline images for callers.
+    :param agent_vms: Reads callers' agent VMs.
     """
 
     vms: Vms
     probe: Callable[[], None] = sbx_cli.require_responsive
     listed: Callable[[], frozenset[str]] = listed_sandboxes
     images: Images = field(default_factory=Images)
+    agent_vms: AgentVms = field(default_factory=AgentVms)
 
 
 def answer(
@@ -72,6 +76,8 @@ def answer(
         return build_image(request, caller, sbx.vms, sbx.images)
     if isinstance(request, RunGate):
         return run_gate(request, upload, caller, sbx.vms)
+    if isinstance(request, ReadVm):
+        return read_vm(request, caller, sbx.agent_vms)
     return Reply(ok=True, project=caller.project)
 
 
