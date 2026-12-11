@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from sbx_omnigent.sbx_access.gate_protocol import GateResult, RunGate
+from sbx_omnigent.sbx_access.host_protocol import AgyState, AskHost, DiskState
 from sbx_omnigent.sbx_access.patterns import IMAGE, MAX_CPUS, MEMORY, SANDBOX
 
 #: The longest request line the service reads.
@@ -209,6 +210,7 @@ AnyRequest = (
     | BuildImage
     | RunGate
     | ReadVm
+    | AskHost
 )
 
 Request = Annotated[AnyRequest, Field(discriminator='call')]
@@ -247,6 +249,8 @@ class Reply(BaseModel):
     :param text: What a read of a VM found, when it found something:
         its pane, or the authentication failure its log shows.
     :param versions: The harness CLI versions a read of a VM found.
+    :param disk: The disk sbx keeps its VM images on.
+    :param agy: agy's token harvester.
     """
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -261,6 +265,8 @@ class Reply(BaseModel):
     gate: GateResult | None = None
     text: StrictStr | None = None
     versions: dict[StrictStr, StrictStr] | None = None
+    disk: DiskState | None = None
+    agy: AgyState | None = None
 
 
 def read_request(line: bytes) -> AnyRequest:

@@ -28,6 +28,7 @@ import click
 from click.testing import CliRunner, Result
 
 from sbx_omnigent import (
+    agy,
     background,
     codex,
     egress,
@@ -7846,7 +7847,7 @@ class TestCtrlCStopsTheRunNow(_Base):
                     cli, '_drive', side_effect=KeyboardInterrupt
                 ), \
                 mock.patch.object(
-                    R.agy, 'stop_harvester',
+                    agy, 'stop_harvester',
                     side_effect=lambda _h: order.append('harvester'),
                 ), \
                 mock.patch.object(
@@ -8600,7 +8601,7 @@ class TestAgyPreflight(_Base):
         """A stamp file *age_s* old, or an absent one for ``None``."""
         path = self.root / 'agy-harvest.json'
         if age_s is not None:
-            R.agy.record_harvest('f', path=path, now=1000.0 - age_s)
+            agy.record_harvest('f', path=path, now=1000.0 - age_s)
         return path
 
     def test_missing_stamp_refuses_with_actionable_message(self) -> None:
@@ -8614,7 +8615,7 @@ class TestAgyPreflight(_Base):
 
     def test_stale_stamp_refuses(self) -> None:
         cfg = self._cfg(_LINEAR)
-        stale = R.agy.MAX_SWAP_AGE_S + 60
+        stale = agy.MAX_SWAP_AGE_S + 60
         with self.assertRaises(click.ClickException):
             preflight_agy(cfg, stamp_path=self._stamp(stale), now=1000.0)
 
@@ -8626,7 +8627,7 @@ class TestAgyPreflight(_Base):
         # Exactly at the bound is still fresh — a healthy harvester
         # refreshing on cadence must never trip the guard.
         cfg = self._cfg(_LINEAR)
-        at = R.agy.MAX_SWAP_AGE_S
+        at = agy.MAX_SWAP_AGE_S
         preflight_agy(cfg, stamp_path=self._stamp(at), now=1000.0)
 
     def test_no_agy_agents_is_a_noop(self) -> None:
@@ -8643,7 +8644,7 @@ class TestAgyPreflight(_Base):
         cfg_path = self.root / 'pipeline.yaml'
         cfg_path.write_text(_LINEAR, encoding='utf-8')
         missing = self.root / 'no-such-stamp.json'
-        with mock.patch.object(R.agy, 'HARVEST_STAMP', missing), \
+        with mock.patch.object(agy, 'HARVEST_STAMP', missing), \
                 mock.patch.object(cli, 'preflight_sbx'), \
                 mock.patch.object(cli, 'preflight_disk'), \
                 mock.patch.object(server_client, 'UrllibTransport') as net:
@@ -8666,7 +8667,7 @@ class TestAgyPreflight(_Base):
         cfg_path = self.root / 'pipeline.yaml'
         cfg_path.write_text(_LINEAR, encoding='utf-8')
         missing = self.root / 'no-such-stamp.json'
-        with mock.patch.object(R.agy, 'HARVEST_STAMP', missing), \
+        with mock.patch.object(agy, 'HARVEST_STAMP', missing), \
                 mock.patch.object(cli, 'preflight_sbx'), \
                 mock.patch.object(cli, 'preflight_disk'), \
                 mock.patch.object(server_client, 'SwarmSessionClient') as sc:
@@ -9221,7 +9222,7 @@ class TestAgyAutoHarvest(_Base):
     def _stamp(self, age_s: float | None):
         path = self.root / 'agy-harvest.json'
         if age_s is not None:
-            R.agy.record_harvest('f', path=path, now=1000.0 - age_s)
+            agy.record_harvest('f', path=path, now=1000.0 - age_s)
         return path
 
     def _ensure(self, cfg_text: str, age_s, *, fresh=True, **kw):
@@ -9252,7 +9253,7 @@ class TestAgyAutoHarvest(_Base):
     def test_fresh_secret_and_a_running_harvester_starts_nothing(self):
         # That loop already owns refreshing; a second would race on the
         # trusted box's token file.
-        held = R.agy.acquire_harvest_lock(self.lock)
+        held = agy.acquire_harvest_lock(self.lock)
         self.addCleanup(held.close)
         self.assertIsNone(self._ensure(_LINEAR, 60.0))
         self.assertEqual(self.spawned, [])
@@ -9283,7 +9284,7 @@ class TestAgyAutoHarvest(_Base):
 
     def test_never_competes_with_a_running_harvester(self) -> None:
         # Lock held elsewhere: wait for THAT loop, never start a rival.
-        held = R.agy.acquire_harvest_lock(self.lock)
+        held = agy.acquire_harvest_lock(self.lock)
         self.addCleanup(held.close)
         self.assertIsNone(self._ensure(_LINEAR, 99999.0))
         self.assertEqual(self.spawned, [])
@@ -9301,7 +9302,7 @@ class TestAgyAutoHarvest(_Base):
         self.assertEqual(self.spawned, [])
 
     def test_stop_harvester_is_a_noop_for_none(self) -> None:
-        R.agy.stop_harvester(None)  # the "we started nothing" path
+        agy.stop_harvester(None)  # the "we started nothing" path
 
     def test_cli_stops_the_harvester_it_started(self) -> None:
         # The child must not outlive the run that started it.
@@ -9372,7 +9373,7 @@ class TestAgySwapGuard(_Base):
         result, _sc, _wt = self._run(
             _LINEAR,
             dict(_LINEAR_REPLIES),
-            swap_age_s=lambda: R.agy.MAX_SWAP_AGE_S,
+            swap_age_s=lambda: agy.MAX_SWAP_AGE_S,
         )
         self.assertEqual(result.status, 'completed')
 
@@ -10111,11 +10112,9 @@ class TestDiskMetricsAreOptIn(_Base):
         """Switch the recorder on; yields its (sample, append) mocks."""
         records = [{'x': 1}]
         with (
-            mock.patch.object(
-                R.disk_metrics, 'enabled', return_value=True
-            ),
-            mock.patch.object(
-                R.orphans, 'layer_bytes', return_value=layers
+            mock.patch.object(R.disk_metrics, 'enabled', return_value=True),
+            mock.patch(
+                'sbx_omnigent.orphans.layer_bytes', return_value=layers
             ),
             mock.patch.object(
                 R.disk_metrics, 'sample',

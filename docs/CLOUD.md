@@ -332,10 +332,23 @@ runs `sbx` itself, as before.
   real path, with no link in it: until runs move to a root of each
   project's own, that is `<worktree_root>/runs/<pipeline>`, the
   folder a pipeline's runs live in.
-- So far it answers whether sbx responds, which sandboxes sbx lists,
-  the [declared egress](PIPELINES.md#declared-egress) check, image
-  builds, the verify gate and reads of agent VMs. The disk check
-  still runs in the runner; it moves to the service next.
+- It tells a runner about the host sbx runs on, in numbers only: the
+  free space where sbx keeps its VM images (under the service user's
+  home, not the runner's), how many images sbx holds and their size,
+  and whether agy's token harvester runs and how fresh its token is.
+  The disk check and the disk metrics measure there, and a disk
+  refusal names leaked VM images as it does for a runner that runs
+  sbx.
+- The service's user runs the
+  [agy harvester](../README.md#antigravity-token-harvester-omni-sbx-agy).
+  A runner through the service never starts one, since it has no sbx:
+  an agy pipeline is refused when none runs as the service's user,
+  waits up to three minutes for a refresh that is due, and checks the
+  token's age before each agy turn as before.
+  `--skip-agy-check` still skips the check.
+- Every piece of sbx work a runner does now goes through it. What
+  remains for a runner of its own user is a run root of each
+  project's own and the host setup.
 
 ## Reaching the UI without exposing it
 

@@ -35,11 +35,10 @@ from __future__ import annotations
 import functools
 import threading
 from collections.abc import Callable, Sequence
-from pathlib import Path
 
 import click
 
-from sbx_omnigent import agy, disk_metrics, orphans, run_image
+from sbx_omnigent import disk_metrics, run_image
 from sbx_omnigent.pipeline.image_spec import image_tag
 from sbx_omnigent.pipeline.model import (
     PipelineConfig,
@@ -113,6 +112,7 @@ from sbx_omnigent.runner.triage import FindingTriage
 from sbx_omnigent.runner.writer_policy import WriterPolicy
 from sbx_omnigent.runner.writer_turns import WriterTurns
 from sbx_omnigent.sbx_access.access import SbxAccess
+from sbx_omnigent.sbx_access.host_facts import LocalHost
 from sbx_omnigent.sbx_access.vm_reads import LocalReads
 from sbx_omnigent.swarm_session import (
     SwarmSessionClient,
@@ -148,7 +148,7 @@ class PipelineRunner:
         left. See :meth:`_load_state`.
     :param swap_age_s: Returns the agy swap secret's age in seconds (or
         ``None`` when unknown), checked before every agy turn. Defaults
-        to :func:`agy.harvest_age_s`; injected in tests.
+        to the harvest's age as *access* reads it; injected in tests.
     :param status: The run's status record. Defaults to one kept in
         memory only, which a runner built outside the command uses.
     :param vm_budget: The host's VM budget, or ``None`` for none.
@@ -207,6 +207,9 @@ class PipelineRunner:
         #: service, whose plugins it carries. Built outside ``main()``,
         #: the runner names it from the file itself.
         self._image = image if image is not None else image_tag(config)
+        #: The host sbx runs on, as this runner reads it: its disk for
+        #: the metrics, and agy's harvest before each agy turn.
+        self._host = access.host() if access is not None else LocalHost()
         self._nodes: dict[str, NodeResult] = {}
         #: Set on Ctrl-C. Only the main thread sees the interrupt; the
         #: workers of a parallel stage read this before booting a VM or
@@ -268,7 +271,7 @@ class PipelineRunner:
             notes=self._notes,
             agent_ids=agent_ids,
             turn_timeout=turn_timeout,
-            swap_age_s=swap_age_s or agy.harvest_age_s,
+            swap_age_s=swap_age_s or self._host.harvest_age_s,
             interrupted=self._interrupted,
             save_state=self._save_state,
         )
@@ -752,8 +755,8 @@ class PipelineRunner:
                     node: result.kind
                     for node, result in self._nodes.items()
                 },
-                store_layers=orphans.layer_bytes(),
-                free_path=Path.home(),
+                store_layers=self._host.store_layers(),
+                free=self._host.free_bytes,
             )
             written = disk_metrics.append(
                 self._wt.metrics_path(self._run_id), records

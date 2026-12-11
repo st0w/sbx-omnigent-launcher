@@ -31,6 +31,7 @@ from sbx_omnigent.runner.preflight.sandbox import (
     ensure_pipeline_image,
     preflight_sbx,
 )
+from sbx_omnigent.runner.preflight.served_agy import require_served_agy
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
     reclaim_for_resume,
@@ -156,7 +157,8 @@ EXIT_INTERRUPTED = 130
     is_flag=True,
     help='Do not start an agy token harvester for this run; refuse '
     'instead when the swap secret is stale (use when a harvester '
-    'already runs elsewhere).',
+    'already runs elsewhere). Through --sbx-service none is ever '
+    "started: the service's user runs it.",
 )
 @click.option('--keep', is_flag=True, help='Leave VMs + worktrees.')
 @click.option(
@@ -316,6 +318,7 @@ def main(
         reservations=disk_room,
         run=run_id or config.name,
         check=not skip_disk_check,
+        host=access.host(),
     )
     # Before ANY VM is provisioned: a Codex pipeline on a dead token
     # would otherwise fail every turn, minutes and several microVMs in.
@@ -334,9 +337,13 @@ def main(
         # An agy pipeline needs a live harvester or every agy turn dies
         # unauthenticated. Start one (and stop it at the end) rather
         # than making the human remember a second background command.
-        harvester = ensure_agy_harvester(
-            config, auto=not no_auto_harvest
-        )
+        # Through the sbx service, the service's user runs it.
+        if sbx_service:
+            require_served_agy(config, access.host())
+        else:
+            harvester = ensure_agy_harvester(
+                config, auto=not no_auto_harvest
+            )
     try:
         _drive(
             config,

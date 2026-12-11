@@ -38,21 +38,12 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
 
-
-class DiskUsage(Protocol):
-    """What :func:`shutil.disk_usage` returns, as far as this reads."""
-
-    @property
-    def free(self) -> int:
-        """Free bytes on the filesystem."""
-        ...
+from sbx_omnigent.vm_budget.record import BudgetError
 
 #: Set to any non-empty value to record. See the module docstring for
 #: why this is not on by default.
@@ -138,11 +129,10 @@ def sample(
     chunk: str | None = None,
     kinds: dict[str, str] | None = None,
     store_layers: tuple[int, int] | None = None,
-    free_path: str | Path | None = None,
+    free: Callable[[], int] | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     now: float | None = None,
     measure: Callable[..., int | None] = dir_bytes,
-    usage: Callable[[str | Path], DiskUsage] = shutil.disk_usage,
 ) -> list[dict]:
     """
     One measurement of everything a run is holding right now.
@@ -157,12 +147,11 @@ def sample(
     :param store_layers: ``(count, bytes)`` from
         :func:`sbx_omnigent.orphans.layer_bytes`, the guest-disk side of
         the model that ``per_vm_gb`` estimates.
-    :param free_path: Filesystem to read free space from; ``None`` skips
-        it.
+    :param free: Reads the bytes free where sbx keeps its VM images;
+        ``None`` skips it. One that cannot is skipped too.
     :param timeout_s: Per-directory budget.
     :param now: Clock override (injected in tests).
     :param measure: Directory measurer (injected in tests).
-    :param usage: ``shutil.disk_usage``-alike (injected in tests).
     :returns: The records, oldest-relevant first. Never raises.
     """
     stamp = time.time() if now is None else now
@@ -183,13 +172,10 @@ def sample(
         out.append(
             {**base, 'what': 'sbx-store', 'layers': count, 'bytes': total}
         )
-    if free_path is not None:
+    if free is not None:
         try:
-            out.append(
-                {**base, 'what': 'host-free',
-                 'bytes': usage(free_path).free}
-            )
-        except OSError:
+            out.append({**base, 'what': 'host-free', 'bytes': free()})
+        except (OSError, BudgetError):
             pass
     return out
 
