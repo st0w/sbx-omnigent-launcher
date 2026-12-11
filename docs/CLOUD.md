@@ -350,6 +350,40 @@ runs `sbx` itself, as before.
   remains for a runner of its own user is a run root of each
   project's own and the host setup.
 
+## Which folders a session may mount
+
+Optional, like the service. A pipeline session asks the server to
+mount a worktree by its path, and with one user the server checks
+only that it lies under `sandbox.sbx.worktree_root`. With a runner per
+project, that would let one project's runner have a VM mount another
+project's worktree, so the server ties each mount to the session's
+owner. Map each runner's Omnigent account to its project's run root:
+
+```yaml
+sandbox:
+  sbx:
+    worktree_root: /path/to/worktrees
+    run_roots:
+      pipeline-example: /path/to/worktrees/runs/example
+```
+
+- A session of an account listed there mounts only a folder under its
+  own run root, which may lie outside `worktree_root`.
+- Any other session mounts only under `worktree_root`, outside every
+  run root.
+- Links are resolved before the check, so a link in a run root counts
+  as where it leads, and a run root itself is never mounted.
+- The server learns a session's owner through Omnigent's per-user
+  credential hook for sandbox launchers. Omnigent replaces that hook's
+  resolvers when a connection provider that acts as its user (such as
+  Databricks) is configured. The server then cannot learn the owner,
+  and while `run_roots` is set every mount is refused rather than
+  allowed.
+- The sbx service's config names each runner's run root too (by OS
+  user); give a project the same folder in both. Until runs move to a
+  folder of each project's own, that is
+  `<worktree_root>/runs/<pipeline>`.
+
 ## Reaching the UI without exposing it
 
 The human approves plans and answers the planner in the Omnigent UI, so you

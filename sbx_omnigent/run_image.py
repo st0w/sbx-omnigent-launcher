@@ -70,7 +70,8 @@ def for_session(worktree: str, default: str) -> str:
     The image a session boots, from its run's record.
 
     :param worktree: The session's worktree, resolved and already
-        checked to be under ``sbx.worktree_root``.
+        checked against the session's mount rule (see
+        :mod:`sbx_omnigent.session_mounts`).
     :param default: The server's configured image.
     :returns: The run's pipeline image, or *default* when the worktree
         is not a run's node or its run records none.
