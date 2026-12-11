@@ -13,6 +13,7 @@ from click.testing import CliRunner, Result
 from sbx_omnigent.runner import cli
 from sbx_omnigent.sbx_access.access import DirectAccess
 from sbx_omnigent.sbx_access.client import ServiceAccess
+from sbx_omnigent.sbx_access.host_facts import LocalHost
 
 #: The tag the image's builder named it.
 _TAG = 'localhost/omni-sbx-app:0123456789abcdef'
@@ -29,6 +30,7 @@ class _Starting(unittest.TestCase):
         self.config.write_text('name: app\n')
         self.image: object = None
         self.verify: object = None
+        self.skip_agy = True
 
     def start(self, *args: str, env: dict[str, str] | None = None) -> Result:
         loaded = mock.Mock(name='config')
@@ -49,6 +51,8 @@ class _Starting(unittest.TestCase):
             'install_agents': mock.Mock(return_value={}),
             '_drive': mock.Mock(),
             'agy': mock.Mock(),
+            'ensure_agy_harvester': mock.Mock(return_value=None),
+            'require_served_agy': mock.Mock(),
         }
         with contextlib.ExitStack() as stack:
             self.patched = {
@@ -59,7 +63,8 @@ class _Starting(unittest.TestCase):
                 '-c', str(self.config),
                 '--canonical-root', str(self.tmp),
                 '--worktree-root', str(self.tmp),
-                '--skip-disk-check', '--skip-agy-check', *args,
+                '--skip-disk-check',
+                *(['--skip-agy-check'] if self.skip_agy else []), *args,
             ], env=env)
 
     def access(self) -> object:
@@ -131,6 +136,36 @@ class TestTheGate(_Starting):
         self.patched['read_operator_egress'].assert_called_once()
         drive = self.patched['_drive'].call_args
         self.assertIsInstance(drive.kwargs['access'], DirectAccess)
+
+
+
+class TestTheHost(_Starting):
+    def test_the_disk_is_measured_where_the_service_keeps_vms(self) -> None:
+        result = self.start('--sbx-service', '/run/sbx.sock')
+        self.assertEqual(result.exit_code, 0, result.output)
+        host = self.patched['preflight_disk'].call_args.kwargs['host']
+        self.assertIs(host, self.access().host())
+
+    def test_without_the_service_this_user_measures(self) -> None:
+        result = self.start(env={'OMNI_SBX_SERVICE': ''})
+        self.assertEqual(result.exit_code, 0, result.output)
+        host = self.patched['preflight_disk'].call_args.kwargs['host']
+        self.assertIsInstance(host, LocalHost)
+
+    def test_through_the_service_no_harvester_is_started(self) -> None:
+        self.skip_agy = False
+        result = self.start('--sbx-service', '/run/sbx.sock')
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.patched['ensure_agy_harvester'].assert_not_called()
+        served = self.patched['require_served_agy']
+        self.assertIs(served.call_args.args[1], self.access().host())
+
+    def test_without_the_service_it_starts_one_as_before(self) -> None:
+        self.skip_agy = False
+        result = self.start(env={'OMNI_SBX_SERVICE': ''})
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.patched['ensure_agy_harvester'].assert_called_once()
+        self.patched['require_served_agy'].assert_not_called()
 
 
 if __name__ == '__main__':

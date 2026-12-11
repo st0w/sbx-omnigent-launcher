@@ -12,6 +12,9 @@ from sbx_omnigent.sbx_access.agent_vms import AgentVms, read_vm
 from sbx_omnigent.sbx_access.config import Caller
 from sbx_omnigent.sbx_access.gate_protocol import RunGate
 from sbx_omnigent.sbx_access.gates import run_gate
+from sbx_omnigent.sbx_access.host_facts import HostFacts, LocalHost
+from sbx_omnigent.sbx_access.host_protocol import AskHost
+from sbx_omnigent.sbx_access.host_service import answer_host
 from sbx_omnigent.sbx_access.images import Images, build_image, image_state
 from sbx_omnigent.sbx_access.protocol import (
     AnyRequest,
@@ -39,6 +42,7 @@ class Sbx:
     :param listed: The sandboxes sbx lists.
     :param images: Builds pipeline images for callers.
     :param agent_vms: Reads callers' agent VMs.
+    :param host: Reads the facts about sbx's host callers ask for.
     """
 
     vms: Vms
@@ -46,6 +50,7 @@ class Sbx:
     listed: Callable[[], frozenset[str]] = listed_sandboxes
     images: Images = field(default_factory=Images)
     agent_vms: AgentVms = field(default_factory=AgentVms)
+    host: HostFacts = field(default_factory=LocalHost)
 
 
 def answer(
@@ -78,6 +83,8 @@ def answer(
         return run_gate(request, upload, caller, sbx.vms)
     if isinstance(request, ReadVm):
         return read_vm(request, caller, sbx.agent_vms)
+    if isinstance(request, AskHost):
+        return answer_host(request, sbx.host)
     return Reply(ok=True, project=caller.project)
 
 

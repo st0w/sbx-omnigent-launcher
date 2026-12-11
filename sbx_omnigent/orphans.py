@@ -155,7 +155,19 @@ def orphan_advice(
     count, total = layer_bytes(root)
     if not count:
         return None
-    live = live_sandboxes(run)
+    return leak_advice(count, total, live_sandboxes(run))
+
+
+def leak_advice(count: int, total: int, live: int | None) -> str | None:
+    """
+    One sentence naming leaked guest disks, from what was counted.
+
+    :param count: Guest disk images in the store.
+    :param total: Bytes they allocate.
+    :param live: Sandboxes sbx lists, or ``None`` when unknown, which
+        must never read as zero.
+    :returns: The advice, or ``None`` when no image is in excess.
+    """
     if live is None or count <= live:
         return None
     gb = 1_000_000_000

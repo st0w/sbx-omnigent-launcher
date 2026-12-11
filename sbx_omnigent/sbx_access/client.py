@@ -12,7 +12,8 @@ pipeline image itself, so the tag this runner records for its VMs is
 the service's. The verify gate's branch is packed here and sent after
 the request, so the service never reads a folder of this runner's.
 Reads of this runner's agent VMs are made by the service too, with
-scripts it holds.
+scripts it holds, and so are reads of the host sbx runs on: its disk,
+and agy's token harvester.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from sbx_omnigent.sbx_access.branch import (
     outcome_of,
     pack,
 )
+from sbx_omnigent.sbx_access.host_client import ServiceHost
 from sbx_omnigent.sbx_access.peer import peer_of
 from sbx_omnigent.sbx_access.protocol import (
     MAX_HOSTS,
@@ -83,6 +85,7 @@ class ServiceAccess:
         self._path = path
         self._project: str | None = None
         self._reads = ServiceReads(self._call)
+        self._host = ServiceHost(self._call, self.listing)
 
     def probe(self) -> None:
         """
@@ -299,6 +302,14 @@ class ServiceAccess:
             under this runner's run root.
         """
         return self._reads
+
+    def host(self) -> ServiceHost:
+        """
+        :returns: The facts about the service's host: its disk where
+            sbx keeps VM images, and agy's token harvester, which the
+            service's user runs and this runner never starts.
+        """
+        return self._host
 
     def _image_call(self, request: AnyRequest, timeout_s: float) -> Reply:
         """

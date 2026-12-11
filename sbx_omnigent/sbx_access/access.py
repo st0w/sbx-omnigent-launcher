@@ -20,6 +20,7 @@ from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.image_spec import ImageSpec, tag_for
 from sbx_omnigent.sbx_access import names
 from sbx_omnigent.sbx_access.client import ServiceAccess
+from sbx_omnigent.sbx_access.host_facts import HostFacts, LocalHost
 from sbx_omnigent.sbx_access.recipes import ImageStatus
 from sbx_omnigent.sbx_access.vm_reads import LocalReads, VmReads
 from sbx_omnigent.vm_budget.ledger import Ledger
@@ -68,6 +69,9 @@ class SbxAccess(Protocol):
 
     def vm_reads(self) -> VmReads:
         """How this runner reads its agents' VMs."""
+
+    def host(self) -> HostFacts:
+        """How this runner reads the host sbx runs on."""
 
 
 class DirectAccess:
@@ -214,6 +218,12 @@ class DirectAccess:
         :returns: Reads made with this process's own sbx.
         """
         return LocalReads()
+
+    def host(self) -> HostFacts:
+        """
+        :returns: The host's facts, read by this process's user.
+        """
+        return LocalHost()
 
 
 def _tag(pipeline: str, spec: ImageSpec) -> str:

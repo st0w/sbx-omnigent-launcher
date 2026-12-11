@@ -118,11 +118,10 @@ Such a runner gets no access to sbx: it asks the sbx service
 (`omni-sbx-service`, running as the server's user) to do its sbx work,
 through the runner's `--sbx-service` option. The service is described
 in [docs/CLOUD.md](docs/CLOUD.md#the-sbx-service). It is still being
-built: so far the check that sbx responds, the listing of sandboxes,
-the declared-egress check, image builds, the verify gate and reads
-from agent VMs go through it. The disk check does not yet, so a runner
-of its own user cannot yet complete a run. The host setup and a guide for
-this way of running will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
+built. Every piece of a runner's sbx work now goes through it,
+including the disk check, and the service's user runs agy's token
+harvester. Runs do not yet live under a root of each project's own,
+and the host setup and a guide for this way of running will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
 If you run as one user, skip all of this: nothing changes for you.
 
 ## Quickstart
@@ -557,7 +556,9 @@ A server with `agy_enabled: true` starts a harvester when it starts and stops it
 when it exits; its first message says so, with the harvester's pid and log. If
 the token hasn't been refreshed within three minutes, the server prints a warning
 naming the log and how to sign in again. A pipeline run also starts one if none
-is running (for a runner without such a server), waits for the first refresh,
+is running (for a runner without such a server; a runner reaching sbx through
+the [sbx service](docs/CLOUD.md#the-sbx-service) never does, and is refused
+instead), waits for the first refresh,
 and stops it when the run ends (`--no-auto-harvest` opts out). Run one by hand
 only to test a cycle, or with extra `--host` values (start it before the server,
 which then uses it):

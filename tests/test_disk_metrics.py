@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from sbx_omnigent import disk_metrics as dm
+from sbx_omnigent.vm_budget.record import BudgetError
 
 
 class _Proc:
@@ -132,16 +133,27 @@ class TestSample(unittest.TestCase):
         self.assertEqual(store[0]['bytes'], 30_000_000_000)
 
     def test_host_free_space_is_recorded_for_comparison(self) -> None:
-        class _U:
-            free = 288_000_000_000
-
         with tempfile.TemporaryDirectory() as tmp:
             got = dm.sample(
-                run_id='r1', event='e', run_dir=tmp, free_path='/',
-                usage=lambda _p: _U(), now=1.0,
+                run_id='r1', event='e', run_dir=tmp,
+                free=lambda: 288_000_000_000, now=1.0,
             )
         free = [r for r in got if r['what'] == 'host-free']
         self.assertEqual(free[0]['bytes'], 288_000_000_000)
+
+    def test_free_space_that_cannot_be_read_is_left_out(self) -> None:
+        for error in (OSError('gone'), BudgetError('no service')):
+            def free(error: Exception = error) -> int:
+                raise error
+
+            with self.subTest(error=error), \
+                    tempfile.TemporaryDirectory() as tmp:
+                got = dm.sample(
+                    run_id='r1', event='e', run_dir=tmp, free=free, now=1.0,
+                )
+                self.assertEqual(
+                    [r for r in got if r['what'] == 'host-free'], []
+                )
 
     def test_a_node_that_cannot_be_measured_is_omitted_not_zeroed(self):
         # A zero would read as "this tree costs nothing", which is a

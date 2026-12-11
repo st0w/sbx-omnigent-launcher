@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from sbx_omnigent.sbx_access.calls import Sbx, answer
 from sbx_omnigent.sbx_access.config import Caller
 from sbx_omnigent.sbx_access.gate_protocol import RunGate
+from sbx_omnigent.sbx_access.host_protocol import AskHost
 from sbx_omnigent.sbx_access.peer import peer_of
 from sbx_omnigent.sbx_access.protocol import (
     MAX_REQUEST,
@@ -219,6 +220,8 @@ def _what(request: AnyRequest) -> str:
         return f'{request.call} {request.sandbox}'
     if isinstance(request, ReadVm):
         return f'{request.call} {request.what} {request.sandbox}'
+    if isinstance(request, AskHost):
+        return f'{request.call} {request.what}'
     return request.call
 
 

@@ -19,6 +19,7 @@ import click
 from sbx_omnigent import orphans
 from sbx_omnigent.pipeline.model import PipelineConfig, _iter_stages
 from sbx_omnigent.runner.stage_kinds import stage_kind, writer_is_terminal
+from sbx_omnigent.sbx_access.host_facts import HostFacts
 from sbx_omnigent.vm_budget.disk import (
     DiskReservations,
     DiskShort,
@@ -224,6 +225,7 @@ def preflight_disk(
     reservations: DiskReservations | None = None,
     run: str | None = None,
     check: bool = True,
+    host: HostFacts | None = None,
 ) -> None:
     """
     Refuse to start a run the host has no disk to finish.
@@ -259,6 +261,9 @@ def preflight_disk(
     :param check: Whether to refuse a run that does not fit. False
         (``--skip-disk-check``) still reserves, so runs started later
         count this one.
+    :param host: The host sbx runs on, whose disk is measured where sbx
+        keeps its VM images, and asked about leaked ones; ``None``
+        measures *path* and asks this user's sbx.
     :raises click.ClickException: If free space, less what other runs
         set aside, is below the estimate, or the reservation cannot be
         made.
@@ -273,12 +278,17 @@ def preflight_disk(
     )
 
     def measure() -> int:
+        if host is not None:
+            return host.free_bytes()
         return usage(path or Path.home()).free
+
+    def leaked() -> str | None:
+        return host.leaked() if host is not None else orphans.orphan_advice()
 
     if reservations is None:
         free = measure() if check else None
         if free is not None and free < need.headroom + need.size:
-            raise _refusal(need, free, ())
+            raise _refusal(need, free, (), leaked())
         return
     try:
         reservations.reserve(
@@ -289,7 +299,7 @@ def preflight_disk(
             headroom=need.headroom,
         )
     except DiskShort as short:
-        raise _refusal(need, short.free, short.others) from None
+        raise _refusal(need, short.free, short.others, leaked()) from None
     except (BudgetError, OSError) as exc:
         raise click.ClickException(
             f'cannot set disk aside for this run: {exc}'
@@ -297,7 +307,10 @@ def preflight_disk(
 
 
 def _refusal(
-    need: DiskNeed, free: int, others: tuple[Reservation, ...]
+    need: DiskNeed,
+    free: int,
+    others: tuple[Reservation, ...],
+    leaked: str | None,
 ) -> click.ClickException:
     """
     The refusal of a run the host has no disk for, with the numbers.
@@ -305,6 +318,10 @@ def _refusal(
     :param need: The run's estimate.
     :param free: Bytes free.
     :param others: Other live runs' reservations.
+    :param leaked: A sentence naming leaked VM images, or ``None``.
+        They are invisible to every reclaim the launcher can do and to
+        ``sbx ls`` itself, so a refusal that omits them sends someone
+        hunting the wrong things.
     :returns: The refusal.
     """
     needed = need.headroom + need.size
@@ -329,10 +346,6 @@ def _refusal(
         if need.passes > 1
         else 'Free some space, '
     )
-    # Name the leaked guest disks if there are any. They are invisible
-    # to every reclaim the launcher can do and to `sbx ls` itself, so a
-    # refusal that omits them sends someone hunting the wrong things.
-    leaked = orphans.orphan_advice()
     return click.ClickException(
         f'not enough free disk to run this pipeline: {free / _GB:.1f} GB '
         f'free{taken}, about {needed / _GB:.1f} GB needed{held}: '
