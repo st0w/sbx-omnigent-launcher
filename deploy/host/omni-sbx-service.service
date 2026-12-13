@@ -1,0 +1,44 @@
+# The sbx service: does a runner's sbx work as the server's user, so a
+# runner of its own user needs no sbx and no kvm (see "The sbx service"
+# in docs/CLOUD.md). Started by omni-sbx-service.socket, which passes it
+# the listening socket.
+#
+# Install the launcher into the server's venv first, and link its
+# console script where this unit expects it:
+#
+#   ln -s /path/to/venv/bin/omni-sbx-service /usr/local/bin/omni-sbx-service
+#
+# Its config names each runner's user, project and run root, and the
+# server's worktree root. It must be owned by root, in a folder owned by
+# root, and writable by no one else, or the service refuses to start. It
+# is read once: restart the service after changing it.
+[Unit]
+Description=sbx service for runners of their own users
+Requires=omni-sbx-service.socket
+After=omni-sbx-service.socket
+
+[Service]
+Type=simple
+User=omni
+Group=omni
+ExecStart=/usr/local/bin/omni-sbx-service --config /etc/omni-sbx/service.yaml
+Restart=on-failure
+RestartSec=10s
+UMask=0027
+
+# The service runs sbx, which keeps its VMs under this user's home, and
+# writes only there and in the server's worktree root. These narrow the
+# rest.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -124,7 +124,11 @@ harvester. Each project's runs, repo mirrors and records can live in
 a run root of its own: the runner's `--run-root` names it, and the
 server's `sbx.run_roots` limits that account's sessions to it (see
 [docs/PIPELINES.md](docs/PIPELINES.md) for the flag). The host setup
-and a guide for this way of running will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
+for a project's runner (its user, run root, budget folder and the sbx
+service's units) is in `deploy/host/`, with the steps in
+[docs/CLOUD.md](docs/CLOUD.md#a-runner-per-project). A guide to both
+ways of running, and the setup for a project's interactive agents,
+will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
 If you run as one user, skip all of this: nothing changes for you.
 
 ## Quickstart

@@ -41,7 +41,8 @@ jobs:
       # Pinned in pyproject under [tool.ruff]; line-length 79 and the rule
       # selection both come from there, so local and CI cannot disagree.
       # Every pre-commit hook on every file: ruff at the version the
-      # config pins, and the file-length limit with its baseline.
+      # config pins, the file-length limit with its baseline,
+      # shellcheck, and systemd's check of the units under deploy/.
       #
       # The baseline ratchet compares code-shape-baseline.toml with
       # HEAD^1: on a pull request, the merge commit's first parent, the

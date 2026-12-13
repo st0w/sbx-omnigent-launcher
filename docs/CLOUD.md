@@ -328,10 +328,10 @@ runs `sbx` itself, as before.
   phrase of the runner log is sent back (such as `401 unauthorized`),
   never a line of it: a line can carry a token. A runner whose reads
   are refused says why once, and runs on without them.
-- A run root must be where that runner's runs live, written as its
-  real path, with no link in it: until runs move to a root of each
-  project's own, that is `<worktree_root>/runs/<pipeline>`, the
-  folder a pipeline's runs live in.
+- A run root must be the folder the runner's `--run-root` names,
+  written as its real path, with no link in it. For a runner without
+  `--run-root`, it is `<worktree_root>/runs/<pipeline>`, the folder
+  its pipeline's runs live in.
 - It tells a runner about the host sbx runs on, in numbers only: the
   free space where sbx keeps its VM images (under the service user's
   home, not the runner's), how many images sbx holds and their size,
@@ -346,9 +346,9 @@ runs `sbx` itself, as before.
   waits up to three minutes for a refresh that is due, and checks the
   token's age before each agy turn as before.
   `--skip-agy-check` still skips the check.
-- Every piece of sbx work a runner does now goes through it. What
-  remains for a runner of its own user is a run root of each
-  project's own and the host setup.
+- Every piece of sbx work a runner does goes through it. Its systemd
+  units are in `deploy/host/`; see
+  [A runner per project](#a-runner-per-project) for setting it up.
 
 ## Which folders a session may mount
 
@@ -391,6 +391,102 @@ sandbox:
   worktrees in it, since the VMs it runs write there: grant that with
   a group holding only the runner's user and the server's, or with an
   access-control list naming the server's user.
+
+## A runner per project
+
+Optional: the setup for a host where each project's runner runs as an
+OS user of its own (see "One user or a user per project" in the
+README). Everything here runs as root.
+
+**Once per host: the sbx service.**
+
+1. Install the launcher into the server's venv, and check that
+   `/path/to/venv/bin/omni-sbx-service` exists: an editable install
+   made before the service existed needs installing again. Link it
+   where the unit expects it:
+
+   ```bash
+   ln -s /path/to/venv/bin/omni-sbx-service /usr/local/bin/omni-sbx-service
+   ```
+
+2. Copy `deploy/host/omni-sbx-service.socket` and
+   `deploy/host/omni-sbx-service.service` to `/etc/systemd/system/`.
+   They assume the server runs as `omni`: if not, change `SocketUser=`,
+   `User=` and `Group=` with `systemctl edit`.
+3. Write the service's config, `/etc/omni-sbx/service.yaml`, owned by
+   root in a folder owned by root, with no runners yet:
+
+   ```yaml
+   worktree_root: /path/to/worktrees
+   runners: []
+   ```
+
+**Once per project.**
+
+1. Make the folder the run roots go in, owned by root and writable by
+   no one else, unless you keep them under the worktree root. Then run
+   `deploy/host/setup-runner.sh`:
+
+   ```bash
+   install -d -m 0755 /path/to/runs
+   deploy/host/setup-runner.sh example /path/to/runs/example /path/to/worktrees omni
+   ```
+
+   It makes the user `run-example`, its run root (read and write for
+   the server's user too, whose VMs write the worktrees there), its
+   subfolder of the [VM budget](#the-host-wide-vm-budget), and a
+   folder for its Omnigent login. It adds the runner and the server's
+   user to the group `omni-runners`, which reads the budget and may
+   connect to the service's socket. It refuses a project name the
+   service would refuse, a path written through a link, a run root
+   that holds the worktree root, a folder above the run root that
+   others could change, and a runner in `kvm`, `sudo` or the server's
+   group. It is safe to run again.
+2. Do what it prints, in order:
+   - add the runner to the service's config (`user`, `project`,
+     `run_root`) and the runner's account to the server's
+     `sandbox.sbx.run_roots`;
+   - restart the server, and start or restart the service
+     (`systemctl enable --now omni-sbx-service.socket`; `systemctl
+     restart omni-sbx-service` once it runs): the server's user has
+     joined `omni-runners`, which a running process does not see;
+   - invite the account `pipeline-example` in the web UI (admin off),
+     register it, and sign it in as the runner, with the login folder
+     as `HOME` (see "Servers with accounts" in
+     [PIPELINES.md](PIPELINES.md#servers-with-accounts)).
+3. Give `run-example` read access to what only this project's runner
+   needs: the project's checkout (its pipeline's `repo:`), its publish
+   token, and an environment file for `scripts/run-runner.sh`, owned
+   by root, in the runner's group, mode 0640:
+
+   ```bash
+   OMNI_SBX_SERVICE=/run/omni-sbx/service.sock
+   OMNI_SBX_RUN_ROOT=/path/to/runs/example
+   OMNI_WORKTREE_ROOT=/path/to/worktrees
+   OMNI_LOGIN_HOME=/var/lib/run-example/omnigent-login
+   ```
+
+   with the other settings the script's header lists. Leave
+   `OMNI_CANONICAL_ROOT` out: the mirrors then go in
+   `/path/to/runs/example/canonical`.
+
+**Checks that prove each boundary**, as the runner's user
+(`runuser -u run-example -- <command>`):
+
+- It cannot use KVM, so it cannot boot a VM itself: `test -r
+  /dev/kvm` and `test -w /dev/kvm` both fail.
+- It cannot list the worktree root (`ls /path/to/worktrees` is
+  refused) or write in it, and it cannot remove another user's VM
+  budget records.
+- It cannot read another project's run root, and another project's
+  runner cannot read its.
+- A user outside `omni-runners` cannot connect to
+  `/run/omni-sbx/service.sock`, and a member the service's config does
+  not name is refused (the service logs it).
+- A run started through `scripts/run-runner.sh` with the environment
+  file completes. Its session VMs mount worktrees under its run root
+  (the server logs each `sbx mount`), and the files the VMs write
+  there can be changed by the runner.
 
 ## Reaching the UI without exposing it
 

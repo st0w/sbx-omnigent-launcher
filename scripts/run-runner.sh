@@ -22,9 +22,13 @@
 #   OMNI_LAUNCHER_PY   Python interpreter of the sbx-omnigent-launcher venv.
 #   OMNI_SERVER        http:// or https:// URL of the Omnigent server.
 #   OMNI_CANONICAL_ROOT
-#                      Root of the canonical mirrors.
-#   OMNI_WORKTREE_ROOT Root of the run worktrees. Must equal
-#                      sandbox.sbx.worktree_root in the server's config.yaml.
+#                      Root of the canonical mirrors. Optional with
+#                      OMNI_SBX_RUN_ROOT, which keeps them inside the run
+#                      root; required without it.
+#   OMNI_WORKTREE_ROOT Must equal sandbox.sbx.worktree_root in the
+#                      server's config.yaml. Runs go in its
+#                      runs/<pipeline> folder unless OMNI_SBX_RUN_ROOT is
+#                      set.
 #   PUBLISH_TOKEN_CMD  Command printing ONLY a GitHub token with push access
 #                      to the publish repo, on stdout. It is read by the
 #                      runner on the HOST and passed to git/gh through the
@@ -49,6 +53,9 @@
 #   OMNI_SBX_SERVICE   The sbx service's socket, for a runner that does not
 #                      run as the server's user (see "The sbx service" in
 #                      docs/CLOUD.md). Unset, the runner runs sbx itself.
+#   OMNI_SBX_RUN_ROOT  For a runner per project: the project's own folder,
+#                      which holds its runs, mirrors and records (see
+#                      "A runner per project" in docs/CLOUD.md).
 #
 #   OMNI_SBX_DISK_METRICS=1
 #                      Record what each module costs on disk (every node
@@ -56,7 +63,7 @@
 #                      boundary) into
 #                      <canonical-root>/_metrics/<pipeline>/<run>.jsonl.
 #
-# OMNI_PIPELINE, OMNI_LAUNCHER_PY, OMNI_LOGIN_HOME and the two roots must
+# OMNI_PIPELINE, OMNI_LAUNCHER_PY, OMNI_LOGIN_HOME and the roots must
 # be ABSOLUTE paths, so nothing depends on the directory the script is
 # started from. Keep the variables in one file the runner's OS user reads,
 # such as an EnvironmentFile for a systemd unit, so every run sees the same
@@ -138,7 +145,6 @@ set -eu
 : "${OMNI_PUBLISH_REPO:?set OMNI_PUBLISH_REPO to the https://github.com/ URL of the publish repo}"
 : "${OMNI_LAUNCHER_PY:?set OMNI_LAUNCHER_PY to the launcher venv python}"
 : "${OMNI_SERVER:?set OMNI_SERVER to the Omnigent server URL}"
-: "${OMNI_CANONICAL_ROOT:?set OMNI_CANONICAL_ROOT to the canonical mirror root}"
 : "${OMNI_WORKTREE_ROOT:?set OMNI_WORKTREE_ROOT to the worktree root}"
 : "${PUBLISH_TOKEN_CMD:?set PUBLISH_TOKEN_CMD to a command printing a push token}"
 
@@ -155,8 +161,15 @@ require_absolute() {
 }
 require_absolute OMNI_PIPELINE "$OMNI_PIPELINE"
 require_absolute OMNI_LAUNCHER_PY "$OMNI_LAUNCHER_PY"
-require_absolute OMNI_CANONICAL_ROOT "$OMNI_CANONICAL_ROOT"
 require_absolute OMNI_WORKTREE_ROOT "$OMNI_WORKTREE_ROOT"
+
+# A run root holds the mirrors unless OMNI_CANONICAL_ROOT names a folder
+# inside it, so only without one is OMNI_CANONICAL_ROOT required.
+if [ -n "${OMNI_SBX_RUN_ROOT:-}" ]; then
+  require_absolute OMNI_SBX_RUN_ROOT "$OMNI_SBX_RUN_ROOT"
+elif [ -z "${OMNI_CANONICAL_ROOT:-}" ]; then
+  die 'set OMNI_CANONICAL_ROOT to the canonical mirror root, or OMNI_SBX_RUN_ROOT to a run root of the project'"'"'s own'
+fi
 
 case $OMNI_SERVER in
   http://* | https://*) ;;
@@ -244,10 +257,19 @@ if [ -n "${OMNI_LOGIN_HOME:-}" ]; then
   set -- --login-home "$OMNI_LOGIN_HOME" "$@"
 fi
 
+# A run root of the project's own, and the mirrors wherever they are set
+# to go: inside the run root when OMNI_CANONICAL_ROOT is unset.
+if [ -n "${OMNI_SBX_RUN_ROOT:-}" ]; then
+  set -- --run-root "$OMNI_SBX_RUN_ROOT" "$@"
+fi
+if [ -n "${OMNI_CANONICAL_ROOT:-}" ]; then
+  require_absolute OMNI_CANONICAL_ROOT "$OMNI_CANONICAL_ROOT"
+  set -- --canonical-root "$OMNI_CANONICAL_ROOT" "$@"
+fi
+
 exec "$OMNI_LAUNCHER_PY" -m sbx_omnigent.runner \
   -c "$OMNI_PIPELINE" \
   --server "$OMNI_SERVER" \
-  --canonical-root "$OMNI_CANONICAL_ROOT" \
   --worktree-root "$OMNI_WORKTREE_ROOT" \
   --publish-repo "$OMNI_PUBLISH_REPO" \
   --publish-token-command "$PUBLISH_TOKEN_CMD" \

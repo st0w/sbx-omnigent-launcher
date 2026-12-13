@@ -54,7 +54,7 @@ codesign -f -s "$IDENT" -i com.example.token "$DEST"
 chmod 0700 "$DEST"
 
 echo "installed: $DEST"
-ls -l "$DEST" | sed 's/^/  /'
+find "$DEST" -maxdepth 0 -ls | sed 's/^/  /'
 echo
 echo "designated requirement now recorded by any keychain grant:"
 codesign -d -r- "$DEST" 2>&1 | sed -n 's/^designated => /  /p'
