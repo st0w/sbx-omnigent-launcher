@@ -63,7 +63,9 @@ def runs_root(
     state: see
     :func:`~sbx_omnigent.runner.resume.refuse_other_pipeline`.
 
-    :param worktree_root: The server's ``sbx.worktree_root``.
+    :param worktree_root: The server's ``sbx.worktree_root``, or the
+        project's run root when the runner has one (see
+        :mod:`sbx_omnigent.runner.run_root`).
     :param pipeline_name: The pipeline's name.
     :param run_id: The run id.
     :param resume: Whether the run is being resumed.

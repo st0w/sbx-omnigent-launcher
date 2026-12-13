@@ -364,7 +364,7 @@ sandbox:
   sbx:
     worktree_root: /path/to/worktrees
     run_roots:
-      pipeline-example: /path/to/worktrees/runs/example
+      pipeline-example: /path/to/runs/example
 ```
 
 - A session of an account listed there mounts only a folder under its
@@ -379,10 +379,18 @@ sandbox:
   Databricks) is configured. The server then cannot learn the owner,
   and while `run_roots` is set every mount is refused rather than
   allowed.
-- The sbx service's config names each runner's run root too (by OS
-  user); give a project the same folder in both. Until runs move to a
-  folder of each project's own, that is
-  `<worktree_root>/runs/<pipeline>`.
+- The runner keeps the project's runs, mirrors and records in the
+  folder its `--run-root` names (see the flag in
+  [PIPELINES.md](PIPELINES.md)), and the sbx service's config names
+  that runner's run root too (by OS user). Give a project the same
+  folder in all three places. A runner without `--run-root` keeps its
+  runs in `<worktree_root>/runs/<pipeline>`, so that is the folder to
+  name for it.
+- The runner refuses a run root that is not its own user's, or that
+  any other user may write. The server's user must still write the
+  worktrees in it, since the VMs it runs write there: grant that with
+  a group holding only the runner's user and the server's, or with an
+  access-control list naming the server's user.
 
 ## Reaching the UI without exposing it
 

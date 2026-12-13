@@ -2213,8 +2213,9 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | Flag | Meaning |
 | --- | --- |
 | `-c, --config` | Path to the `pipeline.yaml` (required). |
-| `--canonical-root` | Host dir for the canonical repo mirrors (required; `OMNI_SBX_CANONICAL_ROOT`). |
-| `--worktree-root` | Host dir for per-run worktrees (required; must equal `sbx.worktree_root`; `OMNI_SBX_WORKTREE_ROOT`). |
+| `--canonical-root` | Host dir for the canonical repo mirrors, kept bundles and disk records (required unless `--run-root` is set; `OMNI_SBX_CANONICAL_ROOT`). |
+| `--worktree-root` | Must equal the server's `sbx.worktree_root` (required; `OMNI_SBX_WORKTREE_ROOT`). Runs go in its `runs/<pipeline>` folder unless `--run-root` is set. |
+| `--run-root` | Only for a runner per project (see "One user or a user per project" in the README): the project's own folder (`OMNI_SBX_RUN_ROOT`). Its runs go in `<run-root>/runs/<pipeline>`, and its mirrors and records in `<run-root>/canonical`, or in `--canonical-root` when that lies inside it. The server's `sbx.run_roots` must name the same folder for the runner's account. Refused unless it belongs to the runner's user and no other user may write it; every folder above it must belong to root, the runner's user or the server's user, and must not be writable by its group or others unless sticky. |
 | `--server` | Omnigent server URL (default `http://localhost:6767`; `OMNI_SERVER`). |
 | `--login-home` | On a server with accounts, the `HOME` that `omnigent login` ran with for the runner's account; the runner signs in from that stored login (`OMNI_LOGIN_HOME`; see [Servers with accounts](#servers-with-accounts)). |
 | `--share-with` | Omnigent username to share every session with, so the run shows in that person's web UI (`OMNI_SHARE_WITH`). Planners get edit access, to be answered; every other session is read-only. Needs `--login-home`. |

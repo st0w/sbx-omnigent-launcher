@@ -39,6 +39,7 @@ from sbx_omnigent.runner.resume import (
 )
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.runner.run_folder import runs_root
+from sbx_omnigent.runner.run_root import run_home
 from sbx_omnigent.runner.server_client import (
     login_home,
     require_login_for_sharing,
@@ -100,10 +101,24 @@ EXIT_INTERRUPTED = 130
     'them), the rest read-only.',
 )
 @click.option(
-    '--canonical-root', envvar='OMNI_SBX_CANONICAL_ROOT', required=True
+    '--canonical-root',
+    envvar='OMNI_SBX_CANONICAL_ROOT',
+    default=None,
+    help='Folder for the repo mirrors, kept bundles and disk records. '
+    'Required unless --run-root is set, which keeps them in its '
+    '`canonical` folder; with --run-root it must lie inside it.',
 )
 @click.option(
     '--worktree-root', envvar='OMNI_SBX_WORKTREE_ROOT', required=True
+)
+@click.option(
+    '--run-root',
+    envvar='OMNI_SBX_RUN_ROOT',
+    default=None,
+    help="For a runner per project: the project's own folder, which "
+    'holds its runs, mirrors and records instead of the worktree root. '
+    "It must belong to this runner's user, and no other user may "
+    'write it.',
 )
 @click.option(
     '--sbx-service',
@@ -204,8 +219,9 @@ def main(
     server: str,
     login_home_path: str | None,
     share_with: str | None,
-    canonical_root: str,
+    canonical_root: str | None,
     worktree_root: str,
+    run_root: str | None,
     sbx_service: str | None,
     run_id: str | None,
     publish_repo: str | None,
@@ -229,6 +245,13 @@ def main(
             'combined with --plan-approval digest'
         )
     config = load_pipeline(config_path)
+    # Where this run keeps its work; a run root another user could
+    # change is refused here, before anything is written to it.
+    home = run_home(
+        run_root=run_root,
+        canonical_root=canonical_root,
+        worktree_root=worktree_root,
+    )
     login = login_home(login_home_path)
     require_login_for_sharing(login, share_with)
     transport = server_transport(server, login=login)
@@ -268,7 +291,7 @@ def main(
     # pipeline's runs of the same id. The worktree root itself keeps
     # what the server publishes there, read above and below.
     runs = runs_root(
-        worktree_root, config.name, run_id or config.name, resume=resume
+        home.base, config.name, run_id or config.name, resume=resume
     )
     # Before anything touches sbx, including the resume reclaim below,
     # which disposes VMs through the server.
@@ -280,7 +303,7 @@ def main(
         # seconds later.
         resumed = run_id or config.name
         manager = WorktreeManager(
-            canonical_root=canonical_root,
+            canonical_root=home.canonical_root,
             worktree_root=runs,
             default_branch=config.base_branch or 'main',
         )
@@ -291,7 +314,7 @@ def main(
         )
         reclaim_for_resume(
             run_id=resumed,
-            canonical_root=canonical_root,
+            canonical_root=home.canonical_root,
             worktree_root=runs,
             server=server,
             keep=keep,
@@ -351,7 +374,7 @@ def main(
             turn_timeout=turn_timeout,
             client=client,
             agent_ids=agent_ids,
-            canonical_root=canonical_root,
+            canonical_root=home.canonical_root,
             worktree_root=runs,
             run_id=run_id,
             publish_repo=publish_repo,
