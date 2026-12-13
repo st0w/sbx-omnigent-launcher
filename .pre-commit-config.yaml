@@ -46,6 +46,23 @@ repos:
       - id: check-file-length
       - id: check-baseline-ratchet
 
+  # Every shell script, whether named .sh or found by its #! line.
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  # systemd's own check of the unit files under deploy/, failing on any
+  # warning it prints about them (it succeeds on most), except a
+  # program not yet installed under /usr/local/bin.
+  - repo: local
+    hooks:
+      - id: check-units
+        name: systemd-analyze verify
+        entry: scripts/check-units.sh
+        language: system
+        files: ^deploy/.*\.(service|socket)$
+
   # `ruff format` is NOT enabled: the tree has never been formatted, so it
   # would rewrite 33 files and mix that churn into every future change.
   # Enable it after a one-off formatting commit, not before.

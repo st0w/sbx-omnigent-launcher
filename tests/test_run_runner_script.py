@@ -79,6 +79,73 @@ class TestTheRunnerIsCalled(_ScriptTest):
         self.assertEqual(self.runner_argv()[-2:], ['--run-id', 'demo-1'])
 
 
+class TestARunRoot(_ScriptTest):
+    def test_without_one_the_mirrors_go_where_they_did(self) -> None:
+        result = self.run_script('--run-id', 'demo-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.runner_argv()
+        self.assertEqual(
+            argv[argv.index('--canonical-root') + 1], '/srv/canonical'
+        )
+        self.assertNotIn('--run-root', argv)
+
+    def test_it_is_passed_on_and_the_mirrors_may_be_left_out(
+        self,
+    ) -> None:
+        result = self.run_script(
+            '--run-id', 'demo-1', OMNI_CANONICAL_ROOT=None,
+            OMNI_SBX_RUN_ROOT='/srv/runs/demo',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.runner_argv()
+        self.assertEqual(argv[argv.index('--run-root') + 1], '/srv/runs/demo')
+        self.assertNotIn('--canonical-root', argv)
+
+    def test_both_are_passed_on_when_both_are_set(self) -> None:
+        result = self.run_script(
+            '--run-id', 'demo-1',
+            OMNI_CANONICAL_ROOT='/srv/runs/demo/mirrors',
+            OMNI_SBX_RUN_ROOT='/srv/runs/demo',
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.runner_argv()
+        self.assertEqual(
+            argv[argv.index('--canonical-root') + 1],
+            '/srv/runs/demo/mirrors',
+        )
+        self.assertEqual(argv[argv.index('--run-root') + 1], '/srv/runs/demo')
+
+    def test_neither_is_refused(self) -> None:
+        for value in (None, ''):
+            with self.subTest(value=value):
+                result = self.run_script(
+                    '--run-id', 'demo-1', OMNI_CANONICAL_ROOT=value,
+                    OMNI_SBX_RUN_ROOT=value,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('OMNI_SBX_RUN_ROOT', result.stderr)
+                self.assertFalse(self.argv_file.exists())
+
+    def test_a_relative_one_is_refused(self) -> None:
+        for name, value in (
+            ('OMNI_SBX_RUN_ROOT', 'runs/demo'),
+            ('OMNI_CANONICAL_ROOT', 'canonical'),
+        ):
+            with self.subTest(name=name):
+                env = {'OMNI_SBX_RUN_ROOT': '/srv/runs/demo', name: value}
+                result = self.run_script('--run-id', 'demo-1', **env)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f'{name} must be an absolute', result.stderr)
+                self.assertFalse(self.argv_file.exists())
+
+    def test_neither_can_be_overridden(self) -> None:
+        for flag in ('--run-root', '--canonical-root'):
+            with self.subTest(flag=flag):
+                result = self.run_script('--run-id', 'demo-1', flag, '/')
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f"refusing '{flag}'", result.stderr)
+
+
 class TestAServerWithoutAccounts(_ScriptTest):
     def test_no_login_and_no_sharing_are_passed(self) -> None:
         for value in (None, ''):

@@ -1,0 +1,25 @@
+# The sbx service's socket: runners of their own users ask the service,
+# through it, to do their sbx work (see "The sbx service" in
+# docs/CLOUD.md). Optional: a host where the server and every runner run
+# as one user needs no service.
+#
+# systemd makes the socket and sets its owner and mode; the service
+# never makes or removes it. Only the server's user and the members of
+# omni-runners (setup-runner.sh makes the group) may connect, and the
+# service then answers only the users its config names.
+#
+# The server's user is assumed to be omni. If yours is another, change
+# SocketUser= here and User= and Group= in omni-sbx-service.service with
+# `systemctl edit`.
+[Unit]
+Description=Socket of the sbx service for runners of their own users
+
+[Socket]
+ListenStream=/run/omni-sbx/service.sock
+SocketUser=omni
+SocketGroup=omni-runners
+SocketMode=0660
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target
