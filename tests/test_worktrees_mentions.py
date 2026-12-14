@@ -19,11 +19,8 @@ import unittest
 
 import click
 
-from sbx_omnigent.worktrees import (
-    WorktreeManager,
-    _pr_create_command,
-    neutralize_mentions,
-)
+from sbx_omnigent.github_mentions import neutralize_mentions
+from sbx_omnigent.worktrees import WorktreeManager, _pr_create_command
 
 
 class TestMentionsAreNeutralized(unittest.TestCase):

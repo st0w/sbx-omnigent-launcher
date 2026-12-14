@@ -113,6 +113,18 @@ class TestPureHelpers(unittest.TestCase):
         self.assertNotIn('--draft', ready)
 
 
+def _inodes(repo: str) -> set[tuple[int, int]]:
+    """:returns: The device and inode of each object file in *repo*."""
+    git_dir = os.path.join(repo, '.git')
+    top = os.path.join(git_dir if os.path.isdir(git_dir) else repo, 'objects')
+    found = set()
+    for folder, _dirs, files in os.walk(top):
+        for name in files:
+            info = os.stat(os.path.join(folder, name))
+            found.add((info.st_dev, info.st_ino))
+    return found
+
+
 class TestWorktreeLifecycle(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp(prefix='wt-life-')
@@ -133,6 +145,14 @@ class TestWorktreeLifecycle(unittest.TestCase):
         self.assertIn('main', branches)
         # Second call refreshes (fetch) without error.
         self.assertEqual(self.mgr.ensure_canonical(self.up), path)
+
+    def test_a_local_mirror_is_cloned_through_the_transport(self) -> None:
+        # A plain local clone hardlinks the source's objects, and git
+        # refuses one owned by another user, as a project's checkout is
+        # for a runner of its own user. Through the transport the mirror
+        # holds its own copy: not one object file is the source's.
+        path = self.mgr.ensure_canonical(self.up)
+        self.assertEqual(_inodes(path) & _inodes(self.up), set())
 
     def test_create_swarm_worktree(self) -> None:
         wt = self.mgr.create_swarm_worktree('swarm-a', self.up)
