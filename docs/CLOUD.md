@@ -480,6 +480,12 @@ runs as root.
    `OMNI_CANONICAL_ROOT` out: the mirrors then go in
    `/path/to/runs/example/canonical`.
 
+   The runner clones the checkout through git's own transport
+   (`--no-local`), which needs no `safe.directory`. Never add one for
+   the runner: it would let the checkout's config, which the project's
+   agents can change, run commands as the runner, which holds the
+   publish token.
+
 **Checks that prove each boundary**, as the runner's user
 (`runuser -u run-example -- <command>`):
 
