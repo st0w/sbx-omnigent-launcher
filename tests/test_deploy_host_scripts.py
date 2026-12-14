@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 _SETUP = Path('deploy/host/setup-runner.sh')
+_AGENT = Path('deploy/host/setup-agent-account.sh')
 _CHECK = Path('scripts/check-units.sh')
 _UNITS = sorted(
     unit for unit in Path('deploy/host').iterdir()
@@ -136,6 +137,75 @@ class TestSetupRunnerRefuses(unittest.TestCase):
         self.assertIn('run as root', self.refused(self.setup()))
 
 
+@unittest.skipIf(os.geteuid() == 0, 'never run the setup as root here')
+class TestSetupAgentAccountRefuses(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(tmp.name).resolve()
+        self.checkout = self.top / 'example'
+        (self.checkout / '.git').mkdir(parents=True)
+
+    def setup(
+        self, *argv: str, project: str = 'example',
+        checkout: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        where = str(self.checkout) if checkout is None else checkout
+        return _run(
+            '/bin/bash', str(_AGENT), project, where, 'nobody', *argv
+        )
+
+    def refused(self, result: subprocess.CompletedProcess[str]) -> str:
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertEqual(result.stdout, '')
+        return result.stderr
+
+    def test_the_wrong_number_of_arguments(self) -> None:
+        for argv in ((), ('example', '/x'), ('a', '/b', 'c', 'd', 'e')):
+            with self.subTest(argv=argv):
+                result = _run('/bin/bash', str(_AGENT), *argv)
+                self.assertIn('usage:', self.refused(result))
+
+    def test_a_bad_project_name(self) -> None:
+        for project in ('', 'Example', '1example', 'ex_ample', 'a' * 25):
+            with self.subTest(project=project):
+                result = self.setup(project=project)
+                self.assertIn('project must be', self.refused(result))
+
+    def test_a_relative_checkout(self) -> None:
+        result = self.setup(checkout='example')
+        self.assertIn('absolute path', self.refused(result))
+
+    def test_a_checkout_through_a_link(self) -> None:
+        link = self.top / 'link'
+        link.symlink_to(self.checkout)
+        for path in (
+            str(link), f'{self.top}/x/../example', f'{self.checkout}/',
+        ):
+            with self.subTest(path=path):
+                result = self.setup(checkout=path)
+                self.assertIn('real path', self.refused(result))
+
+    def test_the_root_folder(self) -> None:
+        self.assertIn('cannot be /', self.refused(self.setup(checkout='/')))
+
+    def test_a_folder_that_is_not_a_checkout(self) -> None:
+        for path, said in (
+            (self.top / 'missing', 'not a directory'),
+            (self.top, 'not a git checkout'),
+        ):
+            with self.subTest(path=path):
+                result = self.setup(checkout=str(path))
+                self.assertIn(said, self.refused(result))
+
+    def test_anyone_but_root(self) -> None:
+        for argv in ((), ('run-example',)):
+            with self.subTest(argv=argv):
+                self.assertIn(
+                    'run as root', self.refused(self.setup(*argv))
+                )
+
+
 @unittest.skipUnless(
     shutil.which('systemd-analyze'), 'systemd-analyze is not installed'
 )
@@ -159,6 +229,15 @@ class TestCheckUnits(unittest.TestCase):
         unit = self.unit('ExecStart=/usr/local/bin/not-installed-probe\n')
         result = _run(str(_CHECK), unit)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_program_under_the_install_placeholder_passes(self) -> None:
+        unit = self.unit('ExecStart=/path/to/venv/bin/python -P -m x\n')
+        result = _run(str(_CHECK), unit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_placeholder_must_start_the_path(self) -> None:
+        unit = self.unit('ExecStart=/opt/path/to/venv/bin/python\n')
+        self.assertEqual(_run(str(_CHECK), unit).returncode, 1)
 
     def test_a_missing_program_anywhere_else_fails(self) -> None:
         unit = self.unit('ExecStart=/usr/local/lib/not-installed-probe\n')
