@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/python3 /etc/claude-code/hooks/block_git_writes.py",
+            "command": "/usr/bin/python3 -I /etc/claude-code/hooks/block_git_writes.py",
             "timeout": 10
           }
         ]
