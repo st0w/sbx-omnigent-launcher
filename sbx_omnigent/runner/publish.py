@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 import click
 
 from sbx_omnigent import verify
+from sbx_omnigent.github_commands import github_slug, pr_number
 from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
@@ -28,7 +29,6 @@ from sbx_omnigent.runner.render.pr_title import run_title
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.security_records import SecurityRecords
 from sbx_omnigent.runner.stage_kinds import is_planner
-from sbx_omnigent.worktrees import github_slug, pr_number
 
 
 class Publisher:

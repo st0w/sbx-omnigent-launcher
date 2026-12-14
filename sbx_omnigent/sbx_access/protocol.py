@@ -32,6 +32,7 @@ from sbx_omnigent.sbx_access.host_protocol import (
     DiskState,
 )
 from sbx_omnigent.sbx_access.patterns import IMAGE, MAX_CPUS, MEMORY, SANDBOX
+from sbx_omnigent.sbx_access.tree_protocol import ShareTree
 
 #: The longest request line the service reads.
 MAX_REQUEST = 64 * 1024
@@ -217,6 +218,7 @@ AnyRequest = (
     | RunGate
     | ReadVm
     | AskHost
+    | ShareTree
 )
 
 Request = Annotated[AnyRequest, Field(discriminator='call')]
@@ -259,6 +261,8 @@ class Reply(BaseModel):
     :param agy: agy's token harvester.
     :param codex: The Codex credential the server gives agent VMs.
     :param codex_login: Whether the Codex server accepts it.
+    :param shared: How many files and folders a share of a tree gave
+        the caller access to.
     """
 
     model_config = ConfigDict(frozen=True, extra='ignore')
@@ -277,6 +281,7 @@ class Reply(BaseModel):
     agy: AgyState | None = None
     codex: CodexState | None = None
     codex_login: CodexLogin | None = None
+    shared: StrictInt | None = None
 
 
 def read_request(line: bytes) -> AnyRequest:

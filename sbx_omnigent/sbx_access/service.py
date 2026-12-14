@@ -32,6 +32,7 @@ from sbx_omnigent.sbx_access.protocol import (
     read_request,
     write_reply,
 )
+from sbx_omnigent.sbx_access.tree_protocol import ShareTree
 from sbx_omnigent.sbx_access.uploads import Upload
 
 #: Connections answered at once.
@@ -210,6 +211,9 @@ def _answer(
         return
     reply = answer(request, caller, sbx, Upload(conn, rest))
     outcome = 'ok' if reply.ok else f'failed: {reply.error}'
+    if reply.shared is not None:
+        # What the service gave another user access to is on record.
+        outcome += f', {reply.shared} shared'
     say(f'[sbx-service] {caller.user} {_what(request)}: {outcome}')
     _send(conn, reply, say)
 
@@ -222,6 +226,8 @@ def _what(request: AnyRequest) -> str:
         return f'{request.call} {request.what} {request.sandbox}'
     if isinstance(request, AskHost):
         return f'{request.call} {request.what}'
+    if isinstance(request, ShareTree):
+        return f'{request.call} {request.path}'
     return request.call
 
 

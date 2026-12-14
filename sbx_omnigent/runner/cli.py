@@ -308,6 +308,7 @@ def main(
             canonical_root=home.canonical_root,
             worktree_root=runs,
             default_branch=config.base_branch or 'main',
+            share_tree=access.share_tree,
         )
         # Before the reclaim, which disposes the VMs the state lists:
         # in another pipeline's run, those are that run's live VMs.
@@ -452,6 +453,7 @@ def _worktree_manager(
     canonical_root: str,
     worktree_root: str,
     publish_token: str | Callable[[], str | None] | None,
+    access: SbxAccess | None,
 ) -> WorktreeManager:
     """
     The host-side git manager for one run.
@@ -460,6 +462,8 @@ def _worktree_manager(
     :param canonical_root: Host dir holding the mirrors.
     :param worktree_root: Host dir holding the run's worktrees.
     :param publish_token: The publish identity's token, or a reader.
+    :param access: How this runner reaches sbx, which shares back what
+        its VMs write; ``None`` when this process is sbx's user.
     :returns: The manager.
     """
     return WorktreeManager(
@@ -468,6 +472,7 @@ def _worktree_manager(
         default_branch=config.base_branch or 'main',
         publish_token=publish_token,
         pipeline=config.name,
+        share_tree=None if access is None else access.share_tree,
     )
 
 
@@ -513,6 +518,7 @@ def _drive(
             canonical_root=canonical_root,
             worktree_root=worktree_root,
             publish_token=publish_token,
+            access=access,
         ),
         run_id=run,
         agent_ids=agent_ids,

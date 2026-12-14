@@ -19,8 +19,9 @@ import unittest
 
 import click
 
+from sbx_omnigent.github_commands import pr_create_command
 from sbx_omnigent.github_mentions import neutralize_mentions
-from sbx_omnigent.worktrees import WorktreeManager, _pr_create_command
+from sbx_omnigent.worktrees import WorktreeManager
 
 
 class TestMentionsAreNeutralized(unittest.TestCase):
@@ -148,7 +149,7 @@ class TestEveryGitHubWriteGoesThroughIt(unittest.TestCase):
     """The three places text reaches GitHub, so no path can skip it."""
 
     def test_a_new_pull_request(self) -> None:
-        argv = _pr_create_command(
+        argv = pr_create_command(
             'org/repo', head='h', base='main',
             title='fix for @alice', body='thanks @types/node', draft=True,
         )

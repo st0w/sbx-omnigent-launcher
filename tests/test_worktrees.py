@@ -17,15 +17,17 @@ import unittest
 
 import click
 
+from sbx_omnigent.github_commands import (
+    github_slug,
+    pr_create_command,
+    pr_number,
+)
 from sbx_omnigent.publish_auth import _TOKEN_HELPER
 from sbx_omnigent.worktrees import (
     WorktreeManager,
-    _pr_create_command,
     _repo_key,
     _repo_name,
     _validate_name,
-    github_slug,
-    pr_number,
 )
 
 _GIT_ENV = {
@@ -91,7 +93,7 @@ class TestPureHelpers(unittest.TestCase):
                 github_slug(bad)
 
     def test_pr_command_draft_and_ready(self) -> None:
-        draft = _pr_create_command(
+        draft = pr_create_command(
             'org/repo',
             head='task/x',
             base='main',
@@ -102,7 +104,7 @@ class TestPureHelpers(unittest.TestCase):
         self.assertEqual(draft[:3], ['gh', 'pr', 'create'])
         self.assertIn('--draft', draft)
         self.assertEqual(draft[draft.index('-R') + 1], 'org/repo')
-        ready = _pr_create_command(
+        ready = pr_create_command(
             'org/repo',
             head='task/x',
             base='main',
