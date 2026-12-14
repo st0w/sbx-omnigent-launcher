@@ -37,6 +37,11 @@ from typing import TYPE_CHECKING
 
 import click
 
+from sbx_omnigent.github_commands import (
+    github_slug,
+    pr_create_command,
+    pr_number,
+)
 from sbx_omnigent.github_mentions import neutralize_mentions
 from sbx_omnigent.publish_auth import (
     looks_like_auth_failure,
@@ -197,95 +202,6 @@ def _repo_key(repo_url: str) -> str:
     return f'{_repo_name(identity)}-{digest}'
 
 
-def pr_number(pr_url: str, slug: str) -> int | None:
-    """
-    The number of a pull request on *slug*, from its URL.
-
-    :param pr_url: A URL as ``gh pr create`` prints it.
-    :param slug: ``owner/repo`` the PR must belong to.
-    :returns: The number, or ``None`` for anything else.
-    """
-    match = re.fullmatch(
-        rf'https://github\.com/{re.escape(slug)}/pull/(\d+)/?',
-        pr_url.strip(),
-    )
-    return int(match.group(1)) if match else None
-
-
-def github_slug(repo_url: str) -> str:
-    """
-    Extract ``owner/repo`` from a GitHub URL for ``gh -R``.
-
-    Also the validator for "can this target open a PR at all?" — the
-    runner calls it at startup so ``publish: mode: pr`` against a
-    non-GitHub target (a local path, say) fails in seconds instead of
-    at the end of the first build.
-
-    :param repo_url: An ``https://`` / ``ssh://`` / ``git@`` GitHub URL.
-    :returns: ``"owner/repo"``.
-    :raises click.ClickException: If owner/repo cannot be parsed.
-    """
-    url = repo_url
-    if url.startswith('git@'):
-        _host, _sep, path = url.partition(':')
-    elif '://' in url:
-        after = url.split('://', 1)[1]
-        path = after.split('/', 1)[1] if '/' in after else ''
-    else:
-        raise click.ClickException(
-            f'cannot parse a GitHub slug from {repo_url!r}'
-        )
-    path = path.strip('/')
-    if path.endswith('.git'):
-        path = path[:-4]
-    parts = [p for p in path.split('/') if p]
-    if len(parts) < 2:
-        raise click.ClickException(
-            f'cannot parse owner/repo from {repo_url!r}'
-        )
-    return f'{parts[-2]}/{parts[-1]}'
-
-
-def _pr_create_command(
-    slug: str,
-    *,
-    head: str,
-    base: str,
-    title: str,
-    body: str,
-    draft: bool,
-) -> list[str]:
-    """
-    Build the ``gh pr create`` argv (a draft PR by default).
-
-    :param slug: ``owner/repo`` for ``-R``.
-    :param head: The task branch to open the PR from.
-    :param base: The base branch to merge into.
-    :param title: PR title.
-    :param body: PR body.
-    :param draft: Open as a draft (the human marks it ready).
-    :returns: The ``gh`` argv.
-    """
-    cmd = [
-        'gh',
-        'pr',
-        'create',
-        '-R',
-        slug,
-        '--base',
-        base,
-        '--head',
-        head,
-        '--title',
-        neutralize_mentions(title),
-        '--body',
-        neutralize_mentions(body),
-    ]
-    if draft:
-        cmd.append('--draft')
-    return cmd
-
-
 class WorktreeManager:
     """
     Canonical mirror + per-swarm worktree lifecycle.
@@ -310,6 +226,9 @@ class WorktreeManager:
     :param pipeline: The pipeline whose run records (retained bundles,
         disk measurements) this manager files; see
         :class:`~sbx_omnigent.record_paths.RecordPaths`.
+    :param share_tree: Gives this process what agent VMs wrote in a
+        tree, before its git reads or changes it; ``None`` when this
+        process is the user sbx writes as (see :meth:`_take_back`).
     """
 
     def __init__(
@@ -321,8 +240,10 @@ class WorktreeManager:
         run: Callable[..., str] = _run_default,
         publish_token: str | Callable[[], str | None] | None = None,
         pipeline: str | None = None,
+        share_tree: Callable[[str], None] | None = None,
     ) -> None:
         self._canonical_root = canonical_root
+        self._share_tree = share_tree
         self._records = RecordPaths(canonical_root, None if (
             pipeline is None
         ) else _validate_name(pipeline, 'pipeline name'))
@@ -796,7 +717,7 @@ class WorktreeManager:
                 f'Pushed {branch} to {repo_url}. Review and merge it '
                 f'into {base} when ready (e.g. `git merge {branch}`).'
             )
-        cmd = _pr_create_command(
+        cmd = pr_create_command(
             github_slug(repo_url),
             head=branch,
             base=base,
@@ -1391,6 +1312,7 @@ class WorktreeManager:
                 f'tracked-file path must be relative and non-empty: '
                 f'{relpath!r}'
             )
+        self._take_back(worktree_path)
         root = os.path.realpath(worktree_path)
         full = os.path.realpath(os.path.join(root, relpath))
         if full != root and os.path.commonpath([full, root]) != root:
@@ -1436,6 +1358,7 @@ class WorktreeManager:
                 f'tracked-file path must be relative and non-empty: '
                 f'{relpath!r}'
             )
+        self._take_back(worktree_path)
         root = os.path.realpath(worktree_path)
         full = os.path.realpath(os.path.join(root, relpath))
         if full != root and os.path.commonpath([full, root]) != root:
@@ -1476,6 +1399,7 @@ class WorktreeManager:
             raise click.ClickException(
                 f'no worktree for node {node_id!r}: {path}'
             )
+        self._take_back(path)
         upstream = self.node_branch(run_id, from_node)
         self._run(['git', '-C', path, 'fetch', 'origin', upstream])
         self._run(
@@ -1514,6 +1438,20 @@ class WorktreeManager:
         self._run(['git', '-C', repo, 'branch', '-f', alias, target])
         return alias
 
+    def _take_back(self, path: str) -> None:
+        """
+        Make sure this process can change what VMs wrote in *path*.
+
+        sbx writes as the server's user, so a runner of its own user
+        has the sbx service share it first (see
+        :mod:`sbx_omnigent.sbx_access.tree_share`).
+
+        :param path: A tree under the run root.
+        :raises click.ClickException: If the service cannot share it.
+        """
+        if self._share_tree is not None and os.path.isdir(path):
+            self._share_tree(path)
+
     def _porcelain(self, path: str) -> str:
         """A worktree's ``git status --porcelain`` (``''`` = clean)."""
         return self._run(
@@ -1539,6 +1477,7 @@ class WorktreeManager:
         :param path: The worktree to fingerprint.
         :returns: A hex digest; equal digests mean nothing changed.
         """
+        self._take_back(path)
         parts = [self._porcelain(path)]
         with contextlib.suppress(click.ClickException):
             parts.append(self._run(['git', '-C', path, 'diff', 'HEAD']))
@@ -1577,6 +1516,7 @@ class WorktreeManager:
         path = self.node_worktree_path(run_id, node_id)
         if not os.path.isdir(path):
             return False
+        self._take_back(path)
         try:
             local = self._run(
                 ['git', '-C', path, 'rev-parse', '--verify', '--quiet',
@@ -1604,6 +1544,7 @@ class WorktreeManager:
         path = self.node_worktree_path(run_id, node_id)
         if not os.path.isdir(path):
             return False
+        self._take_back(path)
         try:
             if self._porcelain(path):
                 return False
@@ -1631,6 +1572,7 @@ class WorktreeManager:
         path = self.node_worktree_path(run_id, node_id)
         if not os.path.isdir(path):
             return False
+        self._take_back(path)
         return bool(self._porcelain(path))
 
     def wait_for_node_settle(
@@ -1717,6 +1659,7 @@ class WorktreeManager:
             raise click.ClickException(
                 f'no worktree for node {node_id!r}: {path}'
             )
+        self._take_back(path)
         branch = self.node_branch(run_id, node_id)
         before = self.hub_branch_tip(run_id, node_id)
         status = self._run(['git', '-C', path, 'status', '--porcelain'])
@@ -1958,6 +1901,7 @@ class WorktreeManager:
             raise click.ClickException(
                 f'no worktree for node {target_node!r}: {path}'
             )
+        self._take_back(path)
         self._run(['git', '-C', path, 'fetch', 'origin'])
         cmd = [
             'git',
@@ -2049,7 +1993,7 @@ class WorktreeManager:
                 f'Pushed {dst} to {repo_url}. Review and merge it into '
                 f'{base} when ready (e.g. `git merge {dst}`).'
             )
-        cmd = _pr_create_command(
+        cmd = pr_create_command(
             github_slug(repo_url),
             head=dst,
             base=base,
@@ -2142,6 +2086,7 @@ class WorktreeManager:
                 f'refusing to remove {path!r}: resolves outside {root!r}'
             )
         if os.path.isdir(path):
+            self._take_back(path)
             shutil.rmtree(path)
 
     def dispose_node_worktrees(

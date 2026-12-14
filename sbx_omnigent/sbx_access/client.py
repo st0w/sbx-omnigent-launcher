@@ -13,7 +13,9 @@ the service's. The verify gate's branch is packed here and sent after
 the request, so the service never reads a folder of this runner's.
 Reads of this runner's agent VMs are made by the service too, with
 scripts it holds, and so are reads of the host sbx runs on: its disk,
-and agy's token harvester.
+and agy's token harvester. Files the VMs write in this runner's
+worktrees belong to the service's user, which gives this runner
+access to them when asked.
 """
 
 from __future__ import annotations
@@ -63,6 +65,7 @@ from sbx_omnigent.sbx_access.recipes import (
     recipe_of,
     tag_of,
 )
+from sbx_omnigent.sbx_access.tree_client import share_through
 from sbx_omnigent.sbx_access.vm_read_client import ServiceReads
 from sbx_omnigent.sbx_access.vm_reads import VmReads
 from sbx_omnigent.vm_budget.ledger import Ledger
@@ -310,6 +313,16 @@ class ServiceAccess:
             service's user runs and this runner never starts.
         """
         return self._host
+
+    def share_tree(self, path: str) -> None:
+        """
+        Have the service give this runner what its VMs wrote in *path*.
+
+        :param path: The tree, under this runner's run root.
+        :raises click.ClickException: If the service cannot be reached,
+            or refuses.
+        """
+        share_through(self._call, path)
 
     def _image_call(self, request: AnyRequest, timeout_s: float) -> Reply:
         """

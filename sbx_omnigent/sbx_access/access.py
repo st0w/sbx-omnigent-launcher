@@ -73,6 +73,9 @@ class SbxAccess(Protocol):
     def host(self) -> HostFacts:
         """How this runner reads the host sbx runs on."""
 
+    def share_tree(self, path: str) -> None:
+        """Make sure this runner can change what its VMs wrote."""
+
 
 class DirectAccess:
     """
@@ -224,6 +227,13 @@ class DirectAccess:
         :returns: The host's facts, read by this process's user.
         """
         return LocalHost()
+
+    def share_tree(self, path: str) -> None:
+        """
+        Nothing to do: this process's user is the one sbx writes as.
+
+        :param path: The tree.
+        """
 
 
 def _tag(pipeline: str, spec: ImageSpec) -> str:

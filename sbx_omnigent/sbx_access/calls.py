@@ -26,6 +26,8 @@ from sbx_omnigent.sbx_access.protocol import (
     ReadVm,
     Reply,
 )
+from sbx_omnigent.sbx_access.tree_protocol import ShareTree
+from sbx_omnigent.sbx_access.tree_share import share_tree
 from sbx_omnigent.sbx_access.uploads import Upload
 from sbx_omnigent.sbx_access.vms import Vms, check_egress
 from sbx_omnigent.vm_budget.listing import listed_sandboxes
@@ -85,6 +87,8 @@ def answer(
         return read_vm(request, caller, sbx.agent_vms)
     if isinstance(request, AskHost):
         return answer_host(request, sbx.host)
+    if isinstance(request, ShareTree):
+        return share_tree(request, caller)
     return Reply(ok=True, project=caller.project)
 
 

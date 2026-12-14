@@ -24,8 +24,10 @@
 #                        the runner's budget records (2750)
 #   <run-root>           the runner's, with read, write and passage for
 #                        the server's user, whose VMs write the
-#                        worktrees in it; a default ACL keeps both able
-#                        to change whatever either makes in it later
+#                        worktrees in it; a default ACL gives both
+#                        access to what either makes in it. sbx writes
+#                        what a VM changes without that ACL, so the sbx
+#                        service shares those files back to the runner
 #   /var/lib/run-<project>/omnigent-login
 #                        the HOME `omnigent login` runs with (0700)
 #

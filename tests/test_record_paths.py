@@ -88,7 +88,7 @@ class TestTheManager(unittest.TestCase):
         config.name = 'app'
         mgr = cli._worktree_manager(
             config, canonical_root=_CANON, worktree_root='/srv/wt',
-            publish_token=None,
+            publish_token=None, access=None,
         )
         self.assertEqual(
             mgr.metrics_path('m6'), f'{_CANON}/{METRICS_DIR}/app/m6.jsonl',

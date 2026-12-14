@@ -355,6 +355,27 @@ runs `sbx` itself, as before.
   token, or why it could not read one. Sign in to Codex as the
   service's user (`codex login --device-auth`), never as a runner.
   `--skip-codex-check` still skips only the second check.
+- It gives a runner back what its agent VMs wrote. sbx writes the
+  files a VM changes as the service's user, with the mode the VM gave
+  them and without the default ACL of the folder they land in, so the
+  runner could not read them and its `git add` failed. Before the
+  runner's git reads or changes a worktree a VM may have written (a
+  commit, each check of whether it holds work, each poll of the wait
+  for a writer to settle, a removal), it asks the service to share
+  that worktree. The service gives the runner's user read and write,
+  and passage through folders, on what its own user owns there:
+  - only under the caller's run root, which comes from the service's
+    config, never from the request;
+  - folder by folder from a handle on the run root, never following a
+    link or crossing into another filesystem;
+  - only plain files and folders, never a file with a second hard
+    link, which could be another name for one of the service user's
+    files elsewhere;
+  - for that runner's user alone: the owning group and others keep
+    what they had.
+
+  Each share is logged with its path and how many files and folders
+  gained access.
 - Every piece of sbx work a runner does goes through it. Its systemd
   units are in `deploy/host/`; see
   [A runner per project](#a-runner-per-project) for setting it up.
@@ -502,7 +523,8 @@ runs as root.
 - A run started through `scripts/run-runner.sh` with the environment
   file completes. Its session VMs mount worktrees under its run root
   (the server logs each `sbx mount`), and the files the VMs write
-  there can be changed by the runner.
+  there can be changed by the runner once the service has shared them
+  (the service logs each `share-tree`).
 
 ## Reaching the UI without exposing it
 
