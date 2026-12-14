@@ -1,0 +1,51 @@
+# One project's interactive agents: an Omnigent host running as that
+# project's own account, agent-<project> (setup-agent-account.sh makes
+# it). Start it as omnigent-agent-host@<project>. Only root starts it.
+#
+# Install it with the server's venv in place of /path/to/venv, and the
+# server's URL if it is not this one:
+#
+#   sed 's#/path/to/venv#/real/venv#' omnigent-agent-host@.service \
+#     > /etc/systemd/system/omnigent-agent-host@.service
+#
+# The venv's own python, never a link to it: a link elsewhere would
+# start Python outside the venv. -P keeps the working folder off the
+# import path.
+[Unit]
+Description=Omnigent host for the %i project's agents
+Wants=network-online.target
+After=network-online.target omnigent-server.service
+
+[Service]
+Type=simple
+User=agent-%i
+Group=agent-%i
+UMask=0007
+WorkingDirectory=~
+ExecStart=/path/to/venv/bin/python -P -m omnigent.host.service_entry --server http://127.0.0.1:6767
+Restart=on-failure
+RestartSec=10s
+# Omnigent's exit status for a permanent sign-in or config failure
+# (78), and SIGTERM's (143): a restart would not help.
+RestartPreventExitStatus=78 143
+
+# The agents run unsandboxed on the host, so the account's file
+# permissions are the real boundary. These narrow what the account
+# could reach anyway: no /home (the human's included), no writes under
+# /usr or /etc, a /tmp of its own, no privilege gain through setuid.
+# Not RestrictNamespaces=: Claude Code's sandbox needs user namespaces.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

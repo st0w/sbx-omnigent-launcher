@@ -112,23 +112,18 @@ and the runner runs `sbx` itself. That needs nothing beyond the
 assumes it. The cost is plain: every runner can read and write every
 project's runs and repo mirrors, and controls sbx for the whole host.
 
-Giving each project's runner an OS user of its own is optional. It is
-for a shared host where one project's agents must not reach another's.
-Such a runner gets no access to sbx: it asks the sbx service
-(`omni-sbx-service`, running as the server's user) to do its sbx work,
-through the runner's `--sbx-service` option. The service is described
-in [docs/CLOUD.md](docs/CLOUD.md#the-sbx-service). It is still being
-built. Every piece of a runner's sbx work now goes through it,
-including the disk check, and the service's user runs agy's token
-harvester. Each project's runs, repo mirrors and records can live in
-a run root of its own: the runner's `--run-root` names it, and the
-server's `sbx.run_roots` limits that account's sessions to it (see
-[docs/PIPELINES.md](docs/PIPELINES.md) for the flag). The host setup
-for a project's runner (its user, run root, budget folder and the sbx
-service's units) is in `deploy/host/`, with the steps in
-[docs/CLOUD.md](docs/CLOUD.md#a-runner-per-project). A guide to both
-ways of running, and the setup for a project's interactive agents,
-will follow ([#267](https://github.com/st0w/sbx-omnigent-launcher/issues/267)).
+Giving each project an OS user of its own, for its interactive agents
+and for its pipeline runner, is optional. It is for a shared host
+where one project's agents must not reach another's. Such a runner
+gets no access to sbx: it asks the sbx service (`omni-sbx-service`,
+running as the server's user) to do its sbx work, through the
+runner's `--sbx-service` option (see
+[docs/CLOUD.md](docs/CLOUD.md#the-sbx-service)), and keeps its runs,
+repo mirrors and records in a run root of its own (`--run-root`). The
+setup scripts and systemd units are in `deploy/host/`.
+[docs/IDENTITIES.md](docs/IDENTITIES.md) compares the two ways of
+running and walks through every step of this one, with the checks that
+prove each boundary.
 If you run as one user, skip all of this: nothing changes for you.
 
 ## Quickstart

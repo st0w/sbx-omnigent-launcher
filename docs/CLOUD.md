@@ -395,8 +395,9 @@ sandbox:
 ## A runner per project
 
 Optional: the setup for a host where each project's runner runs as an
-OS user of its own (see "One user or a user per project" in the
-README). Everything here runs as root.
+OS user of its own (see [IDENTITIES.md](IDENTITIES.md) for both ways
+of running, and for a project's interactive agents). Everything here
+runs as root.
 
 **Once per host: the sbx service.**
 
