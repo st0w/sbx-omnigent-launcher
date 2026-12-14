@@ -335,7 +335,8 @@ runs `sbx` itself, as before.
 - It tells a runner about the host sbx runs on, in numbers only: the
   free space where sbx keeps its VM images (under the service user's
   home, not the runner's), how many images sbx holds and their size,
-  and whether agy's token harvester runs and how fresh its token is.
+  whether agy's token harvester runs and how fresh its token is, and
+  when its user's Codex access token expires.
   The disk check and the disk metrics measure there, and a disk
   refusal names leaked VM images as it does for a runner that runs
   sbx.
@@ -346,6 +347,14 @@ runs `sbx` itself, as before.
   waits up to three minutes for a refresh that is due, and checks the
   token's age before each agy turn as before.
   `--skip-agy-check` still skips the check.
+- The server copies its own user's Codex access token into each Codex
+  agent VM, so the runner holds no Codex login. It asks the service
+  when that token expires and whether the Codex server accepts the
+  login (`codex doctor`), and checks both before any VM as a runner
+  that runs sbx itself checks its own. The service never sends the
+  token, or why it could not read one. Sign in to Codex as the
+  service's user (`codex login --device-auth`), never as a runner.
+  `--skip-codex-check` still skips only the second check.
 - Every piece of sbx work a runner does goes through it. Its systemd
   units are in `deploy/host/`; see
   [A runner per project](#a-runner-per-project) for setting it up.
