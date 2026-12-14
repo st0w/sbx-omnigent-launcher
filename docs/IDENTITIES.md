@@ -89,9 +89,33 @@ anything, and each is safe to run again.
 4. **Put policy hooks in Claude Code's managed settings,**
    `/etc/claude-code/managed-settings.json`, owned by root. Never in
    the agent's own `settings.json`, which the agent could edit.
-   `deploy/host/managed-settings.json` is an example: it runs a hook
-   that refuses git writes on every Bash command. The hook itself is
-   yours to provide at the path it names.
+   `deploy/host/managed-settings.json` is an example: it runs the
+   git-write hook on every Bash command. The hook refuses a command
+   that changes git state, and allows reads, a plain `git fetch` and
+   `git pull --ff-only`. Those two are safe only with the read-only
+   token of step 5. It guards against accidents and is not a sandbox:
+   git run from inside another program is not seen. Install it, and
+   again after each update, with the files owned by root:
+
+   ```bash
+   cd /path/to/sbx-omnigent-launcher
+   install -d -m 0755 /etc/claude-code/hooks/sbx_omnigent/git_guard
+   install -m 0755 deploy/host/block_git_writes.py /etc/claude-code/hooks/
+   install -m 0644 sbx_omnigent/__init__.py /etc/claude-code/hooks/sbx_omnigent/
+   install -m 0644 sbx_omnigent/git_guard/*.py /etc/claude-code/hooks/sbx_omnigent/git_guard/
+   install -m 0644 deploy/host/managed-settings.json /etc/claude-code/
+   ```
+
+   The settings run it as `/usr/bin/python3 -I`, isolated, so nothing
+   the agent can write, such as its own site-packages or `PYTHON*`
+   variables, loads into the hook. Prove it refuses before relying on
+   it:
+
+   ```bash
+   echo '{"tool_input": {"command": "git push"}}' | /usr/bin/python3 -I /etc/claude-code/hooks/block_git_writes.py
+   ```
+
+   It prints a `deny` decision; with `git status` it prints nothing.
 5. **Give it a GitHub token: fine-grained, read-only, expiring.**
    - Its resource owner is the repo's owner. For a repo an
      organisation owns, that must be the organisation: a token the user
