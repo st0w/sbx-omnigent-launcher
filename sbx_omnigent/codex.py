@@ -93,6 +93,14 @@ EXPIRY_WARN_S = 6 * 60 * 60
 #: flow, which is what a server host actually has.
 RELOGIN_HINT = 'codex login --device-auth'
 
+#: Where the re-login runs, for a runner that runs sbx itself: its own
+#: user holds the credential.
+ON_THIS_HOST = 'on this host'
+
+#: Where it runs for a runner of its own user: the sbx service's user,
+#: who is the server's, holds the credential the VMs get.
+AS_SERVICE_USER = "as the sbx service's user"
+
 
 class CodexAuthError(Exception):
     """The host has no usable Codex credential."""
@@ -266,11 +274,45 @@ def preflight(
     try:
         auth = read_host_auth(path)
     except CodexAuthError as exc:
-        raise CodexAuthError(
-            f'{exc}\nRe-authenticate on this host with:\n  {RELOGIN_HINT}'
-        ) from exc
+        raise CodexAuthError(f'{exc}\n{relogin(ON_THIS_HOST)}') from exc
+    return judge_expiry(
+        access_token_expiry(auth), now=now, warn_within_s=warn_within_s
+    )
 
-    expires_at = access_token_expiry(auth)
+
+def relogin(where: str) -> str:
+    """
+    The remedy for a missing, expired or rejected credential.
+
+    :param where: Who runs it: :data:`ON_THIS_HOST` or
+        :data:`AS_SERVICE_USER`.
+    :returns: The lines naming :data:`RELOGIN_HINT`.
+    """
+    return f'Re-authenticate {where} with:\n  {RELOGIN_HINT}'
+
+
+def judge_expiry(
+    expires_at: datetime | None,
+    *,
+    now: datetime | None = None,
+    warn_within_s: float = EXPIRY_WARN_S,
+    where: str = ON_THIS_HOST,
+) -> str | None:
+    """
+    Refuse an expired access token, and warn of one expiring soon.
+
+    Apart from reading the credential, so a runner of its own user can
+    judge the expiry the sbx service reads from its user's credential.
+
+    :param expires_at: When the access token expires; ``None`` when it
+        cannot be read.
+    :param now: Override for the clock (tests).
+    :param warn_within_s: Warn when less than this remains.
+    :param where: Who re-authenticates (see :func:`relogin`).
+    :returns: A warning line, or ``None`` when the token is comfortably
+        valid.
+    :raises CodexAuthError: If the token has expired.
+    """
     if expires_at is None:
         # Not a JWT, or no `exp`. Do not invent an expiry and do not
         # refuse a credential that may well work — say so and continue.
@@ -284,15 +326,14 @@ def preflight(
     if remaining <= 0:
         raise CodexAuthError(
             f'the Codex access token expired at '
-            f'{expires_at:%Y-%m-%d %H:%M:%S} UTC.\n'
-            f'Re-authenticate on this host with:\n  {RELOGIN_HINT}'
+            f'{expires_at:%Y-%m-%d %H:%M:%S} UTC.\n{relogin(where)}'
         )
     if remaining <= warn_within_s:
         return (
             f'codex: the access token expires in '
             f'{remaining / 3600:.1f}h ({expires_at:%Y-%m-%d %H:%M:%S} '
             f'UTC) — a long run will fail partway through. Re-'
-            f'authenticate first with:  {RELOGIN_HINT}'
+            f'authenticate {where} first with:  {RELOGIN_HINT}'
         )
     return None
 
@@ -358,21 +399,31 @@ def probe_login(
         )
     status = _handshake_status(proc.stdout or '')
     if status in ('warning', 'error', 'fail', 'failed'):
-        raise CodexLoginRejected(
-            'the Codex server would not complete an authenticated '
-            'handshake (`codex doctor`: WebSocket check failed). '
-            'Either the login was rejected (an expired refresh token '
-            'looks fine to `codex login status` and to the access '
-            "token's expiry), or this network blocks WebSockets.\n"
-            f'Re-authenticate on this host with:\n  {RELOGIN_HINT}\n'
-            f'If Codex works here and only WebSockets are blocked, pass '
-            f'{SKIP_LOGIN_CHECK_FLAG}.'
-        )
+        raise CodexLoginRejected(rejected(ON_THIS_HOST))
     if status == 'ok':
         return None
     return (
         f'codex: `codex doctor` gave no usable answer ({status}), so the '
         f'login was not checked against the server'
+    )
+
+
+def rejected(where: str) -> str:
+    """
+    Why a login whose handshake failed is refused, and what to do.
+
+    :param where: Who re-authenticates (see :func:`relogin`).
+    :returns: The message.
+    """
+    return (
+        'the Codex server would not complete an authenticated '
+        'handshake (`codex doctor`: WebSocket check failed). '
+        'Either the login was rejected (an expired refresh token '
+        'looks fine to `codex login status` and to the access '
+        "token's expiry), or this network blocks WebSockets.\n"
+        f'{relogin(where)}\n'
+        f'If Codex works here and only WebSockets are blocked, pass '
+        f'{SKIP_LOGIN_CHECK_FLAG}.'
     )
 
 

@@ -2,8 +2,9 @@
 Asking the sbx service about the host sbx runs on.
 
 The service answers with numbers only: free space, how many VM images
-sbx holds and their size, and the state of agy's token harvester. It
-never sends a path, a file or the token.
+sbx holds and their size, the state of agy's token harvester, when its
+user's Codex access token expires and whether the Codex server accepts
+its login. It never sends a path, a file or a token.
 """
 
 from __future__ import annotations
@@ -26,13 +27,15 @@ class AskHost(BaseModel):
 
     :param what: ``disk``, for the free space where sbx keeps its VM
         images and the images it holds; ``agy``, for agy's token
-        harvester.
+        harvester; ``codex``, for the Codex credential the server
+        gives agent VMs; ``codex-login``, for whether the Codex server
+        accepts it.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     call: Literal['host']
-    what: Literal['disk', 'agy']
+    what: Literal['disk', 'agy', 'codex', 'codex-login']
 
 
 class DiskState(BaseModel):
@@ -66,3 +69,36 @@ class AgyState(BaseModel):
     #: Absent from a reply when ``None``: replies leave out empty
     #: fields.
     age_s: StrictFloat | None = None
+
+
+class CodexState(BaseModel):
+    """
+    The Codex credential of the user who runs sbx, who is the server's:
+    the server gives agent VMs its access token.
+
+    :param found: Whether a usable credential is there.
+    :param expires_at: When its access token expires, in seconds since
+        the epoch; ``None`` when none was found, or its expiry cannot be
+        read.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+    found: StrictBool
+    #: Absent from a reply when ``None``: replies leave out empty
+    #: fields.
+    expires_at: StrictFloat | None = None
+
+
+class CodexLogin(BaseModel):
+    """
+    Whether the Codex server accepts that user's login.
+
+    :param status: ``ok``; ``rejected``, when ``codex doctor``'s
+        authenticated handshake failed; ``unknown``, when the check
+        could not be made.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+    status: Literal['ok', 'rejected', 'unknown']

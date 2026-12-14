@@ -53,6 +53,7 @@ class _Starting(unittest.TestCase):
             'agy': mock.Mock(),
             'ensure_agy_harvester': mock.Mock(return_value=None),
             'require_served_agy': mock.Mock(),
+            'require_served_codex': mock.Mock(),
         }
         with contextlib.ExitStack() as stack:
             self.patched = {
@@ -166,6 +167,37 @@ class TestTheHost(_Starting):
         self.assertEqual(result.exit_code, 0, result.output)
         self.patched['ensure_agy_harvester'].assert_called_once()
         self.patched['require_served_agy'].assert_not_called()
+
+
+class TestCodex(_Starting):
+    """The Codex credential agent VMs get is the server's user's."""
+
+    def test_through_the_service_its_user_is_checked(self) -> None:
+        result = self.start('--sbx-service', '/run/sbx.sock')
+        self.assertEqual(result.exit_code, 0, result.output)
+        served = self.patched['require_served_codex'].call_args
+        self.assertIs(served.args[1], self.access().host())
+        self.assertFalse(served.kwargs['skip_login'])
+
+    def test_through_the_service_this_users_home_is_not_read(self) -> None:
+        self.start('--sbx-service', '/run/sbx.sock')
+        self.patched['preflight_codex_auth'].assert_not_called()
+        self.patched['preflight_codex_login'].assert_not_called()
+
+    def test_the_flag_skips_the_services_login_check(self) -> None:
+        result = self.start(
+            '--sbx-service', '/run/sbx.sock', '--skip-codex-check'
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        served = self.patched['require_served_codex'].call_args
+        self.assertTrue(served.kwargs['skip_login'])
+
+    def test_without_the_service_this_user_is_checked(self) -> None:
+        result = self.start(env={'OMNI_SBX_SERVICE': ''})
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.patched['preflight_codex_auth'].assert_called_once()
+        self.patched['preflight_codex_login'].assert_called_once()
+        self.patched['require_served_codex'].assert_not_called()
 
 
 if __name__ == '__main__':

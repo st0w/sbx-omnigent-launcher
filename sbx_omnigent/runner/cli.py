@@ -32,6 +32,7 @@ from sbx_omnigent.runner.preflight.sandbox import (
     preflight_sbx,
 )
 from sbx_omnigent.runner.preflight.served_agy import require_served_agy
+from sbx_omnigent.runner.preflight.served_codex import require_served_codex
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
     reclaim_for_resume,
@@ -49,6 +50,7 @@ from sbx_omnigent.runner.server_client import (
 )
 from sbx_omnigent.runner.status import RunStatus, status_path
 from sbx_omnigent.sbx_access.access import SbxAccess, sbx_access
+from sbx_omnigent.sbx_access.host_facts import HostFacts
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.vm_budget.disk import DiskReservations
 from sbx_omnigent.vm_budget.ledger import Ledger
@@ -345,8 +347,10 @@ def main(
     )
     # Before ANY VM is provisioned: a Codex pipeline on a dead token
     # would otherwise fail every turn, minutes and several microVMs in.
-    preflight_codex_auth(config)
-    preflight_codex_login(config, skip=skip_codex_check)
+    _check_codex(
+        config, access.host() if sbx_service else None,
+        skip_login=skip_codex_check,
+    )
     # Last, because it boots a VM: a host the setup or gate needs is
     # found missing here, not after every review has passed.
     preflight_egress(
@@ -409,6 +413,26 @@ def main(
             err=True,
         )
         _exit_now(EXIT_INTERRUPTED)
+
+
+def _check_codex(
+    config: PipelineConfig, served: HostFacts | None, *, skip_login: bool
+) -> None:
+    """
+    Refuse a Codex pipeline whose agent VMs would get a dead token.
+
+    :param config: The parsed pipeline.
+    :param served: The sbx service's host, for a runner that reaches
+        sbx through it: the token the VMs get is that user's. ``None``
+        for a runner that runs sbx itself, whose own token it is.
+    :param skip_login: ``--skip-codex-check``.
+    :raises click.ClickException: If the token is unusable.
+    """
+    if served is not None:
+        require_served_codex(config, served, skip_login=skip_login)
+        return
+    preflight_codex_auth(config)
+    preflight_codex_login(config, skip=skip_login)
 
 
 def _exit_now(code: int) -> None:

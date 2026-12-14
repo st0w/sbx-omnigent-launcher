@@ -2357,6 +2357,13 @@ when a Codex agent is bound:
 
 Either refusal names the fix: `codex login --device-auth` on the host.
 
+The login is the server's user's: the server copies the token into each VM. A
+runner that reaches sbx through the
+[sbx service](CLOUD.md#the-sbx-service) holds no Codex login of its own. It asks
+the service for both checks, which reads only the token's expiry and the
+handshake's outcome, never the token. Its refusals name the fix as the
+service's user, which is the server's.
+
 ## Agy notes
 
 Agy (`antigravity-native`) agents need the harvest/proxy-swap auth path — the
