@@ -18,6 +18,7 @@ from pathlib import Path
 _SETUP = Path('deploy/host/setup-runner.sh')
 _AGENT = Path('deploy/host/setup-agent-account.sh')
 _CHECK = Path('scripts/check-units.sh')
+_HOST = Path('deploy/host/omnigent-agent-host@.service')
 _UNITS = sorted(
     unit for unit in Path('deploy/host').iterdir()
     if unit.suffix in ('.service', '.socket')
@@ -28,6 +29,24 @@ def _run(*argv: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         list(argv), capture_output=True, text=True, check=False, timeout=60
     )
+
+
+def _wanted_by(unit: Path) -> set[str]:
+    """
+    The units that start *unit* once it is enabled.
+
+    :param unit: A unit file.
+    :returns: Each name in its ``[Install]`` section's ``WantedBy=``.
+    """
+    section = ''
+    wanted: set[str] = set()
+    for raw in unit.read_text().splitlines():
+        line = raw.strip()
+        if line.startswith('['):
+            section = line
+        elif section == '[Install]' and line.startswith('WantedBy='):
+            wanted.update(line.removeprefix('WantedBy=').split())
+    return wanted
 
 
 @unittest.skipIf(os.geteuid() == 0, 'never run the setup as root here')
@@ -261,6 +280,28 @@ class TestCheckUnits(unittest.TestCase):
 
     def test_no_files_passes(self) -> None:
         self.assertEqual(_run(str(_CHECK)).returncode, 0)
+
+
+class TestTheAgentHostUnit(unittest.TestCase):
+    """
+    A host that gave up comes back when the server does.
+
+    Omnigent's host exits 0 after the server refused it for about five
+    minutes, so ``Restart=on-failure`` leaves it stopped: on 2026-12-14
+    every host stayed down after a server outage until started by hand.
+    """
+
+    def test_a_server_start_starts_it(self) -> None:
+        self.assertIn('omnigent-server.service', _wanted_by(_HOST))
+
+    def test_the_boot_starts_it(self) -> None:
+        self.assertIn('multi-user.target', _wanted_by(_HOST))
+
+    def test_a_section_other_than_install_is_not_read(self) -> None:
+        with tempfile.TemporaryDirectory() as top:
+            unit = Path(top, 'probe.service')
+            unit.write_text('[Unit]\nWantedBy=a.target\n')
+            self.assertEqual(_wanted_by(unit), set())
 
 
 if __name__ == '__main__':

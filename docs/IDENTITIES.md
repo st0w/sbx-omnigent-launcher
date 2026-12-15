@@ -74,6 +74,16 @@ anything, and each is safe to run again.
    `ProtectSystem=full`, `ProtectHome`, `PrivateTmp` and the kernel
    protections. Not `RestrictNamespaces`, because Claude Code's sandbox
    needs user namespaces.
+
+   The host stops for good after a failure a restart would not fix: a
+   login it cannot use, or a server that refused it for about five
+   minutes. It exits 0 then, so systemd leaves it stopped. The unit is
+   also wanted by the server's unit, `omnigent-server.service`, so
+   every start of the server starts any host that stopped, and a host
+   that gave up while the server was down comes back with it. After
+   installing a new copy of the unit, run `systemctl daemon-reload`
+   and `systemctl reenable omnigent-agent-host@example` to make that
+   link.
 3. **Give it an Omnigent account.** As an admin, invite a member in the
    web UI (admin left off), register the account, and sign it in as
    the agent:
