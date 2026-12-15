@@ -47,7 +47,7 @@ from omnigent.server.managed_hosts import (
     _parse_host_config,
 )
 
-from sbx_omnigent import agy, claude, egress, session_mounts
+from sbx_omnigent import agy, claude, egress, google_hosts, session_mounts
 from sbx_omnigent._compat import load_agy_bridge
 from sbx_omnigent.defaults import (
     DEFAULT_EGRESS_ALLOW,
@@ -374,8 +374,8 @@ def _as_agy_location(value: object, agy_enabled: bool) -> str:
     Resolve ``sbx.agy_gcp_location``, default ``us``.
 
     It names a host each agy VM's swap secret covers
-    (:func:`agy.swap_hosts_for`), so with agy enabled a malformed one is
-    refused here rather than at every agy VM's launch.
+    (:func:`google_hosts.swap_hosts_for`), so with agy enabled a
+    malformed one is refused here rather than at every agy VM's launch.
 
     :param value: Raw config value.
     :param agy_enabled: Whether ``sbx.agy_enabled`` is on.
@@ -386,7 +386,7 @@ def _as_agy_location(value: object, agy_enabled: bool) -> str:
     location = _as_opt_str(value, 'sbx.agy_gcp_location') or 'us'
     if agy_enabled:
         try:
-            agy.swap_hosts_for(location)
+            google_hosts.swap_hosts_for(location)
         except ValueError as exc:
             raise ValueError(
                 f"server config 'sandbox.sbx.agy_gcp_location': {exc}"

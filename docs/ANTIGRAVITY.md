@@ -285,8 +285,11 @@ the inline case — is cleaner in principle but needs more moving parts, incl.
 - **The swap secrets name exact hosts, never a wildcard.** The swap used to target
   `**.googleapis.com`, which reached Storage, IAM and Secret Manager. Now it's
   Vertex AI (`aiplatform.googleapis.com` for agy 1.4.x, `aiplatform.us.rep` and
-  `aiplatform.eu.rep` for the multi-region locations agy 1.1.16 calls), Code Assist
-  (`cloudcode-pa`) and userinfo (`www`). Enterprise/GCP accounts call the 3-label
+  `aiplatform.eu.rep` for the multi-region locations agy 1.1.16 calls), the config
+  agy fetches before a turn (`businessaicode`, `businessaicode.us.rep` and
+  `businessaicode.eu.rep`), Code Assist (`cloudcode-pa`) and userinfo (`www`).
+  Without `businessaicode`, a turn fails before it starts with `fetching BAIC
+  default config: ... Approval required`. Enterprise/GCP accounts call the 3-label
   `aiplatform.us.rep.googleapis.com`, which a single-`*` wildcard misses; naming
   it exactly avoids that too. A regional `agy_gcp_location` adds its
   `<location>-aiplatform.googleapis.com`, chosen by the launcher from the server

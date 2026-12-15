@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import unittest
 
-from sbx_omnigent import agy, codex
+from sbx_omnigent import codex, google_hosts
 from sbx_omnigent.harness_egress import harness_egress
 
 
@@ -25,7 +25,7 @@ class TestAnAgyVm(unittest.TestCase):
         hosts = _hosts('agy')
         self.assertIn('aiplatform.googleapis.com', hosts)
         self.assertIn('www.googleapis.com', hosts)
-        self.assertEqual(hosts, agy.SWAP_HOSTS)
+        self.assertEqual(hosts, google_hosts.SWAP_HOSTS)
 
     def test_no_wildcard_and_no_other_google_service(self) -> None:
         hosts = _hosts('agy', update=True)
@@ -43,7 +43,7 @@ class TestAnAgyVm(unittest.TestCase):
     def test_updating_adds_the_updater_hosts(self) -> None:
         self.assertEqual(
             _hosts('agy', update=True),
-            (*agy.SWAP_HOSTS, *agy.UPDATE_EGRESS),
+            (*google_hosts.SWAP_HOSTS, *google_hosts.UPDATE_EGRESS),
         )
 
     def test_a_location_that_is_not_one_is_refused(self) -> None:

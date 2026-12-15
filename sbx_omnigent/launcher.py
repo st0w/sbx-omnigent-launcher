@@ -43,6 +43,7 @@ from omnigent.onboarding.sandboxes.types import SandboxCapabilities
 from sbx_omnigent import agy, claude, codex, gce_metadata, run_image, sbx_cli
 from sbx_omnigent import swarm as swarm_mod
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
+from sbx_omnigent.google_hosts import swap_hosts_for
 from sbx_omnigent.harness_egress import harness_egress
 from sbx_omnigent.repo_request import (
     base_repo_kwargs,
@@ -245,7 +246,7 @@ class SbxLauncher(ExecModelHostLauncher):
         turned off so it stays there; ``None`` keeps whatever the image
         carries. See :func:`claude.build_version_pin_script`.
     :param agy_update: Run ``agy update`` in every **agy** VM before its
-        host starts, with :data:`agy.UPDATE_EGRESS` allowed for that VM.
+        host starts, with its updater's hosts allowed for that VM.
         Off by default: the image pins agy because Omnigent's bridge
         drives agy's screen, and a newer agy can draw it differently.
         See :func:`agy.build_update_script`.
@@ -851,13 +852,12 @@ class SbxLauncher(ExecModelHostLauncher):
 
         The secret is scoped to this VM, so no other sandbox can use the
         Google token, and covers the hosts agy calls for the configured
-        location (:func:`agy.swap_hosts_for`). The harvester rewrites
-        its value every cycle, and ``sbx rm`` deletes it with the VM
-        (#130). A no-op unless ``agy_enabled``.
+        location (:func:`swap_hosts_for`). The harvester rewrites its
+        value every cycle, and ``sbx rm`` deletes it with the VM (#130).
 
         Fail-loud: without it every agy request in this VM carries the
         inert placeholder and is refused, which reads as agy failing to
-        sign in.
+        sign in. A no-op unless ``agy_enabled``.
 
         :param name: The agy VM.
         :raises click.ClickException: If the secret cannot be installed.
@@ -866,7 +866,7 @@ class SbxLauncher(ExecModelHostLauncher):
             return
         try:
             agy.install_swap_secret(
-                name, hosts=agy.swap_hosts_for(self._agy_gcp_location)
+                name, hosts=swap_hosts_for(self._agy_gcp_location)
             )
         except agy.AgyHarvestError as exc:
             raise click.ClickException(

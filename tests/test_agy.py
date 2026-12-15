@@ -29,7 +29,6 @@ from sbx_omnigent.agy import (
     HARVEST_LOG,
     PLACEHOLDER_TOKEN,
     SWAP_ENV,
-    SWAP_HOSTS,
     TRUSTED_BOX_DEFAULT,
     AgyHarvestError,
     AgyReloginNeeded,
@@ -47,10 +46,10 @@ from sbx_omnigent.agy import (
     restore_missing_workspace,
     set_custom_argv,
     spawn_harvester,
-    swap_hosts_for,
     swap_secret_scopes,
     wait_for_fresh_swap,
 )
+from sbx_omnigent.google_hosts import SWAP_HOSTS
 
 _REAL_TOKEN = 'ya29.' + 'A' * 255
 
@@ -409,31 +408,6 @@ class TestSetCustomArgv(unittest.TestCase):
         argv = set_custom_argv(sandbox='vm-1')
         hosts = [argv[i + 1] for i, a in enumerate(argv) if a == '--host']
         self.assertEqual(hosts, list(SWAP_HOSTS))
-
-    def test_the_hosts_are_exact_never_a_wildcard(self) -> None:
-        # The secret puts its placeholder in EVERY sandbox's
-        # environment, so a wildcard target handed the real Google
-        # token to any process in any sandbox, on any googleapis API:
-        # Storage, IAM, Secret Manager (#130).
-        for host in SWAP_HOSTS:
-            with self.subTest(host=host):
-                self.assertNotRegex(host, r'[*?\[\]]')
-                self.assertTrue(host.endswith('.googleapis.com'))
-
-    def test_the_hosts_are_the_ones_agy_authenticates_to(self) -> None:
-        self.assertEqual(SWAP_HOSTS, (
-            'aiplatform.googleapis.com',
-            'aiplatform.us.rep.googleapis.com',
-            'aiplatform.eu.rep.googleapis.com',
-            'cloudcode-pa.googleapis.com',
-            'www.googleapis.com',
-        ))
-
-    def test_no_sensitive_google_api_is_a_target(self) -> None:
-        for api in ('storage', 'iam', 'secretmanager', 'cloudkms',
-                    'compute', 'iamcredentials', 'sts', 'oauth2'):
-            with self.subTest(api=api):
-                self.assertNotIn(f'{api}.googleapis.com', SWAP_HOSTS)
 
     def test_scoped_to_one_sandbox_never_global(self) -> None:
         # A global secret is usable from every sandbox on the machine,
@@ -986,29 +960,6 @@ class TestAnAgyVmGetsItsSecretAtLaunch(unittest.TestCase):
         ):
             self._install(runner)
         self.assertEqual(len(runner.calls), 3)
-
-
-class TestSwapHostsFollowTheLocation(unittest.TestCase):
-    """Each agy VM's secret covers the Vertex AI host its configured
-    location calls, so a regional location needs no harvester flag."""
-
-    def test_multi_region_and_global_need_nothing_extra(self) -> None:
-        for location in ('us', 'eu', 'global', None):
-            with self.subTest(location=location):
-                self.assertEqual(swap_hosts_for(location), SWAP_HOSTS)
-
-    def test_a_regional_location_adds_its_endpoint(self) -> None:
-        self.assertEqual(
-            swap_hosts_for('us-central1'),
-            (*SWAP_HOSTS, 'us-central1-aiplatform.googleapis.com'),
-        )
-
-    def test_a_location_that_is_not_one_is_refused(self) -> None:
-        for location in ('', 'US', 'us central1', '../x', 'x.evil.com',
-                         'us-central1;rm'):
-            with self.subTest(location=location):
-                with self.assertRaises(ValueError):
-                    swap_hosts_for(location)
 
 
 class TestTheHarvesterKeepsEachVmsHosts(unittest.TestCase):

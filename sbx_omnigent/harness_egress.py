@@ -9,13 +9,14 @@ An agy VM's model hosts used to be left to a machine-wide sbx rule
 A host without that rule refused every agy turn: the first agy judge on
 a server set up with only scoped rules failed with ``Approval required
 for aiplatform.googleapis.com:443``. They are the hosts its swap secret
-covers (:func:`sbx_omnigent.agy.swap_hosts_for`), so the VM can reach
+covers (see :mod:`sbx_omnigent.google_hosts`), so the VM can reach
 exactly the APIs it authenticates to and no other Google service.
 """
 
 from __future__ import annotations
 
-from sbx_omnigent import agy, codex
+from sbx_omnigent import codex
+from sbx_omnigent.google_hosts import UPDATE_EGRESS, swap_hosts_for
 
 
 def harness_egress(
@@ -38,5 +39,5 @@ def harness_egress(
         return codex.CODEX_EGRESS
     if credential != 'agy':
         return ()
-    hosts = agy.swap_hosts_for(agy_location)
-    return (*hosts, *agy.UPDATE_EGRESS) if agy_update else hosts
+    hosts = swap_hosts_for(agy_location)
+    return (*hosts, *UPDATE_EGRESS) if agy_update else hosts
