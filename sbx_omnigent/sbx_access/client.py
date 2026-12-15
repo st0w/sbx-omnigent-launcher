@@ -1,9 +1,10 @@
 """
 A runner's side of the sbx service.
 
-Whose sandboxes a listing shows is read from the socket's peer
-credentials, not from the reply: the kernel says which user answered,
-so a listing can only end leases filed under that user.
+Whose sandboxes a listing shows is read from the credentials the
+kernel attaches to the reply, not from the reply's text: the kernel
+says which user answered, so a listing can only end leases filed under
+that user (see :mod:`sbx_omnigent.sbx_access.peer`).
 
 Every VM the service makes for this runner is named for the runner's
 project, which the service says, and charged to room the runner set
@@ -41,7 +42,7 @@ from sbx_omnigent.sbx_access.branch import (
     pack,
 )
 from sbx_omnigent.sbx_access.host_client import ServiceHost
-from sbx_omnigent.sbx_access.peer import peer_of
+from sbx_omnigent.sbx_access.peer import hear_senders, read_line
 from sbx_omnigent.sbx_access.protocol import (
     MAX_HOSTS,
     MAX_REPLY,
@@ -368,12 +369,15 @@ class ServiceAccess:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(timeout_s)
+                # Not the socket's peer credentials: under socket
+                # activation those name systemd, which made the socket.
+                hear_senders(sock)
                 sock.connect(self._path)
-                uid = peer_of(sock).uid
                 sock.sendall(line)
                 if payload is not None:
                     _send_payload(sock, *payload)
-                return read_reply(_read_line(sock)), uid
+                reply, uid = _read_line(sock)
+                return read_reply(reply), uid
         except (OSError, ProtocolError) as exc:
             raise ServiceError(
                 f'cannot use the sbx service at {self._path}: {exc}'
@@ -397,20 +401,18 @@ def _send_payload(sock: socket.socket, data: BinaryIO, size: int) -> None:
         sock.sendfile(data, 0, size)
 
 
-def _read_line(sock: socket.socket) -> bytes:
+def _read_line(sock: socket.socket) -> tuple[bytes, int]:
     """
-    The service's one reply line.
+    The service's one reply line, and the user who sent it.
 
-    :param sock: The connection.
-    :returns: The line, without its newline.
+    :param sock: The connection, hearing its senders.
+    :returns: The line, without its newline, and the sender's uid.
     :raises ProtocolError: If it is too long or incomplete.
+    :raises OSError: If the kernel cannot say who sent it, or it
+        names more than one user.
     """
-    data = b''
-    while b'\n' not in data:
-        if len(data) > MAX_REPLY:
-            raise ProtocolError('the reply is too long')
-        chunk = sock.recv(65536)
-        if not chunk:
-            raise ProtocolError('the reply ended before its newline')
-        data += chunk
-    return data.split(b'\n', 1)[0]
+    try:
+        data, sender = read_line(sock, MAX_REPLY)
+    except (EOFError, ValueError) as exc:
+        raise ProtocolError(str(exc)) from exc
+    return data, sender.uid
