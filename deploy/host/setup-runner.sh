@@ -49,6 +49,18 @@ die() {
   exit 2
 }
 
+# Whether user $1 may use path $3 as $2 asks (r, w and x combined), as
+# the kernel answers it, ACL entries included. Not /usr/bin/test: on
+# some systems (Rust coreutils) its -r, -w and -x read only the mode
+# bits, and say no to access an ACL entry grants.
+can() {
+  runuser -u "$1" -- /usr/bin/python3 -I -c \
+    'import os, sys
+modes = {"r": os.R_OK, "w": os.W_OK, "x": os.X_OK}
+sys.exit(not os.access(sys.argv[2], sum(modes[m] for m in sys.argv[1])))' \
+    "$2" "$3"
+}
+
 # The path itself, with no link, '..', '.' or doubled '/' in it: every
 # check below then holds for the folder the runner and server use.
 require_real() {
@@ -117,6 +129,7 @@ within "$run_root" "$worktree_root/$BUDGET_DIR" \
 
 [ "$(id -u)" -eq 0 ] || die 'run as root'
 command -v setfacl >/dev/null || die 'install the acl package first'
+[ -x /usr/bin/python3 ] || die 'install python3 first'
 id -u "$server_user" >/dev/null 2>&1 || die "no user '$server_user'"
 server_uid=$(id -u "$server_user")
 [ "$server_uid" -ne 0 ] || die 'the server must not run as root'
@@ -182,11 +195,11 @@ setfacl -m "u:$server_user:rwx,d:u:$server_user:rwx,d:u:$runner:rwx,m::rwx,d:m::
 install -d -o "$runner" -g "$runner" -m 0700 "$home/omnigent-login"
 
 # Proof, as each user, that it reaches what it needs.
-runuser -u "$runner" -- test -r "$budget/$runner_uid" \
+can "$runner" rx "$budget/$runner_uid" \
   || die "$runner cannot reach $budget: a folder above it keeps it out"
-runuser -u "$runner" -- test -w "$run_root" \
+can "$runner" wx "$run_root" \
   || die "$runner cannot write $run_root"
-runuser -u "$server_user" -- test -w "$run_root" \
+can "$server_user" wx "$run_root" \
   || die "$server_user cannot reach $run_root: a folder above it keeps it out"
 
 cat <<EOF

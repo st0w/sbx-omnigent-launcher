@@ -514,8 +514,11 @@ runs as root.
 **Checks that prove each boundary**, as the runner's user
 (`runuser -u run-example -- <command>`):
 
-- It cannot use KVM, so it cannot boot a VM itself: `test -r
-  /dev/kvm` and `test -w /dev/kvm` both fail.
+- It cannot use KVM, so it cannot boot a VM itself:
+  `bash -c 'test -r /dev/kvm || test -w /dev/kvm'` fails. That is
+  bash's own `test`, which asks the kernel. `/usr/bin/test` is Rust
+  coreutils on some systems, and reads only the mode bits, so it
+  misses access an ACL entry grants.
 - It cannot list the worktree root (`ls /path/to/worktrees` is
   refused) or write in it, and it cannot remove another user's VM
   budget records.
