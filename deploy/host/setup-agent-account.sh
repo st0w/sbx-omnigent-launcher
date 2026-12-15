@@ -23,7 +23,7 @@
 # pipeline runner runs as, which clones the checkout into its mirror
 # (run-<project> for a runner of its own; see setup-runner.sh), or the
 # server's user when every runner runs as it. A project with no
-# pipeline names none.
+# pipeline names none. drop-checkout-reader.sh takes a reader off.
 #
 # A default ACL keeps files created later group-writable whatever the
 # creator's umask, and keeps the reader's read on them.
@@ -68,6 +68,16 @@ command -v setfacl >/dev/null || die 'install the acl package first'
 agent="agent-$project"
 group="dev-$project"
 home="/var/lib/$agent"
+
+# Everyone but these loses access below, so refuse while a unit names
+# the checkout or another user's process works in it: it would fail at
+# its next start (see check-path-unused.sh).
+keep=(--except "$human")
+[ -z "$reader" ] || keep+=(--except "$reader")
+! id -u -- "$agent" >/dev/null 2>&1 || keep+=(--except "$agent")
+here=$(dirname -- "$(realpath -- "$0")")
+"$here/check-path-unused.sh" "${keep[@]}" "$checkout" \
+  || die 'nothing was changed'
 
 getent group "$group" >/dev/null || groupadd --system "$group"
 if ! id -u "$agent" >/dev/null 2>&1; then
