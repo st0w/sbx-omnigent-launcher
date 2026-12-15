@@ -503,6 +503,8 @@ needed for agent VMs:
 - the Vertex AI host for `sandbox.sbx.agy_gcp_location`
   (`aiplatform.googleapis.com`, plus `aiplatform.us.rep` and `aiplatform.eu.rep`,
   or `<location>-aiplatform` for a regional location);
+- the config agy fetches before a turn (`businessaicode.googleapis.com`, plus
+  `businessaicode.us.rep` and `businessaicode.eu.rep`);
 - Code Assist (`cloudcode-pa.googleapis.com`) and userinfo
   (`www.googleapis.com`);
 - with `agy_update` on, agy's updater and its download host.
@@ -537,8 +539,9 @@ it with the VM. Run `sbx secret ls` to see one per agy VM, under the VM's name.
 
 Each secret names the exact hosts agy authenticates to, never a wildcard: Vertex AI
 (`aiplatform.googleapis.com`, `aiplatform.us.rep.googleapis.com`,
-`aiplatform.eu.rep.googleapis.com`), Code Assist (`cloudcode-pa.googleapis.com`)
-and userinfo (`www.googleapis.com`). A regional `agy_gcp_location` such as
+`aiplatform.eu.rep.googleapis.com`), agy's config (`businessaicode.googleapis.com`,
+`businessaicode.us.rep.googleapis.com`, `businessaicode.eu.rep.googleapis.com`),
+Code Assist (`cloudcode-pa.googleapis.com`) and userinfo (`www.googleapis.com`). A regional `agy_gcp_location` such as
 `us-central1` adds `us-central1-aiplatform.googleapis.com`; nothing else is needed
 for one. `sbx policy log <sandbox>` shows the listed hosts as `forward`
 (decrypted, so the swap happens) and every other Google host as `forward-bypass`.

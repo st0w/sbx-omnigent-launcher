@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from sbx_omnigent import agy, gce_metadata
+from sbx_omnigent import agy, gce_metadata, google_hosts
 
 #: The VM's ``sh`` is dash, which lacks bash-only syntax; fall back to
 #: ``/bin/sh`` only where dash is not installed.
@@ -142,7 +142,7 @@ class TestTheUpdateEgress(unittest.TestCase):
         # Measured on 2026-10-25 from `sbx policy log` in a VM whose
         # only per-VM rule was the updater: these two, nothing else.
         self.assertEqual(
-            agy.UPDATE_EGRESS,
+            google_hosts.UPDATE_EGRESS,
             (
                 'antigravity-cli-auto-updater-974169037036.us-central1.run.app',
                 'storage.googleapis.com',

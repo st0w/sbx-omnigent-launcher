@@ -18,7 +18,7 @@ from unittest import mock
 
 import click
 
-from sbx_omnigent import agy
+from sbx_omnigent import agy, google_hosts
 from sbx_omnigent.launcher import SbxLauncher
 
 
@@ -220,7 +220,7 @@ class TestAnAgyVmGetsItsOwnSwapSecret(unittest.TestCase):
         launcher = SbxLauncher(agy_enabled=True)
         with mock.patch.object(agy, 'install_swap_secret') as install:
             launcher._install_agy_swap_secret('box')
-        install.assert_called_once_with('box', hosts=agy.SWAP_HOSTS)
+        install.assert_called_once_with('box', hosts=google_hosts.SWAP_HOSTS)
 
     def test_a_regional_location_adds_its_endpoint(self) -> None:
         launcher = SbxLauncher(
