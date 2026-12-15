@@ -66,7 +66,9 @@ anything, and each is safe to run again.
    commit messages and PR bodies and the human reads them.
 
    It refuses a checkout written through a link, root as the human or
-   the reader, and an existing `agent-example` with another home.
+   the reader, and an existing `agent-example` with another home. It
+   also refuses while a systemd unit names the checkout, or while a
+   process of anyone it would shut out works in it (see below).
 2. **Start its host.** Install `deploy/host/omnigent-agent-host@.service`
    with your venv in place of `/path/to/venv` (its header shows how),
    then `systemctl enable --now omnigent-agent-host@example`. The unit
@@ -153,6 +155,28 @@ service, `deploy/host/setup-runner.sh`, the runner's account
 `pipeline-example`, its environment file and its publish token. Name
 `run-example` as the reader when you set up the project's agents, so
 the runner can clone the checkout.
+
+A project that named the server's user as its reader, and later gets a
+runner of its own, is set up again with `run-example` as the reader.
+Then take the server's user off:
+
+```bash
+sudo /path/to/sbx-omnigent-launcher/deploy/host/drop-checkout-reader.sh /path/to/example <server-user>
+```
+
+Both scripts first run `deploy/host/check-path-unused.sh`. They change
+nothing while a systemd unit names the checkout, or while a process
+that would lose access works in it. A running process keeps its
+working folder after it loses access, so the failure would show only
+at its next start, perhaps days later. So no service runs from a
+checkout: give the server a working folder of its own, such as its
+home. After dropping a reader, restart each service it runs and check
+that it comes back. Run the check yourself before any other change
+that takes access away:
+
+```bash
+sudo /path/to/sbx-omnigent-launcher/deploy/host/check-path-unused.sh --only <user> /path/to/example
+```
 
 ### Checks that prove each boundary
 
