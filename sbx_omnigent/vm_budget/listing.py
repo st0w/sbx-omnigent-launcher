@@ -5,8 +5,8 @@ Only names are read (``sbx ls -q``), and only to test membership. sbx
 lists only the sandboxes of the user who runs it, so a listing carries
 that user's uid: it can only end leases filed under that uid. A runner
 that does not run sbx itself gets its listing from the sbx service,
-which names the server's user by the socket's peer credentials (see
-:mod:`sbx_omnigent.sbx_access.client`).
+and the kernel names the user who sent it (see
+:mod:`sbx_omnigent.sbx_access.peer`).
 """
 
 from __future__ import annotations

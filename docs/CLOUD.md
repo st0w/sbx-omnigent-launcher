@@ -229,7 +229,11 @@ sandbox:
   held. sbx lists only the calling user's sandboxes, so a created VM of
   another user is counted until that user finds it gone. A runner that
   reaches sbx through the sbx service (below) judges the server's VMs
-  by the service's listing, which names the user who answered.
+  by the service's listing. The kernel names the user who sent it: the
+  runner has it attach the sender's credentials to the reply
+  (`SO_PASSCRED`). The socket's own peer credentials would not do,
+  since under socket activation they name systemd, which made the
+  socket, and then none of the server's VMs would ever end.
 - A lease or reservation lives only while its process runs as the uid
   whose subfolder holds it, so nobody can tie room to another user's
   process.
