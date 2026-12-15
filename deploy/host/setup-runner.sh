@@ -34,6 +34,10 @@
 # and gives run-<project> passage (no read) through <worktree-root>,
 # by ACL, to reach the budget. It prints the lines to add to the sbx
 # service's config and the server's, and what is left to do by hand.
+#
+# The runner has one name everywhere: run-<project> is its OS user,
+# its Omnigent account and the name of its publish token on GitHub, so
+# no step names it differently.
 set -euo pipefail
 
 #: The group every runner's user and the server's user share.
@@ -216,16 +220,17 @@ Left to do, in order:
 2. Add the runner's account to the server's config, under
    sandbox.sbx.run_roots:
 
-     pipeline-$project: $run_root
+     $runner: $run_root
 
 3. Restart the server and the sbx service: $server_user joined
    $GROUP, which a running process does not see.
 
-4. Invite the Omnigent account pipeline-$project (admin off), register
-   it, and sign it in as the runner:
+4. Invite the Omnigent account $runner, the OS user's own name (admin
+   off), register it, and sign it in as the runner:
 
      runuser -u $runner -- env HOME=$home/omnigent-login /path/to/venv/bin/omnigent login <server-url>
 
 5. Give $runner read access to the project's checkout (the pipeline's
-   repo:), its publish token, and its environment file.
+   repo:), its publish token, and its environment file. Name the token
+   $runner on GitHub too.
 EOF

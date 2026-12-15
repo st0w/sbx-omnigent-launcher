@@ -39,7 +39,7 @@ For each project `<project>`:
 | --- | --- | --- |
 | Interactive agents | OS user `agent-<project>`, its own Omnigent account | `deploy/host/setup-agent-account.sh` |
 | Group `dev-<project>` | `agent-<project>` and the human, who share the checkout | the same |
-| Pipeline runner | OS user `run-<project>`, Omnigent account `pipeline-<project>` | `deploy/host/setup-runner.sh` |
+| Pipeline runner | `run-<project>`: its OS user, its Omnigent account and its publish token's name | `deploy/host/setup-runner.sh` |
 | Publish token | one per repo, readable by `run-<project>` only | you |
 
 Run the scripts as root. Each refuses what is unsafe before changing
@@ -152,7 +152,7 @@ form skips included files.
 
 See [A runner per project](CLOUD.md#a-runner-per-project): the sbx
 service, `deploy/host/setup-runner.sh`, the runner's account
-`pipeline-example`, its environment file and its publish token. Name
+`run-example`, its environment file and its publish token. Name
 `run-example` as the reader when you set up the project's agents, so
 the runner can clone the checkout.
 

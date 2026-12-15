@@ -16,7 +16,7 @@ in::
       sbx:
         worktree_root: /path/to/worktrees
         run_roots:
-          pipeline-example: /path/to/worktrees/runs/example
+          run-example: /path/to/worktrees/runs/example
 
 With it set, a session's owner decides what its VM may mount:
 
