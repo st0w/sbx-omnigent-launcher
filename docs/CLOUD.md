@@ -398,7 +398,7 @@ sandbox:
   sbx:
     worktree_root: /path/to/worktrees
     run_roots:
-      pipeline-example: /path/to/runs/example
+      run-example: /path/to/runs/example
 ```
 
 - A session of an account listed there mounts only a folder under its
@@ -485,14 +485,15 @@ runs as root.
      (`systemctl enable --now omni-sbx-service.socket`; `systemctl
      restart omni-sbx-service` once it runs): the server's user has
      joined `omni-runners`, which a running process does not see;
-   - invite the account `pipeline-example` in the web UI (admin off),
-     register it, and sign it in as the runner, with the login folder
-     as `HOME` (see "Servers with accounts" in
+   - invite the account `run-example`, the OS user's own name, in the
+     web UI (admin off), register it, and sign it in as the runner,
+     with the login folder as `HOME` (see "Servers with accounts" in
      [PIPELINES.md](PIPELINES.md#servers-with-accounts)).
 3. Give `run-example` read access to what only this project's runner
    needs: the project's checkout (its pipeline's `repo:`), its publish
-   token, and an environment file for `scripts/run-runner.sh`, owned
-   by root, in the runner's group, mode 0640:
+   token (named `run-example` on GitHub too, so the runner has one name
+   everywhere), and an environment file for `scripts/run-runner.sh`,
+   owned by root, in the runner's group, mode 0640:
 
    ```bash
    OMNI_SBX_SERVICE=/run/omni-sbx/service.sock
