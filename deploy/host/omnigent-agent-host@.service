@@ -8,6 +8,10 @@
 #   sed 's#/path/to/venv#/real/venv#' omnigent-agent-host@.service \
 #     > /etc/systemd/system/omnigent-agent-host@.service
 #
+# After installing a new copy, run systemctl daemon-reload, then
+# systemctl reenable omnigent-agent-host@<project> for each project, so
+# the links [Install] asks for are made again.
+#
 # The venv's own python, never a link to it: a link elsewhere would
 # start Python outside the venv. -P keeps the working folder off the
 # import path.
@@ -25,8 +29,14 @@ WorkingDirectory=~
 ExecStart=/path/to/venv/bin/python -P -m omnigent.host.service_entry --server http://127.0.0.1:6767
 Restart=on-failure
 RestartSec=10s
-# Omnigent's exit status for a permanent sign-in or config failure
-# (78), and SIGTERM's (143): a restart would not help.
+# Omnigent's host gives up on a failure a restart would not fix: a
+# sign-in or config it cannot use, or a server that refused it 100
+# times in a row (about five minutes). It then exits 0, not its own
+# status for that (78), so on-failure leaves it stopped rather than
+# restarting it in a loop. The server's start starts it again
+# (WantedBy= below), so a host that gave up while the server was down
+# comes back with the server. 78 stays listed in case a later Omnigent
+# passes it through, with SIGTERM's 143.
 RestartPreventExitStatus=78 143
 
 # The agents run unsandboxed on the host, so the account's file
@@ -48,4 +58,6 @@ LockPersonality=yes
 RestrictRealtime=yes
 
 [Install]
-WantedBy=multi-user.target
+# Started at boot, and whenever the server starts, its automatic
+# restarts included. Starting a host that runs already does nothing.
+WantedBy=multi-user.target omnigent-server.service
