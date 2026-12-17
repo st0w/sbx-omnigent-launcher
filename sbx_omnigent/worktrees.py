@@ -95,7 +95,7 @@ def _run_default(
     :param env: Full environment for the child, or ``None`` to inherit
         this process's. Used to scope a publish token to just the
         commands that need it (see
-        :meth:`WorktreeManager._run_publish`).
+        :meth:`WorktreeManager.run_publish`).
     :returns: Captured stdout.
     :raises click.ClickException: If the command exits non-zero.
     """
@@ -222,7 +222,7 @@ class WorktreeManager:
         that may have taken hours, and a token captured at startup can
         be rotated or expired by then — which cost a finished module
         its pull request. A callable is read lazily and re-read once if
-        the credential is rejected. See :meth:`_run_publish`.
+        the credential is rejected. See :meth:`run_publish`.
     :param pipeline: The pipeline whose run records (retained bundles,
         disk measurements) this manager files; see
         :class:`~sbx_omnigent.record_paths.RecordPaths`.
@@ -291,7 +291,7 @@ class WorktreeManager:
         """
         File one issue on the publish repository.
 
-        Goes through :meth:`_run_publish`, so it inherits the publish
+        Goes through :meth:`run_publish`, so it inherits the publish
         identity, the rotated-credential retry and the redaction that
         the pull-request path already has.
 
@@ -315,12 +315,12 @@ class WorktreeManager:
                 '--body', neutralize_mentions(body)]
         label_args = [arg for name in labels for arg in ('--label', name)]
         try:
-            return self._run_publish(base + label_args).strip() or None
+            return self.run_publish(base + label_args).strip() or None
         except click.ClickException:
             if not labels:
                 return None
         try:
-            return self._run_publish(base).strip() or None
+            return self.run_publish(base).strip() or None
         except click.ClickException:
             return None
 
@@ -346,7 +346,7 @@ class WorktreeManager:
         """
         slug = github_slug(repo_url)
         try:
-            listing = json.loads(self._run_publish([
+            listing = json.loads(self.run_publish([
                 'gh', 'label', 'list', '-R', slug,
                 '--json', 'name', '--limit', '1000',
             ]))
@@ -363,7 +363,7 @@ class WorktreeManager:
             if name.casefold() in existing:
                 continue
             try:
-                self._run_publish([
+                self.run_publish([
                     'gh', 'label', 'create', name, '-R', slug,
                     '--color', colour, '--description', description,
                 ])
@@ -386,7 +386,7 @@ class WorktreeManager:
         """
         slug = github_slug(repo_url)
         try:
-            return parse_issue_list(self._run_publish([
+            return parse_issue_list(self.run_publish([
                 'gh', 'issue', 'list', '-R', slug,
                 '--state', 'all', '--limit', str(limit),
                 '--json', 'url,title,body',
@@ -394,7 +394,7 @@ class WorktreeManager:
         except click.ClickException:
             return None
 
-    def _run_publish(self, cmd: list[str]) -> str:
+    def run_publish(self, cmd: list[str]) -> str:
         """
         Run a publish command as the publish identity.
 
@@ -700,7 +700,7 @@ class WorktreeManager:
             raise click.ClickException(
                 f'refusing to publish branch {branch!r} onto base {base!r}'
             )
-        self._run_publish(
+        self.run_publish(
             [
                 'git',
                 '-C',
@@ -725,7 +725,7 @@ class WorktreeManager:
             body=body,
             draft=draft,
         )
-        return self._run_publish(cmd).strip()
+        return self.run_publish(cmd).strip()
 
     def dispose_swarm(self, swarm_id: str) -> None:
         """
@@ -1978,7 +1978,7 @@ class WorktreeManager:
             raise click.ClickException(
                 f'refusing to publish onto base branch {base!r}'
             )
-        self._run_publish(
+        self.run_publish(
             [
                 'git',
                 '-C',
@@ -2001,7 +2001,7 @@ class WorktreeManager:
             body=body,
             draft=draft,
         )
-        return self._run_publish(cmd).strip()
+        return self.run_publish(cmd).strip()
 
     def edit_pr_body(self, repo_url: str, pr_url: str, body: str) -> None:
         """
@@ -2032,7 +2032,7 @@ class WorktreeManager:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, 'w', encoding='utf-8') as handle:
                 handle.write(payload)
-            self._run_publish([
+            self.run_publish([
                 'gh', 'api', '--method', 'PATCH',
                 f'repos/{slug}/pulls/{number}', '--input', path,
             ])
@@ -2061,7 +2061,7 @@ class WorktreeManager:
             return None
         slug = github_slug(repo_url)
         try:
-            out = self._run_publish([
+            out = self.run_publish([
                 'gh', 'api', f'repos/{slug}/compare/{branch}...{commit}',
                 '--jq', '.ahead_by',
             ])

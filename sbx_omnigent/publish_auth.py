@@ -60,7 +60,7 @@ def redact(text: str, secret: str | None) -> str:
 #: Substrings that mark a failed publish as a CREDENTIAL failure
 #: rather than a repository one, lower-cased for matching. Only these
 #: earn the one re-read-and-retry in
-#: :meth:`WorktreeManager._run_publish` — a missing branch or a
+#: :meth:`WorktreeManager.run_publish` — a missing branch or a
 #: protected base must fail immediately, not get tried twice with a
 #: different token.
 #:
