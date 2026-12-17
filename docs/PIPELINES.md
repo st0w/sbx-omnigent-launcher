@@ -638,14 +638,57 @@ cannot approve a pull request it opened.
   new commit, which needs a new approval.
 - The runner then comments with a link to your review and closes the pull
   request. The plan itself ships with the code as its plan of record.
-- A resumed run finds the plan's open pull request and pushes to it again
-  rather than opening another; a plan that changed needs a new approval.
+- A resumed run whose plan is not yet approved finds the plan's open pull
+  request and pushes to it again rather than opening another; a plan that
+  changed needs a new approval. A resumed run whose planning finished keeps its
+  plan and does not ask again (see below).
 
 Your numeric id is the `id` in `gh api users/<login>`. The runner refuses to
 start when the publish token acts as the approver, since anything holding that
-token could approve as you, and when the publish target is not on GitHub. No
-other token on the host may act as the approver with write access to pull
-requests either: the runner cannot check that one for you.
+token could approve as you; when the publish target is not on GitHub; and when
+the pipeline's first stage is not its planner, on its own, since a pipeline
+with no planner would build with no approval, and a stage ahead of the planner
+would run before it.
+
+#### What the approval protects
+
+The approval proves that you approved only while no agent can act as you on
+GitHub, and no agent can change what the runner checks. Keep each of these
+true:
+
+- **No agent can reach a credential of the approver's account** that may
+  review pull requests: a token, a `gh` login or a browser session. One is
+  enough for an agent to approve its own plans. The runner cannot check this
+  for you. An account other than the approver's is no help to an agent while
+  the approver is fixed, since only the approver's review counts.
+- **No agent chooses the runner's flags or environment.** Whoever starts the
+  runner chooses `--plan-approval` and `--plan-approver`: an agent that can
+  name the approver, and holds a token of any second account, names that
+  account and approves with it. The runner also believes what `gh` tells it,
+  so an agent that can set its `PATH`, its `gh` configuration, a proxy or a
+  certificate bundle can fake a review. When agents start runs, they start a
+  unit whose command and environment file belong to root, and give it nothing
+  but a run id.
+- **No agent chooses the pipeline.** The pipeline file says which stage plans,
+  what the build runs and where its VMs may connect. The runner's check on the
+  first stage stops a build ahead of the approval, but an agent that can edit
+  the file can still change what the build does once you approve. Point the
+  runner at a copy the agents cannot change, never at a checkout they write
+  to.
+- **No agent can resume a run.** A resumed run whose planning finished keeps
+  the plan its saved state records, however that plan was approved: a run
+  planned with `--plan-approval session` and resumed with `github` builds with
+  no review. Keep the run's state, and the means to resume it, to the runner's
+  own user.
+
+What an approval does not do:
+
+- It approves the plan, not the code. Reviewers check the build against the
+  plan, but nothing makes the code follow it. Review the code's pull request as
+  you would any other, and protect the base branch with a rule that needs your
+  review, so that even the publish token cannot land code without you.
+- The plan is an agent's writing. Read all of it, as you would code: a long
+  plan can bury an instruction.
 
 ### Plan of record
 
@@ -2263,7 +2306,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--publish-repo` | Push target for publish (default: `repo`). |
 | `--keep` | Leave the microVMs + worktrees up for inspection instead of tearing down. |
 | `--no-interactive-plan` | Don't block the plan stage on human approval — use the planner's single-turn output as-is. |
-| `--plan-approval` | `session` (default): you approve by typing `APPROVED` in the planner session. `digest`: only an approval record naming the plan's digest counts (see [Approval by digest](#approval-by-digest)). `github`: once the plan is final, a review on GitHub by `--plan-approver` starts the build (see [Approval on GitHub](#approval-on-github)). Refused with `--no-interactive-plan`. |
+| `--plan-approval` | `session` (default): you approve by typing `APPROVED` in the planner session. `digest`: only an approval record naming the plan's digest counts (see [Approval by digest](#approval-by-digest)). `github`: once the plan is final, a review on GitHub by `--plan-approver` starts the build, and the pipeline's first stage must be its planner (see [Approval on GitHub](#approval-on-github)). Refused with `--no-interactive-plan`. |
 | `--plan-approver` | With `--plan-approval github`, and only then: the numeric GitHub user id whose approval starts the build. The publish token must act as another account. |
 | `--no-auto-harvest` | Don't start an agy token harvester for this run; refuse instead when the swap secret is stale (use when one runs elsewhere). Through `--sbx-service` none is ever started: the service's user runs it. |
 | `--skip-disk-check` | Skip the preflight that refuses to start when free disk, less what other runs have set aside, can't cover the run's microVMs and worktrees. The run still sets its own estimate aside, so a run started after it counts it (see [Disk requirements](../README.md#disk-requirements)). |
