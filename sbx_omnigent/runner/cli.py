@@ -16,6 +16,11 @@ from sbx_omnigent.runner.agents import AgentInstaller, install_agents
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
 from sbx_omnigent.runner.plan_approval.digest import approval_source
+from sbx_omnigent.runner.plan_approval.github_setup import (
+    check_plan_approval,
+    github_gate,
+    refuse_github_target,
+)
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
     preflight_egress,
@@ -186,12 +191,21 @@ EXIT_INTERRUPTED = 130
 )
 @click.option(
     '--plan-approval',
-    type=click.Choice(['session', 'digest']),
+    type=click.Choice(['session', 'digest', 'github']),
     default='session',
     show_default=True,
     help='How the plan is approved: a human typing APPROVED in the '
-    "planner session, or an approval record naming the plan's digest "
+    "planner session; an approval record naming the plan's digest; or, "
+    'once the plan is final, a review on GitHub by --plan-approver '
     '(a run an agent starts; see docs/PIPELINES.md).',
+)
+@click.option(
+    '--plan-approver',
+    type=click.IntRange(min=1),
+    default=None,
+    help='With --plan-approval github: the numeric GitHub user id whose '
+    'approval starts the build. The publish token must act as another '
+    'account.',
 )
 @click.option(
     '--no-auto-approve',
@@ -236,16 +250,15 @@ def main(
     keep: bool,
     no_interactive_plan: bool,
     plan_approval: str,
+    plan_approver: int | None,
     no_auto_approve: bool,
     skip_agy_check: bool,
     skip_codex_check: bool,
 ) -> None:
     """Fire a pipeline.yaml; provision-only when it has no task."""
-    if no_interactive_plan and plan_approval != 'session':
-        raise click.UsageError(
-            '--no-interactive-plan approves no plan, so it cannot be '
-            'combined with --plan-approval digest'
-        )
+    check_plan_approval(
+        plan_approval, plan_approver, interactive=not no_interactive_plan
+    )
     config = load_pipeline(config_path)
     # Where this run keeps its work; a run root another user could
     # change is refused here, before anything is written to it.
@@ -294,6 +307,19 @@ def main(
     # what the server publishes there, read above and below.
     runs = runs_root(
         home.base, config.name, run_id or config.name, resume=resume
+    )
+    # Before any VM: a token that could approve as the approver makes
+    # the approval worthless, and it is one call to tell.
+    refuse_github_target(
+        plan_approver,
+        repo_url=publish_repo or config.repo,
+        manager=lambda: _worktree_manager(
+            config,
+            canonical_root=home.canonical_root,
+            worktree_root=runs,
+            publish_token=publish_token_provider,
+            access=access,
+        ),
     )
     # Before anything touches sbx, including the resume reclaim below,
     # which disposes VMs through the server.
@@ -387,6 +413,7 @@ def main(
             keep=keep,
             no_interactive_plan=no_interactive_plan,
             plan_approval=plan_approval,
+            plan_approver=plan_approver,
             gate_egress=operator_egress,
             vm_budget=vm_budget,
             pipeline_image=pipeline_image,
@@ -491,6 +518,7 @@ def _drive(
     keep: bool,
     no_interactive_plan: bool,
     plan_approval: str = 'session',
+    plan_approver: int | None = None,
     gate_egress: tuple[str, ...] | None = None,
     vm_budget: Ledger | None = None,
     pipeline_image: str | None = None,
@@ -510,16 +538,17 @@ def _drive(
     status = RunStatus(
         status_path(worktree_root, run), run_id=run, pipeline=config.name
     )
+    manager = _worktree_manager(
+        config,
+        canonical_root=canonical_root,
+        worktree_root=worktree_root,
+        publish_token=publish_token,
+        access=access,
+    )
     runner = PipelineRunner(
         config,
         session_client=client,
-        worktree_manager=_worktree_manager(
-            config,
-            canonical_root=canonical_root,
-            worktree_root=worktree_root,
-            publish_token=publish_token,
-            access=access,
-        ),
+        worktree_manager=manager,
         run_id=run,
         agent_ids=agent_ids,
         publish_repo=publish_repo,
@@ -537,6 +566,15 @@ def _drive(
             status=status,
             runs=worktree_root,
             run_id=run,
+        ),
+        final_gate=github_gate(
+            plan_approver,
+            manager,
+            run_id=run,
+            repo_url=publish_repo or config.repo,
+            base_branch=config.base_branch,
+            client=client,
+            status=status,
         ),
         # The flag, else the pipeline's own, else the default.
         turn_timeout=next(

@@ -10,8 +10,10 @@ import json
 import unittest
 
 from sbx_omnigent.runner.plan_approval.github_review import (
+    OpenPull,
     PlanPull,
     Review,
+    parse_open_pulls,
     parse_plan_file,
     parse_pull,
     parse_reviews,
@@ -238,6 +240,47 @@ class TestNoApproval(unittest.TestCase):
         self.assertIn('not the final plan', reason)
 
 
+class TestARequestForChanges(unittest.TestCase):
+    """The approver's request for changes reopens planning."""
+
+    def changes(self, *reviews: dict[str, object]) -> Review | None:
+        return verdict(
+            pull=_pull(), reviews=_reviews(*reviews),
+            plan_file=_PLAN.encode(), approver=_APPROVER, commit=_HEAD,
+            plan=_PLAN,
+        ).changes
+
+    def test_one_on_the_commit_is_returned(self) -> None:
+        found = self.changes(_review(state='CHANGES_REQUESTED', number=4))
+        assert found is not None
+        self.assertEqual(found.id, 4)
+
+    def test_it_is_no_approval(self) -> None:
+        found = verdict(
+            pull=_pull(),
+            reviews=_reviews(_review(state='CHANGES_REQUESTED')),
+            plan_file=_PLAN.encode(), approver=_APPROVER, commit=_HEAD,
+            plan=_PLAN,
+        )
+        self.assertIsNone(found.review)
+
+    def test_one_on_an_earlier_commit_is_already_answered(self) -> None:
+        self.assertIsNone(self.changes(
+            _review(state='CHANGES_REQUESTED', commit=_OLD)
+        ))
+
+    def test_another_accounts_does_not_count(self) -> None:
+        self.assertIsNone(self.changes(
+            _review(state='CHANGES_REQUESTED', user=_OTHER)
+        ))
+
+    def test_an_approval_after_it_wins(self) -> None:
+        self.assertIsNone(self.changes(
+            _review(state='CHANGES_REQUESTED', number=1),
+            _review(number=2),
+        ))
+
+
 class TestTheApprover(unittest.TestCase):
     def test_an_approver_that_is_not_a_positive_id_is_refused(self) -> None:
         for bad in (0, -1):
@@ -246,6 +289,34 @@ class TestTheApprover(unittest.TestCase):
                     pull=_pull(), reviews=[], plan_file=None,
                     approver=bad, commit=_HEAD, plan=_PLAN,
                 )
+
+
+class TestReadingOpenPulls(unittest.TestCase):
+    """The plan pull request a resumed run finds again."""
+
+    def test_each_is_read(self) -> None:
+        self.assertEqual(
+            parse_open_pulls(
+                '[{"number": 7, "html_url": "https://github.com/o/r/pull/7",'
+                ' "state": "open"}]'
+            ),
+            [OpenPull(number=7, html_url='https://github.com/o/r/pull/7')],
+        )
+
+    def test_none_open_is_empty(self) -> None:
+        self.assertEqual(parse_open_pulls('[]'), [])
+
+    def test_unreadable_answers_are_none(self) -> None:
+        for text in (
+            'HTTP 502',
+            '{"number": 7}',
+            '[{"number": "7", "html_url": "u"}]',
+            '[{"number": 0, "html_url": "u"}]',
+            '[{"number": 7}]',
+            '[7]',
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_open_pulls(text))
 
 
 if __name__ == '__main__':

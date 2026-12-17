@@ -13,7 +13,8 @@ plan itself ships in the module's pull request, as the plan of record.
 
 The pull request is never meant to be merged. Its branch and its
 commits are the runner's: nothing else may push to it, and a head the
-runner did not push is refused.
+runner did not push is refused. The approver's request for changes ends
+the wait too, and planning reopens in the planner session.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from sbx_omnigent.github_commands import github_slug, pr_number
 from sbx_omnigent.github_mentions import neutralize_mentions
 from sbx_omnigent.runner.plan_approval.github_review import (
     Review,
+    parse_open_pulls,
     parse_plan_file,
     parse_pull,
     parse_reviews,
@@ -187,8 +189,11 @@ class PlanPull:
         node = f'{stage_id}-approval'
         clone = self._repo.node_worktree_path(self._run_id, node)
         if not os.path.isdir(clone):
+            # replace: a resumed run builds on the branch an earlier
+            # attempt pushed, so the push that follows is a fast
+            # forward of the pull request it already opened.
             clone = self._repo.create_node_worktree(
-                self._run_id, node, base_branch=self._base
+                self._run_id, node, base_branch=self._base, replace=True
             )
         self._repo.write_tracked_file(clone, plan_path, plan)
         self._repo.commit_node(
@@ -208,7 +213,7 @@ class PlanPull:
 
     def wait(self, proposal: Proposal, plan: str) -> Review:
         """
-        Block until the approver approves *proposal*.
+        Block until the approver approves *proposal*, or asks changes.
 
         There is no time limit, as with any plan approval. A read that
         fails is tried again; why the reviews cannot approve the plan
@@ -216,7 +221,8 @@ class PlanPull:
 
         :param proposal: The plan's pull request and commit.
         :param plan: The final plan.
-        :returns: The approving review.
+        :returns: The approving review, or the approver's request for
+            changes to this commit (its ``state`` tells which).
         """
         said: str | None = None
         while True:
@@ -268,6 +274,11 @@ class PlanPull:
         :raises click.ClickException: When the pull request opened is
             not one of the repository's.
         """
+        branch = f'plan/{self._run_id}/{stage_id}'
+        if stage_id not in self._opened:
+            found = self._find_open(branch)
+            if found is not None:
+                self._opened[stage_id] = found
         opened = self._opened.get(stage_id)
         url = self._repo.publish_node(
             self._run_id,
@@ -276,7 +287,7 @@ class PlanPull:
             title=f'Plan for approval: {self._run_id} {stage_id}',
             body=_description(accepted),
             base_branch=self._base,
-            remote_branch=f'plan/{self._run_id}/{stage_id}',
+            remote_branch=branch,
             draft=False,
             open_pr=opened is None,
         )
@@ -290,14 +301,41 @@ class PlanPull:
         self._opened[stage_id] = (url.strip(), number)
         return self._opened[stage_id]
 
+    def _find_open(self, branch: str) -> tuple[str, int] | None:
+        """
+        The pull request an earlier attempt of this run opened.
+
+        :param branch: The plan branch.
+        :returns: Its URL and number, or ``None`` when none is open.
+        :raises click.ClickException: When GitHub's answer cannot be
+            read, or more than one is open: opening another would leave
+            two pull requests for one plan.
+        """
+        owner = self._slug.split('/', 1)[0]
+        found = parse_open_pulls(self._repo.run_publish([
+            'gh', 'api',
+            f'repos/{self._slug}/pulls?head={owner}:{branch}&state=open',
+        ]))
+        if found is None:
+            raise click.ClickException(
+                f'cannot tell whether {branch} already has a pull request: '
+                f'GitHub answered in a shape this runner cannot read'
+            )
+        if len(found) > 1:
+            raise click.ClickException(
+                f'{branch} has two or more open pull requests; close all '
+                f'but one, then resume'
+            )
+        return (found[0].html_url, found[0].number) if found else None
+
     def _read(self, proposal: Proposal, plan: str) -> Review | str | None:
         """
         Read the pull request and decide on it once.
 
         :param proposal: The plan's pull request and commit.
         :param plan: The final plan.
-        :returns: The approving review; why none can approve it yet; or
-            ``None`` while it simply waits.
+        :returns: The approving review, or a request for changes; why
+            none can approve it yet; or ``None`` while it simply waits.
         """
         base = f'repos/{self._slug}'
         path = urllib.parse.quote(proposal.path)
@@ -324,7 +362,7 @@ class PlanPull:
             commit=proposal.commit,
             plan=plan,
         )
-        return found.review or found.reason
+        return found.review or found.changes or found.reason
 
 
 def _description(accepted: Sequence[str]) -> str:
@@ -340,8 +378,9 @@ def _description(accepted: Sequence[str]) -> str:
         '',
         'Do not merge it: the runner closes it once the approval is '
         'taken, and the plan ships with the code as its plan of record. '
-        'Ask for changes in the planner session; a changed plan arrives '
-        'here as a new commit and needs a new approval.',
+        'To change the plan, choose Request changes and say what: '
+        'planning reopens in the planner session, and the changed plan '
+        'arrives here as a new commit that needs a new approval.',
     ]
     if accepted:
         lines += [

@@ -607,6 +607,46 @@ new version, needs an approval of its own. The notices in the planner session
 still say "reply APPROVED"; in this mode that means approving through the
 agent.
 
+### Approval on GitHub
+
+**A plan can also be approved by a review on GitHub, once it is final**, with
+`--plan-approval github --plan-approver <id>`. An agent's own Omnigent account
+can type in the planner session and answer an approval card, so in a run an
+agent starts neither proves that you approved. A GitHub review does: GitHub
+records which account wrote it, and the account the runner publishes with
+cannot approve a pull request it opened.
+
+- Planning works as above, in the planner session. Typing `APPROVED` sends a
+  version to the plan checks, and `APPROVED AS IS` accepts one over their
+  disputes. In this mode those words only steer the planning: they never start
+  the build.
+- Once the plan is final, the runner commits it to the module's plan path on
+  the branch `plan/<run>/<stage>` (`plan/<run>/<module>-<stage>` in a
+  per-module campaign) and opens a pull request for it with the publish
+  token. A notice in the planner session, the console and the status
+  record's `plan_pull` all give its link. Its description lists any disputes the
+  plan was accepted over.
+- Approve it on GitHub (Review changes, then Approve). The build starts only on
+  a review that is an approval, by the account `--plan-approver` names (its
+  numeric user id, which never changes), of the commit the runner pushed while
+  that commit is still the pull request's head and its plan file is the final
+  plan. Your latest review counts, as on GitHub: requesting changes after an
+  approval withdraws it.
+- To change the plan, choose Request changes and say what. Planning reopens in
+  the planner session, and the planner is given what you wrote. Settle the
+  changes there as usual; the changed plan goes onto the same pull request as a
+  new commit, which needs a new approval.
+- The runner then comments with a link to your review and closes the pull
+  request. The plan itself ships with the code as its plan of record.
+- A resumed run finds the plan's open pull request and pushes to it again
+  rather than opening another; a plan that changed needs a new approval.
+
+Your numeric id is the `id` in `gh api users/<login>`. The runner refuses to
+start when the publish token acts as the approver, since anything holding that
+token could approve as you, and when the publish target is not on GitHub. No
+other token on the host may act as the approver with write access to pull
+requests either: the runner cannot check that one for you.
+
 ### Plan of record
 
 **Each plan you approve is a numbered version, kept exactly as written.** Your
@@ -1678,7 +1718,7 @@ instead of only in the web UI.
 
 A picker would not prove a human answered anyway: anyone with edit access to a
 session can answer its prompts. What only a human decides is the plan, through
-its approval (see [Approval by digest](#approval-by-digest)).
+its approval (see [Approval on GitHub](#approval-on-github)).
 
 **A writer may not close a finding by deleting the check.** A blocking finding
 reaches a writer as a mandate, and that is dangerous when the finding is wrong.
@@ -2223,7 +2263,8 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | `--publish-repo` | Push target for publish (default: `repo`). |
 | `--keep` | Leave the microVMs + worktrees up for inspection instead of tearing down. |
 | `--no-interactive-plan` | Don't block the plan stage on human approval — use the planner's single-turn output as-is. |
-| `--plan-approval` | `session` (default): you approve by typing `APPROVED` in the planner session. `digest`: only an approval record naming the plan's digest counts (see [Approval by digest](#approval-by-digest)). Refused with `--no-interactive-plan`. |
+| `--plan-approval` | `session` (default): you approve by typing `APPROVED` in the planner session. `digest`: only an approval record naming the plan's digest counts (see [Approval by digest](#approval-by-digest)). `github`: once the plan is final, a review on GitHub by `--plan-approver` starts the build (see [Approval on GitHub](#approval-on-github)). Refused with `--no-interactive-plan`. |
+| `--plan-approver` | With `--plan-approval github`, and only then: the numeric GitHub user id whose approval starts the build. The publish token must act as another account. |
 | `--no-auto-harvest` | Don't start an agy token harvester for this run; refuse instead when the swap secret is stale (use when one runs elsewhere). Through `--sbx-service` none is ever started: the service's user runs it. |
 | `--skip-disk-check` | Skip the preflight that refuses to start when free disk, less what other runs have set aside, can't cover the run's microVMs and worktrees. The run still sets its own estimate aside, so a run started after it counts it (see [Disk requirements](../README.md#disk-requirements)). |
 | `--skip-codex-check` | Skip the check that the server accepts the host Codex login, for a network that blocks WebSockets but reaches Codex over HTTPS (see [Codex notes](#codex-notes)). An expired access token is still refused. |
@@ -2264,6 +2305,7 @@ console:
 | `planner_session` | The session the last planner ran in: where to approve. |
 | `candidate_digest` | With `--plan-approval digest`, while the run waits: `sha256:` of the plan an approval would approve now. |
 | `approval_refused` | With `--plan-approval digest`: why the last approval was refused, until the wait ends. |
+| `plan_pull` | With `--plan-approval github`: the last plan pull request opened, kept once its approval is taken. |
 | `plan_digest` | `sha256:` of the plan in force, once its planner stage is done. |
 | `outcome` | `null` while running; then `completed`, `blocked`, `failed`, `interrupted` or `provisioned`. |
 | `blocked_stage`, `published`, `error` | The gate that blocked, what was published, and why the run failed. |

@@ -75,6 +75,7 @@ from sbx_omnigent.runner.parsing.verdicts import (
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.plan_approval.source import (
     ApprovalSource,
+    FinalGate,
     RecordedApproval,
     SessionApproval,
 )
@@ -154,6 +155,8 @@ class PipelineRunner:
     :param vm_budget: The host's VM budget, or ``None`` for none.
     :param approval: Where plan approvals come from; ``None`` for a
         phrase typed in the planner session.
+    :param final_gate: Holds a plan settled in its session until it is
+        approved on GitHub; ``None`` when the session has the last word.
     :param access: How the runner reaches sbx, which makes the verify
         gate's VM: itself, or the sbx service. ``None`` makes it here.
     """
@@ -178,6 +181,7 @@ class PipelineRunner:
         status: RunStatus | None = None,
         vm_budget: Ledger | None = None,
         approval: ApprovalSource | None = None,
+        final_gate: FinalGate | None = None,
         access: SbxAccess | None = None,
     ) -> None:
         self._config = config
@@ -353,6 +357,7 @@ class PipelineRunner:
             parallel=self._parallel,
             # Read at call time: a resume replaces the set.
             complete=lambda ids: self._completed.update(ids),
+            final_gate=final_gate,
         )
         self._reader_turns = ReaderTurns(
             self._ctx,

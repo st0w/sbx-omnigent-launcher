@@ -114,6 +114,33 @@ class TestTheApprovalWait(_StatusTest):
         )
 
 
+class TestTheReviewWait(_StatusTest):
+    """With --plan-approval github: the wait names the plan PR."""
+
+    def test_names_the_pull_request_and_session(self) -> None:
+        self.status.awaiting_review('sess-9', 'https://github.com/o/r/pull/7')
+        record = self.written()
+        self.assertEqual(
+            (record['phase'], record['awaiting_approval'],
+             record['planner_session'], record['plan_pull']),
+            ('awaiting-approval', True, 'sess-9',
+             'https://github.com/o/r/pull/7'),
+        )
+
+    def test_its_end_keeps_the_pull_request(self) -> None:
+        self.status.awaiting_review('sess-9', 'https://github.com/o/r/pull/7')
+        self.status.approval_ended()
+        record = self.written()
+        self.assertEqual(
+            (record['awaiting_approval'], record['plan_pull']),
+            (False, 'https://github.com/o/r/pull/7'),
+        )
+
+    def test_a_run_starts_with_none(self) -> None:
+        self.status.start(resumed=False)
+        self.assertIsNone(self.written()['plan_pull'])
+
+
 class TestTheCandidate(_StatusTest):
     def test_its_digest_is_recorded_while_waiting(self) -> None:
         self.status.candidate('THE PLAN')

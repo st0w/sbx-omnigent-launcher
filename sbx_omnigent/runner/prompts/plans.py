@@ -216,3 +216,33 @@ def edits_refused_instruction(version: int, reasons: list[str]) -> str:
         f"pipeline's earlier message, between the lines that mark "
         f'version {version}.\n\n{EDIT_FORMAT}'
     )
+
+
+def github_changes_instruction(asked: str, version: int, plan: str) -> str:
+    """
+    Hand the changes the human asked on GitHub to the planner.
+
+    Only the approver's own request reaches here (see
+    :mod:`~sbx_omnigent.runner.plan_approval.github_review`).
+
+    :param asked: What they wrote with the request, or ``''``.
+    :param version: The number of the version they reviewed.
+    :param plan: That version's text.
+    :returns: The turn text.
+    """
+    said = asked.strip() or (
+        '(They wrote nothing with it: ask them what to change.)'
+    )
+    return (
+        f'From the pipeline: the human reviewed version {version} of the '
+        f'plan on GitHub and requested changes. What they wrote there:'
+        f'\n\n{said}\n\nWalk them through what you would change, and '
+        f'wait for them. When you have agreed the changes, post all of '
+        f'them together in one message, as edits to version {version}, '
+        f'and invite them to reply APPROVED: the runner applies exactly '
+        f'those edits, checks the result as before, and puts the changed '
+        f'plan on GitHub for a new approval.'
+        f'\n\n{EDIT_FORMAT}'
+        f'\n\n--- Version {version} of the plan, as it stands ---\n'
+        f'{plan}\n--- End of version {version} ---'
+    )
