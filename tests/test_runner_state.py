@@ -124,6 +124,7 @@ class TestTheFormat(unittest.TestCase):
                     {'number': 1, 'text': '# Plan v1', 'source': 'approved'},
                     {'number': 2, 'text': '# Plan', 'source': 'edited'},
                 ]},
+                'plan_approvals': {},
                 'judge_picks': [
                     _full_state().picks[0].model_dump(mode='json'),
                 ],

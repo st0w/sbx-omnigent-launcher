@@ -73,6 +73,10 @@ from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
+from sbx_omnigent.runner.plan_approval.resumed import (
+    confirm_resumed,
+    resumed_plans,
+)
 from sbx_omnigent.runner.plan_approval.source import (
     ApprovalSource,
     FinalGate,
@@ -359,6 +363,7 @@ class PipelineRunner:
             complete=lambda ids: self._completed.update(ids),
             final_gate=final_gate,
         )
+        self._final_gate = final_gate
         self._reader_turns = ReaderTurns(
             self._ctx,
             progress=self._progress,
@@ -403,6 +408,7 @@ class PipelineRunner:
             chunk_picks=self._book.module_picks,
             reader_turns=lambda: self._release.reader_turns,
             plan_history=lambda: self._plan.history,
+            plan_approvals=lambda: self._plan.approvals,
         )
         self._security = SecurityRecords(
             self._ctx,
@@ -588,8 +594,9 @@ class PipelineRunner:
         module is not restored: the campaign loop sets it again as it
         reaches each module.
 
-        :raises PipelineRunError: If there is no state to resume, or it
-            was written by an incompatible version.
+        :raises PipelineRunError: If there is no state to resume, it
+            was written by an incompatible version, or a finished plan's
+            approval on GitHub does not hold.
         """
         restored = state.decode(
             self._wt.read_run_state(self._run_id), self._run_id
@@ -607,6 +614,7 @@ class PipelineRunner:
         self._book.reviews = restored.reviews
         self._release.reader_turns = restored.reader_turns
         self._plan.history = restored.plan_history
+        self._plan.approvals = restored.plan_approvals
         self._book.picks = restored.picks
         self._progress.plan_of_record = restored.plan_of_record
         self._publisher.published = restored.published
@@ -625,6 +633,19 @@ class PipelineRunner:
             )
         )
         self._disposal.dispose_stale()
+        if self._final_gate is not None:
+            # A finished plan is built on as saved, not planned again,
+            # so its approval on GitHub is checked again first.
+            confirm_resumed(
+                self._final_gate,
+                resumed_plans(
+                    self._config,
+                    completed=self._completed,
+                    published=self._progress.completed_chunks,
+                ),
+                approvals=self._plan.approvals,
+                nodes=self._nodes,
+            )
 
     def _state_payload(self) -> dict:
         """
@@ -661,6 +682,7 @@ class PipelineRunner:
                 reviews=self._book.reviews,
                 reader_turns=self._release.reader_turns,
                 plan_history=self._plan.history,
+                plan_approvals=self._plan.approvals,
                 picks=self._book.picks,
                 last_branch_node=self._progress.last_branch_node,
                 published=self._publisher.published,

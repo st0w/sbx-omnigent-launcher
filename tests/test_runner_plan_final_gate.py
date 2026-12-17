@@ -9,9 +9,18 @@ import unittest
 from unittest import mock
 
 from sbx_omnigent.pipeline.model import Subtask
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    ChangesAsked,
+)
 from sbx_omnigent.runner.prompts.checks import _APPROVED_AS_IS
 from sbx_omnigent.runner.prompts.plans import github_changes_instruction
 from tests.support.plan_gate import CHECK, PROPOSAL, GateTest
+
+_APPROVED = ApprovedPlan(
+    review=9, url='https://github.com/o/r/pull/7#pullrequestreview-9',
+    pull=7, commit='a' * 40, approver=1001,
+)
 
 
 class _FinalGateTest(GateTest):
@@ -24,9 +33,12 @@ class _FinalGateTest(GateTest):
         #: What the gate answers, call by call: ``None`` approves.
         self.answers: list[str | None] = [None]
 
-    def _gate(self, *args: object, **kwargs: object) -> str | None:
+    def _gate(
+        self, *args: object, **kwargs: object
+    ) -> ApprovedPlan | ChangesAsked:
         self.events.append('gate')
-        return self.answers.pop(0)
+        asked = self.answers.pop(0)
+        return _APPROVED if asked is None else ChangesAsked(asked)
 
 
 class TestTheGateHoldsTheFinalPlan(_FinalGateTest):
@@ -62,6 +74,17 @@ class TestTheGateHoldsTheFinalPlan(_FinalGateTest):
             self.final_gate.approve.call_args.args[1:3],
             ('m0-plan', 'docs/plans/app-m0.md'),
         )
+
+    def test_the_approval_is_kept_under_the_plans_node(self) -> None:
+        self.approve()
+        self.assertEqual(self.last_gate.approvals, {'plan': _APPROVED})
+
+    def test_a_modules_approval_is_kept_under_its_node(self) -> None:
+        module = Subtask(id='m0', title='core')
+        self.ctx.config.subtasks = [module]
+        self.progress.active_subtask = module
+        self.approve()
+        self.assertEqual(list(self.last_gate.approvals), ['m0-plan'])
 
     def test_ctrl_c_in_the_gate_stops_the_run(self) -> None:
         self.final_gate.approve.side_effect = KeyboardInterrupt

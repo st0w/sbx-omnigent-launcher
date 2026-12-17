@@ -20,6 +20,7 @@ from sbx_omnigent import harness_versions
 from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.parsing.dispositions import Disposition
+from sbx_omnigent.runner.plan_approval.approved import ApprovedPlan
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import _COMMIT_RE, NodeResult
@@ -70,6 +71,8 @@ class RunState:
     :param reviews: Every reviewer's vote and report.
     :param reader_turns: Each reader's buffered conversation, by node.
     :param plan_history: Each planner's accepted plan versions, by node.
+    :param plan_approvals: Where each plan's approval on GitHub is, by
+        its planner's node.
     :param picks: Each judge's choice.
     :param last_branch_node: The node whose branch publishes by default.
     :param published: Pull request URLs opened so far.
@@ -101,6 +104,7 @@ class RunState:
     plan_history: dict[str, tuple[PlanVersion, ...]] = field(
         default_factory=dict
     )
+    plan_approvals: dict[str, ApprovedPlan] = field(default_factory=dict)
     picks: list[JudgePick] = field(default_factory=list)
     last_branch_node: str | None = None
     published: list[str] = field(default_factory=list)
@@ -169,6 +173,10 @@ def encode(state: RunState) -> dict:
                 for v in versions
             ]
             for node, versions in state.plan_history.items()
+        },
+        'plan_approvals': {
+            node: approved.model_dump(mode='json')
+            for node, approved in state.plan_approvals.items()
         },
         'judge_picks': [p.model_dump(mode='json') for p in state.picks],
         'last_branch_node': state.last_branch_node,
@@ -313,6 +321,9 @@ class _SavedState(SavedModel):
     plan_history: Annotated[
         dict[str, Annotated[tuple[PlanVersion, ...], KEPT]], KEPT
     ] = Field(default_factory=dict)
+    plan_approvals: Annotated[dict[str, ApprovedPlan], KEPT] = Field(
+        default_factory=dict
+    )
     judge_picks: Annotated[tuple[JudgePick, ...], KEPT] = ()
     last_branch_node: str | None = None
     published: Strings = ()
@@ -379,6 +390,7 @@ def decode(raw: dict | None, run_id: str) -> RunState:
         reviews=list(saved.reviews),
         reader_turns=dict(saved.reader_turns),
         plan_history=dict(saved.plan_history),
+        plan_approvals=dict(saved.plan_approvals),
         picks=list(saved.judge_picks),
         last_branch_node=saved.last_branch_node,
         published=list(saved.published),

@@ -138,7 +138,7 @@ class Publisher:
         if self.ctx.config.publish.mode == 'none':
             return
         if plan:
-            self._records.commit_plan(winner, plan_path, plan)
+            self._records.commit_plan(winner, plan_path, plan, module=sub)
         self._ledger.record_referrals(
             sub.id, self._chunk_reviews(), self._chunk_picks()
         )
@@ -225,6 +225,7 @@ class Publisher:
                 branch_node,
                 plan_artifact_path(self.ctx.config),
                 plan,
+                module=module,
             )
             self._records.commit_planning_session(
                 branch_node,

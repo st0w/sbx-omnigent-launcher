@@ -25,6 +25,10 @@ from sbx_omnigent.runner.paths import (
     selection_record_path,
     session_record_path,
 )
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    approval_note,
+)
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import NodeResult
@@ -54,6 +58,10 @@ _SUBTASKS = (
 _PLAN_STAGE = '  - {id: plan, run: plan}\n'
 
 _M1 = Subtask(id='m1', title='storage and schema')
+_APPROVED = ApprovedPlan(
+    review=9, url='https://github.com/o/r/pull/7#pullrequestreview-9',
+    pull=7, commit='a' * 40, approver=1001,
+)
 
 
 class _FakeWorktrees:
@@ -92,6 +100,7 @@ class _RecordsTest(unittest.TestCase):
         self.picks: list[JudgePick] = []
         self.turns: dict[str, tuple[tuple[str, str], ...]] = {}
         self.history: dict[str, tuple[PlanVersion, ...]] = {}
+        self.approvals: dict[str, ApprovedPlan] = {}
 
     def config(
         self, *, subtasks: bool = True, planner: bool = True
@@ -116,6 +125,7 @@ class _RecordsTest(unittest.TestCase):
             chunk_picks=lambda: self.picks,
             reader_turns=lambda: self.turns,
             plan_history=lambda: self.history,
+            plan_approvals=lambda: self.approvals,
         )
 
 
@@ -155,18 +165,32 @@ class TestWhereRecordsLive(_RecordsTest):
 
 class TestThePlanOfRecord(_RecordsTest):
     def test_the_plan_is_committed_at_its_path(self) -> None:
-        self.records().commit_plan('m1-build', 'docs/plans/mods-m1.md', '# P')
+        self.records().commit_plan(
+            'm1-build', 'docs/plans/mods-m1.md', '# P', module=_M1
+        )
         self.assertEqual(self.wt.written, {'docs/plans/mods-m1.md': '# P'})
         self.assertEqual(self.wt.commits, [
             ('docs: add plan of record', 'planner <planner@pipeline.local>'),
         ])
+
+    def test_its_approval_on_github_is_named_in_the_commit(self) -> None:
+        self.approvals['m1-plan'] = _APPROVED
+        self.records().commit_plan(
+            'm1-build', 'docs/plans/mods-m1.md', '# P', module=_M1
+        )
+        self.assertEqual(
+            self.wt.commits[0][0],
+            f'docs: add plan of record\n\n{approval_note(_APPROVED)}',
+        )
 
     def test_a_refused_plan_commit_is_not_swallowed(self) -> None:
         # Unlike the other records, the plan is what the PR is for.
         records = self.records()
         self.wt.refuse = True
         with self.assertRaises(click.ClickException):
-            records.commit_plan('m1-build', 'docs/plans/mods-m1.md', '# P')
+            records.commit_plan(
+                'm1-build', 'docs/plans/mods-m1.md', '# P', module=_M1
+            )
 
 
 class TestTheReviewsRecord(_RecordsTest):

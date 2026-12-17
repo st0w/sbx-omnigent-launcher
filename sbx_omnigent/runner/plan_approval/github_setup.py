@@ -21,6 +21,7 @@ from sbx_omnigent.runner.plan_approval.github_gate import (
     refuse_approver_token,
 )
 from sbx_omnigent.runner.plan_approval.plan_pull import PlanPull
+from sbx_omnigent.runner.plan_approval.resumed import ApprovalCheck
 from sbx_omnigent.runner.stage_kinds import is_planner
 from sbx_omnigent.runner.status import RunStatus
 from sbx_omnigent.swarm_session import SwarmSessionClient
@@ -138,4 +139,7 @@ def github_gate(
         base_branch=base_branch,
         approver=approver,
     )
-    return GitHubGate(pull, sessions=client, status=status)
+    check = ApprovalCheck(manager.run_publish, slug=github_slug(repo_url))
+    return GitHubGate(
+        pull, approver=approver, check=check, sessions=client, status=status
+    )

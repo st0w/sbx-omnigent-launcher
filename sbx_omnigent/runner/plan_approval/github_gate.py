@@ -13,6 +13,11 @@ until the approver approves it there, which an agent cannot do (see
 
 That holds only while no token the runner holds acts as the approver,
 so the runner refuses to start when its publish token does.
+
+The gate hands back where the approval is, for the run state; a
+resumed run that builds on a finished plan has the gate check that
+approval on GitHub again (see
+:mod:`~sbx_omnigent.runner.plan_approval.resumed`).
 """
 
 from __future__ import annotations
@@ -23,6 +28,11 @@ from typing import Protocol
 
 import click
 
+from sbx_omnigent.runner.errors import PipelineRunError
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    ChangesAsked,
+)
 from sbx_omnigent.runner.plan_approval.github_review import Review
 from sbx_omnigent.runner.plan_approval.plan_pull import Proposal
 from sbx_omnigent.runner.status import RunStatus
@@ -54,6 +64,16 @@ class _Pull(Protocol):
         ...
 
 
+class _Check(Protocol):
+    """Reads a recorded approval back (see :class:`ApprovalCheck`)."""
+
+    def why_not(
+        self, approved: ApprovedPlan, plan_path: str, plan: str
+    ) -> str | None:
+        """:returns: ``None`` while it approves *plan*; else why not."""
+        ...
+
+
 class _Notices(Protocol):
     """Where the person in the planner session is told."""
 
@@ -69,6 +89,8 @@ class GitHubGate:
     Holds a final plan until it is approved on GitHub.
 
     :param pull: The plan pull request.
+    :param approver: The numeric GitHub user id whose approval counts.
+    :param check: Reads a recorded approval back, on a resume.
     :param sessions: Posts notices to the planner session.
     :param status: The run's status record.
     :param echo: Where the run's console lines go.
@@ -78,11 +100,15 @@ class GitHubGate:
         self,
         pull: _Pull,
         *,
+        approver: int,
+        check: _Check,
         sessions: _Notices,
         status: RunStatus,
         echo: Callable[[str], None] = click.echo,
     ) -> None:
         self._pull = pull
+        self._approver = approver
+        self._check = check
         self._sessions = sessions
         self._status = status
         self._echo = echo
@@ -95,7 +121,7 @@ class GitHubGate:
         plan: str,
         *,
         accepted: Sequence[str] = (),
-    ) -> str | None:
+    ) -> ApprovedPlan | ChangesAsked:
         """
         Put the final plan on its pull request and wait for approval.
 
@@ -109,8 +135,8 @@ class GitHubGate:
         :param plan_path: Where the plan goes in the repository.
         :param plan: The final plan.
         :param accepted: Disputes the plan was accepted over.
-        :returns: ``None`` once approved; on a request for changes,
-            what the approver wrote with it (``''`` for nothing).
+        :returns: Where the approval is, once approved; on a request
+            for changes, what the approver wrote with it.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
         :raises click.ClickException: When git or GitHub fails while
             the plan is put on its pull request.
@@ -147,7 +173,7 @@ class GitHubGate:
                 f'APPROVED here; the changed plan then goes onto the same '
                 f'pull request for a new approval.',
             )
-            return review.body
+            return ChangesAsked(review.body)
         self._echo(f'[plan] {key}: approved in {review.html_url}')
         self._sessions.post_notice(
             session,
@@ -155,7 +181,43 @@ class GitHubGate:
             review.html_url,
         )
         self._pull.close(proposal, review)
-        return None
+        return ApprovedPlan(
+            review=review.id,
+            url=review.html_url,
+            pull=proposal.number,
+            commit=proposal.commit,
+            approver=self._approver,
+        )
+
+    def confirm(
+        self, key: str, approved: ApprovedPlan, plan_path: str, plan: str
+    ) -> None:
+        """
+        Refuse a resumed *plan* that its approval no longer approves.
+
+        :param key: The plan's name: its stage, or ``<module>-<stage>``.
+        :param approved: Its approval, as the run state recorded it.
+        :param plan_path: Where the plan sits in the repository.
+        :param plan: The plan the resumed run would build on.
+        :raises PipelineRunError: When the approval was another
+            account's, or GitHub no longer shows it approving *plan*.
+        """
+        if approved.approver != self._approver:
+            raise PipelineRunError(
+                f'cannot resume: the plan of {key} was approved by GitHub '
+                f'user {approved.approver}, not {self._approver}, the '
+                f'approver this run names. Start a fresh run.'
+            )
+        reason = self._check.why_not(approved, plan_path, plan)
+        if reason is not None:
+            raise PipelineRunError(
+                f'cannot resume: the approval of the plan of {key} '
+                f'({approved.url}) does not hold: {reason}. Start a '
+                f'fresh run.'
+            )
+        self._echo(
+            f'[resume] {key}: its plan is still approved in {approved.url}'
+        )
 
 
 def refuse_approver_token(
