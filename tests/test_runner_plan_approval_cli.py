@@ -1,4 +1,4 @@
-"""The command picks how a plan is approved: typed, or by digest.
+"""The command picks how a plan is approved: typed, digest or GitHub.
 
 Run: python -m unittest tests.test_runner_plan_approval_cli
 """
@@ -91,7 +91,9 @@ class TestTheRunnerWaitsOnIt(unittest.TestCase):
         self.assertEqual(self.seen, [True])
 
 
-class TestTheOption(unittest.TestCase):
+class _CommandCase(unittest.TestCase):
+    """The command, with everything past its options faked."""
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -99,10 +101,13 @@ class TestTheOption(unittest.TestCase):
         self.config = self.root / 'pipeline.yaml'
         self.config.write_text('name: app\n')
 
-    def invoke(self, *args: str) -> Result:
+    def invoke(self, *args: str, token_user: str = '2002\n') -> Result:
         loaded = mock.Mock(name='config', turn_timeout=None)
         loaded.name = 'app'
         loaded.base_branch = 'main'
+        loaded.repo = 'https://github.com/o/r'
+        self.manager = mock.Mock(name='manager')
+        self.manager.run_publish.return_value = token_user
         runner = mock.Mock(name='runner')
         runner.run.return_value = RunResult(run_id='m6', status='completed')
         replaced: dict[str, mock.Mock] = {
@@ -119,6 +124,7 @@ class TestTheOption(unittest.TestCase):
             'install_agents': mock.Mock(return_value={}),
             'PipelineRunner': mock.Mock(return_value=runner),
             'agy': mock.Mock(),
+            '_worktree_manager': mock.Mock(return_value=self.manager),
         }
         with contextlib.ExitStack() as stack:
             self.patched = {
@@ -135,6 +141,8 @@ class TestTheOption(unittest.TestCase):
     def approval(self) -> object:
         return self.patched['PipelineRunner'].call_args.kwargs['approval']
 
+
+class TestTheOption(_CommandCase):
     def test_by_default_the_phrase_typed_in_the_session_counts(
         self,
     ) -> None:
@@ -157,6 +165,76 @@ class TestTheOption(unittest.TestCase):
         )
         self.assertEqual(result.exit_code, 2, result.output)
         self.assertIn('--no-interactive-plan', result.output)
+        self.patched['preflight_sbx'].assert_not_called()
+
+
+class TestGitHubApproval(_CommandCase):
+    """--plan-approval github: a review by --plan-approver."""
+
+    def gate(self) -> object:
+        return self.patched['PipelineRunner'].call_args.kwargs['final_gate']
+
+    def test_it_puts_a_github_gate_after_the_session(self) -> None:
+        result = self.invoke(
+            '--plan-approval', 'github', '--plan-approver', '1001'
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(
+            (type(self.gate()).__name__, self.approval()),
+            ('GitHubGate', None),
+        )
+
+    def test_other_modes_have_no_gate(self) -> None:
+        for args in ((), ('--plan-approval', 'digest')):
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(*args).exit_code, 0)
+                self.assertIsNone(self.gate())
+
+    def test_it_asks_whose_the_publish_token_is(self) -> None:
+        self.invoke('--plan-approval', 'github', '--plan-approver', '1001')
+        self.manager.run_publish.assert_any_call(
+            ['gh', 'api', 'user', '--jq', '.id']
+        )
+
+    def test_the_approvers_own_token_refuses_before_sbx(self) -> None:
+        result = self.invoke(
+            '--plan-approval', 'github', '--plan-approver', '1001',
+            token_user='1001\n',
+        )
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn('acts as the plan approver', result.output)
+        self.patched['preflight_sbx'].assert_not_called()
+
+    def test_it_needs_an_approver(self) -> None:
+        result = self.invoke('--plan-approval', 'github')
+        self.assertEqual(result.exit_code, 2, result.output)
+        self.assertIn('--plan-approver', result.output)
+
+    def test_an_approver_needs_github_approval(self) -> None:
+        result = self.invoke('--plan-approver', '1001')
+        self.assertEqual(result.exit_code, 2, result.output)
+
+    def test_an_approver_is_a_positive_id(self) -> None:
+        for bad in ('0', '-5', 'someone'):
+            with self.subTest(bad=bad):
+                result = self.invoke(
+                    '--plan-approval', 'github', '--plan-approver', bad
+                )
+                self.assertEqual(result.exit_code, 2, result.output)
+
+    def test_no_plan_approval_at_all_is_refused(self) -> None:
+        result = self.invoke(
+            '--plan-approval', 'github', '--plan-approver', '1001',
+            '--no-interactive-plan',
+        )
+        self.assertEqual(result.exit_code, 2, result.output)
+
+    def test_a_repo_not_on_github_is_refused(self) -> None:
+        result = self.invoke(
+            '--plan-approval', 'github', '--plan-approver', '1001',
+            '--publish-repo', '/srv/git/app.git',
+        )
+        self.assertEqual(result.exit_code, 1, result.output)
         self.patched['preflight_sbx'].assert_not_called()
 
 

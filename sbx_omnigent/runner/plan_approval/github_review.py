@@ -17,7 +17,8 @@ the very commit the runner pushed, while that commit is still the pull
 request's head and its plan file is the final plan byte for byte. The
 approver's latest deciding review counts, as on GitHub: a request for
 changes or a dismissal after an approval withdraws it, a comment does
-not.
+not. The approver's request for changes to the commit the runner pushed
+is reported too: it reopens planning in the planner session.
 
 Everything here is read from GitHub's API through ``gh``, so a field
 this launcher did not ask for is ignored, and anything that is not
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 from dataclasses import dataclass
 from typing import Literal
 
@@ -118,6 +120,20 @@ class PlanPull(BaseModel):
     head: PullHead
 
 
+class OpenPull(BaseModel):
+    """
+    A pull request found open for a branch.
+
+    :param number: Its number.
+    :param html_url: Its web address.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='ignore')
+
+    number: StrictInt = Field(gt=0)
+    html_url: StrictStr
+
+
 class _PlanFile(BaseModel):
     """A file as GitHub's contents API gives one."""
 
@@ -136,10 +152,13 @@ class Verdict:
     :param review: The review that approves it, if one does.
     :param reason: Why the reviews cannot approve it as things stand,
         for the status record; ``None`` while it simply waits.
+    :param changes: The approver's request for changes to this very
+        commit, which reopens planning; ``None`` when there is none.
     """
 
     review: Review | None = None
     reason: str | None = None
+    changes: Review | None = None
 
 
 def parse_reviews(text: str) -> list[Review] | None:
@@ -169,6 +188,25 @@ def parse_pull(text: str) -> PlanPull | None:
     """
     try:
         return PlanPull.model_validate_json(text)
+    except ValidationError:
+        return None
+
+
+def parse_open_pulls(text: str) -> list[OpenPull] | None:
+    """
+    Read ``gh api repos/<slug>/pulls?head=<owner>:<branch>&state=open``.
+
+    :param text: The pull requests as a JSON array.
+    :returns: Them, or ``None`` when the answer is not that shape.
+    """
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(raw, list):
+        return None
+    try:
+        return [OpenPull.model_validate(item) for item in raw]
     except ValidationError:
         return None
 
@@ -229,6 +267,12 @@ def verdict(
             'the plan file on the pull request is not the final plan'
         ))
     latest = _latest_decision(reviews, approver)
+    if (
+        latest is not None
+        and latest.state == 'CHANGES_REQUESTED'
+        and latest.commit_id == commit
+    ):
+        return Verdict(changes=latest)
     if latest is None or latest.state != 'APPROVED':
         return Verdict()
     if latest.commit_id != commit:

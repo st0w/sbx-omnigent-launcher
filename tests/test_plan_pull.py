@@ -26,7 +26,8 @@ class _FakeRepo:
 
     def __init__(self, root: str) -> None:
         self.root = root
-        self.created: list[tuple[str, str | None]] = []
+        self.created: list[tuple[str, str | None, bool]] = []
+        self.open_pulls = '[]'
         self.commits: list[tuple[str, str | None]] = []
         self.published: list[tuple[str | None, bool, bool, str]] = []
         self.gh: list[list[str]] = []
@@ -50,7 +51,7 @@ class _FakeRepo:
         base_branch: str | None = None,
         replace: bool = False,
     ) -> str:
-        self.created.append((node_id, base_branch))
+        self.created.append((node_id, base_branch, replace))
         path = self.node_worktree_path(run_id, node_id)
         os.makedirs(path)
         return path
@@ -98,6 +99,8 @@ class _FakeRepo:
         if self.fail_reads:
             self.fail_reads -= 1
             raise click.ClickException('HTTP 502')
+        if '?head=' in cmd[-1]:
+            return self.open_pulls
         if cmd[-1].endswith('/reviews'):
             return ''.join(json.dumps(r) + '\n' for r in self.reviews)
         if '/contents/' in cmd[-1]:
@@ -156,7 +159,13 @@ class TestProposing(_Case):
 
     def test_it_is_cut_from_the_base_branch(self) -> None:
         self.propose()
-        self.assertEqual(self.repo.created, [('plan-approval', 'main')])
+        self.assertEqual(
+            [c[:2] for c in self.repo.created], [('plan-approval', 'main')]
+        )
+
+    def test_a_branch_left_by_an_earlier_attempt_is_built_on(self) -> None:
+        self.propose()
+        self.assertTrue(self.repo.created[0][2])
 
     def test_the_commit_is_the_planners_not_a_persons(self) -> None:
         self.propose()
@@ -204,6 +213,47 @@ class TestProposing(_Case):
         self.assertNotIn('disputes', self.repo.published[0][3])
 
 
+class TestResuming(_Case):
+    """A resumed run finds its plan pull request instead of a second."""
+
+    def test_it_asks_for_the_plan_branchs_open_pull(self) -> None:
+        self.propose()
+        self.assertIn(
+            'repos/o/r/pulls?head=o:plan/r1/plan&state=open',
+            [c[-1] for c in self.repo.gh],
+        )
+
+    def test_an_open_pull_is_pushed_to_not_opened_again(self) -> None:
+        self.repo.open_pulls = json.dumps(
+            [{'number': 7, 'html_url': _PR}]
+        )
+        proposal = self.propose()
+        self.assertEqual(
+            ([p[1] for p in self.repo.published], proposal.url),
+            ([False], _PR),
+        )
+
+    def test_it_asks_once_per_stage(self) -> None:
+        self.propose()
+        self.propose('# Plan\n\nChanged.\n')
+        asks = [c for c in self.repo.gh if '?head=' in c[-1]]
+        self.assertEqual(len(asks), 1)
+
+    def test_an_unreadable_answer_refuses(self) -> None:
+        self.repo.open_pulls = 'HTTP 502'
+        with self.assertRaisesRegex(click.ClickException, 'cannot tell'):
+            self.propose()
+        self.assertEqual(self.repo.published, [])
+
+    def test_two_open_pulls_refuse(self) -> None:
+        self.repo.open_pulls = json.dumps([
+            {'number': 7, 'html_url': _PR},
+            {'number': 8, 'html_url': f'{_URL}/pull/8'},
+        ])
+        with self.assertRaisesRegex(click.ClickException, 'two'):
+            self.propose()
+
+
 class TestWaiting(_Case):
     def test_the_approvers_approval_is_returned(self) -> None:
         proposal = self.propose()
@@ -229,6 +279,15 @@ class TestWaiting(_Case):
         self.repo.fail_reads = 2
         self.pull.wait(proposal, _PLAN)
         self.assertEqual(len(self.said), 1)
+
+    def test_a_request_for_changes_is_returned(self) -> None:
+        proposal = self.propose()
+        self.repo.reviews = [
+            {**_approval(proposal.commit), 'state': 'CHANGES_REQUESTED'}
+        ]
+        self.assertEqual(
+            self.pull.wait(proposal, _PLAN).state, 'CHANGES_REQUESTED'
+        )
 
     def test_another_accounts_approval_never_returns(self) -> None:
         proposal = self.propose()

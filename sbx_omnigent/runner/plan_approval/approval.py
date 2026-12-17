@@ -30,13 +30,17 @@ from sbx_omnigent.runner.parsing.plans import (
     plan_shape_failures,
     select_plan_of_record,
 )
+from sbx_omnigent.runner.paths import chunk_plan_path
 from sbx_omnigent.runner.plan_approval import notices
 from sbx_omnigent.runner.plan_approval.edits import (
     EditsRefused,
     apply_edits,
     parse_edits,
 )
-from sbx_omnigent.runner.plan_approval.source import ApprovalSource
+from sbx_omnigent.runner.plan_approval.source import (
+    ApprovalSource,
+    FinalGate,
+)
 from sbx_omnigent.runner.plan_approval.versions import (
     PlanVersion,
     PlanVersions,
@@ -52,6 +56,7 @@ from sbx_omnigent.runner.prompts.plans import (
     consolidation_instruction,
     dispute_instruction,
     edits_refused_instruction,
+    github_changes_instruction,
 )
 from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.stages.check import CheckStage
@@ -73,6 +78,9 @@ class PlanApproval:
     :param parallel: Runs the checks naming one plan side by side.
     :param complete: Marks stages complete, so the DAG does not run a
         plan check again after its plan stage.
+    :param final_gate: Holds the final plan until it is approved
+        somewhere an agent cannot approve it, such as GitHub; ``None``
+        when the approval in the session is the last word.
     """
 
     def __init__(
@@ -86,6 +94,7 @@ class PlanApproval:
         source: ApprovalSource,
         parallel: Parallel,
         complete: Callable[[Iterable[str]], None],
+        final_gate: FinalGate | None = None,
     ) -> None:
         self.ctx = ctx
         self._progress = progress
@@ -95,6 +104,7 @@ class PlanApproval:
         self._source = source
         self._parallel = parallel
         self._complete = complete
+        self._final_gate = final_gate
         #: Each planner's accepted versions, oldest first, by its node.
         #: Kept in the run state, so the history committed at publish
         #: survives a resume (see :class:`RepoRecords`).
@@ -122,9 +132,77 @@ class PlanApproval:
         :data:`_APPROVED_AS_IS` accepts the plan over the last check's
         disputes without another check.
 
+        With a final gate, the plan settled here then waits for its
+        approval there, and the disputes it was accepted over are
+        shown with it. Changes asked there go to the planner, and the
+        plan is settled here again, with its versions numbered on.
+
         :param session: The planner session.
         :param stage: The plan stage, to find the checks that name it.
         :returns: The plan of record: the last version accepted.
+        :raises KeyboardInterrupt: On Ctrl-C while waiting.
+        :raises SwarmSessionError: When the planner session is gone.
+        :raises PipelineRunError: When a rewrite holds no plan at all.
+        :raises click.ClickException: When the final gate cannot put
+            the plan up for approval.
+        """
+        versions = PlanVersions()
+        while True:
+            version, accepted = self._settle(session, stage, versions)
+            asked = self._at_final_gate(session, stage, version, accepted)
+            if asked is None:
+                return version.text
+            # Changes were asked where the plan is approved: back to
+            # the planner, with them, to settle as before.
+            self._driver.drive(
+                session,
+                github_changes_instruction(
+                    asked, version.number, version.text
+                ),
+            )
+
+    def _at_final_gate(
+        self,
+        session: str,
+        stage: PipelineStage,
+        version: PlanVersion,
+        accepted: list[tuple[str, str]],
+    ) -> str | None:
+        """
+        Hold the settled plan at the final gate, if there is one.
+
+        :param session: The planner session.
+        :param stage: The plan stage.
+        :param version: The version settled in the session.
+        :param accepted: The disputes it was accepted over.
+        :returns: ``None`` once approved, or with no gate; otherwise
+            the changes asked, for the planner.
+        """
+        if self._final_gate is None:
+            return None
+        module = self._progress.active_subtask
+        return self._final_gate.approve(
+            session,
+            f'{module.id}-{stage.id}'
+            if module is not None and self.ctx.config.subtasks
+            else stage.id,
+            chunk_plan_path(self.ctx.config, module),
+            version.text,
+            accepted=[f'{check}: {claim}' for check, claim in accepted],
+        )
+
+    def _settle(
+        self, session: str, stage: PipelineStage, versions: PlanVersions
+    ) -> tuple[PlanVersion, list[tuple[str, str]]]:
+        """
+        Settle the plan in its session: approvals, rewrites and checks.
+
+        :param session: The planner session.
+        :param stage: The plan stage.
+        :param versions: The plan's versions so far: none at first, all
+            of them when changes asked at the final gate reopen it.
+        :returns: The last version accepted, and the disputes it was
+            accepted over (none unless accepted as is).
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
         :raises SwarmSessionError: When the planner session is gone.
         :raises PipelineRunError: When a rewrite holds no plan at all.
@@ -133,7 +211,6 @@ class PlanApproval:
         checks = self._checks.plan_checks(stage)
         self._open(session, checks)
         names = ', '.join(c.id for c in checks)
-        versions = PlanVersions()
         pending: _Rewrite | None = None
         disputes: list[tuple[str, str]] = []
         while True:
@@ -153,9 +230,9 @@ class PlanApproval:
             self._announce(session, stage, versions, version, before)
             if not checks:
                 sessions.post_notice(
-                    session, 'The plan is final: the pipeline moves on'
+                    session, f'The plan is final: {self._next_step()}'
                 )
-                return version.text
+                return version, []
             if as_is:
                 click.echo(
                     f'[plan] {stage.id}: accepted AS IS over the '
@@ -167,9 +244,10 @@ class PlanApproval:
                     'Accepted as is: the plan is final',
                     f'Version {version.number} is accepted over '
                     f'{len(disputes)} problem(s) from the last check, '
-                    f'without another check. The pipeline moves on.',
+                    f'without another check. '
+                    f'{self._next_step(sentence=True)}',
                 )
-                return version.text
+                return version, disputes
             sessions.post_notice(
                 session,
                 'Checking the plan (a few minutes): nothing to do yet',
@@ -192,9 +270,10 @@ class PlanApproval:
                     session,
                     'Plan check passed: the plan is final',
                     f'{names} found no false claim and no contradiction '
-                    f'in version {version.number}. The pipeline moves on.',
+                    f'in version {version.number}. '
+                    f'{self._next_step(sentence=True)}',
                 )
-                return version.text
+                return version, []
             self._report_disputes(session, stage, disputes, version)
 
     def _open(
@@ -235,9 +314,23 @@ class PlanApproval:
                 f'plan makes about existing code. That takes a few '
                 f'minutes.'
                 if checks
-                else ', and the pipeline moves on.'
+                else f', and then {self._next_step()}.'
             ),
         )
+
+    def _next_step(self, *, sentence: bool = False) -> str:
+        """
+        What happens once the plan is final.
+
+        :param sentence: Whether it stands as a sentence of its own.
+        :returns: That, capitalised and ended when a sentence.
+        """
+        step = (
+            'the pipeline moves on'
+            if self._final_gate is None
+            else 'approve it on GitHub to start the build'
+        )
+        return f'{step[0].upper()}{step[1:]}.' if sentence else step
 
     def _announce(
         self,

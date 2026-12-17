@@ -119,6 +119,7 @@ class RunStatus:
             'planner_session': None,
             'candidate_digest': None,
             'approval_refused': None,
+            'plan_pull': None,
             'plan_digest': None,
             'outcome': None,
             'blocked_stage': None,
@@ -161,6 +162,24 @@ class RunStatus:
             awaiting_approval=True,
             awaiting_since=self._clock(),
             planner_session=session,
+        )
+
+    def awaiting_review(self, session: str, pull: str) -> None:
+        """
+        Record that the run waits for the plan's approval on GitHub.
+
+        The pull request stays in the record once the wait is over, so
+        the approval can be found from the run.
+
+        :param session: The planner session.
+        :param pull: The plan pull request's web address.
+        """
+        self._update(
+            phase='awaiting-approval',
+            awaiting_approval=True,
+            awaiting_since=self._clock(),
+            planner_session=session,
+            plan_pull=pull,
         )
 
     def approval_ended(self) -> None:

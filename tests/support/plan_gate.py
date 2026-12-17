@@ -66,6 +66,8 @@ class GateTest(unittest.TestCase):
         self.checked: list[tuple[str, str]] = []
         self.checks.run_plan_check.side_effect = self._run_check
         self.source = mock.Mock()
+        #: The final gate after the session, if the test sets one.
+        self.final_gate: mock.Mock | None = None
         self.decisions((self.plan, 'APPROVED'))
         self.completed: set[str] = set()
 
@@ -96,6 +98,7 @@ class GateTest(unittest.TestCase):
             self.ctx, progress=self.progress, driver=self.driver,
             capture=self.capture, checks=self.checks, source=self.source,
             parallel=_in_turn, complete=self.completed.update,
+            final_gate=self.final_gate,
         )
 
     def approve(self) -> str:

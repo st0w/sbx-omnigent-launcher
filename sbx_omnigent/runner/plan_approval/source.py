@@ -1,14 +1,15 @@
 """Where a plan's approval comes from.
 
-One source today: a human sends an approval phrase in the planner's
-session. The plan gate asks its source for a decision and does not
-care how the source gets one, so another source, such as an approval
-bound to a fingerprint of the plan, plugs in without the gate
-changing.
+A human sends an approval phrase in the planner's session, or an
+approval record names the plan's digest. The plan gate asks its source
+for a decision and does not care how the source gets one. A final gate,
+such as an approval on GitHub, can then hold the plan the session
+settled until it is approved where an agent cannot approve it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol
 
 from sbx_omnigent.runner.status import RunStatus
@@ -27,6 +28,33 @@ class ApprovalSource(Protocol):
         :returns: The plan approved, and the phrase sent.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
         :raises SwarmSessionError: When the wait is lost.
+        """
+        ...
+
+
+class FinalGate(Protocol):
+    """Holds a plan settled in its session until it is approved."""
+
+    def approve(
+        self,
+        session: str,
+        key: str,
+        plan_path: str,
+        plan: str,
+        *,
+        accepted: Sequence[str] = (),
+    ) -> str | None:
+        """
+        Block until the final *plan* is approved, or changes are asked.
+
+        :param session: The planner session.
+        :param key: The plan's name: its stage, or ``<module>-<stage>``.
+        :param plan_path: Where the plan goes in the repository.
+        :param plan: The final plan.
+        :param accepted: Disputes the plan was accepted over.
+        :returns: ``None`` once approved; on a request for changes, what
+            the approver wrote with it (``''`` for nothing).
+        :raises KeyboardInterrupt: On Ctrl-C while waiting.
         """
         ...
 
