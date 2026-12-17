@@ -552,7 +552,7 @@ class TestPipelineWorktrees(unittest.TestCase):
                 raise click.ClickException('could not add label: finding')
             return 'https://github.com/org/proj/issues/7\n'
 
-        self.mgr._run_publish = run_publish
+        self.mgr.run_publish = run_publish
         url = self.mgr.create_issue(
             'https://github.com/org/proj', title='t', body='b',
             labels=('finding',),
@@ -566,7 +566,7 @@ class TestPipelineWorktrees(unittest.TestCase):
 
     def test_create_issue_applies_every_label(self) -> None:
         calls: list[list[str]] = []
-        self.mgr._run_publish = lambda cmd: (calls.append(cmd), 'u')[1]
+        self.mgr.run_publish = lambda cmd: (calls.append(cmd), 'u')[1]
         self.mgr.create_issue(
             'https://github.com/org/proj', title='t', body='b',
             labels=('finding', 'security-high'),
@@ -582,7 +582,7 @@ class TestPipelineWorktrees(unittest.TestCase):
             calls.append(cmd)
             raise click.ClickException('offline')
 
-        self.mgr._run_publish = boom
+        self.mgr.run_publish = boom
         self.assertIsNone(self.mgr.create_issue(
             'https://github.com/org/proj', title='t', body='b'
         ))
@@ -599,7 +599,7 @@ class TestPipelineWorktrees(unittest.TestCase):
                 raise click.ClickException('HTTP 403')
             return ''
 
-        self.mgr._run_publish = run_publish
+        self.mgr.run_publish = run_publish
         ok = self.mgr.ensure_labels('https://github.com/org/proj', (
             ('security-high', 'd93f0b', 'High severity'),
             ('security-low', 'c5def5', 'Low severity'),
@@ -642,7 +642,7 @@ class TestPipelineWorktrees(unittest.TestCase):
         # is the one behaviour that would make the tracker worthless.
         seen: list[list[str]] = []
         listing = '[{"url": "u", "title": "t", "body": "b"}]'
-        self.mgr._run_publish = lambda cmd: (seen.append(cmd), listing)[1]
+        self.mgr.run_publish = lambda cmd: (seen.append(cmd), listing)[1]
         self.assertEqual(
             self.mgr.list_issues('https://github.com/org/proj'),
             [TrackedIssue(url='u', title='t', body='b')],
@@ -653,7 +653,7 @@ class TestPipelineWorktrees(unittest.TestCase):
         def boom(cmd):
             raise click.ClickException('offline')
 
-        self.mgr._run_publish = boom
+        self.mgr.run_publish = boom
         # None, not '' — unreadable must not read as "no issues".
         self.assertIsNone(
             self.mgr.list_issues('https://github.com/org/proj')
