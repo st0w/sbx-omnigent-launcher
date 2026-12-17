@@ -20,6 +20,7 @@ from sbx_omnigent.runner.plan_approval.github_setup import (
     check_plan_approval,
     github_gate,
     refuse_github_target,
+    refuse_unplanned_build,
 )
 from sbx_omnigent.runner.preflight.disk import preflight_disk
 from sbx_omnigent.runner.preflight.egress import (
@@ -260,6 +261,7 @@ def main(
         plan_approval, plan_approver, interactive=not no_interactive_plan
     )
     config = load_pipeline(config_path)
+    refuse_unplanned_build(plan_approver, config)
     # Where this run keeps its work; a run root another user could
     # change is refused here, before anything is written to it.
     home = run_home(

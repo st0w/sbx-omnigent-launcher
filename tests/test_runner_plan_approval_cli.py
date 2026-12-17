@@ -99,10 +99,14 @@ class _CommandCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.config = self.root / 'pipeline.yaml'
-        self.config.write_text('name: app\n')
+        self.config.write_text(_PIPELINE, encoding='utf-8')
+        self.pipeline = load_pipeline(self.config)
 
     def invoke(self, *args: str, token_user: str = '2002\n') -> Result:
-        loaded = mock.Mock(name='config', turn_timeout=None)
+        loaded = mock.Mock(
+            name='config', turn_timeout=None,
+            stages=self.pipeline.stages, agents=self.pipeline.agents,
+        )
         loaded.name = 'app'
         loaded.base_branch = 'main'
         loaded.repo = 'https://github.com/o/r'
@@ -228,6 +232,22 @@ class TestGitHubApproval(_CommandCase):
             '--no-interactive-plan',
         )
         self.assertEqual(result.exit_code, 2, result.output)
+
+    def test_a_pipeline_with_no_planner_refuses_before_sbx(
+        self,
+    ) -> None:
+        self.config.write_text(
+            _PIPELINE.split('stages:')[0]
+            + 'stages:\n  - {id: build, run: build, write: true}\n',
+            encoding='utf-8',
+        )
+        self.pipeline = load_pipeline(self.config)
+        result = self.invoke(
+            '--plan-approval', 'github', '--plan-approver', '1001'
+        )
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn('no planner stage', result.output)
+        self.patched['preflight_sbx'].assert_not_called()
 
     def test_a_repo_not_on_github_is_refused(self) -> None:
         result = self.invoke(

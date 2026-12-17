@@ -1,8 +1,9 @@
 """
 The command's choice of plan approval, and the GitHub gate it builds.
 
-``--plan-approval github`` needs ``--plan-approver``, a publish target
-on GitHub, and a publish token that does not act as the approver (see
+``--plan-approval github`` needs ``--plan-approver``, a pipeline whose
+first stage is its planner, a publish target on GitHub, and a publish
+token that does not act as the approver (see
 :mod:`~sbx_omnigent.runner.plan_approval.github_gate`). Each is refused
 here, before any VM is started.
 """
@@ -14,11 +15,13 @@ from collections.abc import Callable
 import click
 
 from sbx_omnigent.github_commands import github_slug
+from sbx_omnigent.pipeline.model import PipelineConfig, _iter_stages
 from sbx_omnigent.runner.plan_approval.github_gate import (
     GitHubGate,
     refuse_approver_token,
 )
 from sbx_omnigent.runner.plan_approval.plan_pull import PlanPull
+from sbx_omnigent.runner.stage_kinds import is_planner
 from sbx_omnigent.runner.status import RunStatus
 from sbx_omnigent.swarm_session import SwarmSessionClient
 from sbx_omnigent.worktrees import WorktreeManager
@@ -45,6 +48,41 @@ def check_plan_approval(
             '--plan-approval github and --plan-approver go together: the '
             'approver is whose GitHub review starts the build'
         )
+
+
+def refuse_unplanned_build(
+    approver: int | None, config: PipelineConfig
+) -> None:
+    """
+    With an approver, refuse a pipeline that could build unapproved.
+
+    The gate is on the planner's plan, so a pipeline with no planner
+    would build with no approval at all, and a stage ahead of the
+    planner would run before it. In a per-module campaign the stages
+    run in the order the file lists them, so the planner must be the
+    first stage, on its own.
+
+    :param approver: ``--plan-approver``, or ``None`` for none.
+    :param config: The parsed pipeline.
+    :raises click.ClickException: When the first stage is not the
+        planner.
+    """
+    if approver is None:
+        return
+    stages = _iter_stages(config.stages)
+    if not any(is_planner(stage, config) for stage in stages):
+        raise click.ClickException(
+            'the pipeline has no planner stage, so --plan-approval '
+            'github would start a build that no one approved'
+        )
+    first = config.stages[0]
+    if is_planner(first, config):
+        return
+    raise click.ClickException(
+        f'with --plan-approval github the planner must be the '
+        f"pipeline's first stage, on its own, so nothing runs before "
+        f'the plan is approved; the first stage is {first.id!r}'
+    )
 
 
 def refuse_github_target(
