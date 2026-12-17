@@ -10,6 +10,11 @@ from collections.abc import Sequence
 
 import click
 
+from sbx_omnigent.runner.errors import PipelineRunError
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    ChangesAsked,
+)
 from sbx_omnigent.runner.plan_approval.github_gate import (
     GitHubGate,
     refuse_approver_token,
@@ -28,6 +33,10 @@ _REVIEW = Review.model_validate({
 })
 _PROPOSAL = Proposal(
     url=_PR, number=7, commit='a' * 40, path='docs/plans/p.md'
+)
+_APPROVED = ApprovedPlan(
+    review=9, url=f'{_PR}#pullrequestreview-9', pull=7, commit='a' * 40,
+    approver=1001,
 )
 
 
@@ -64,6 +73,20 @@ class _Pull:
         self.calls.append(('close', proposal.number, review.id))
 
 
+class _Check:
+    """Reads a recorded approval back, as told to."""
+
+    def __init__(self) -> None:
+        self.reason: str | None = None
+        self.asked: list[tuple[ApprovedPlan, str, str]] = []
+
+    def why_not(
+        self, approved: ApprovedPlan, plan_path: str, plan: str
+    ) -> str | None:
+        self.asked.append((approved, plan_path, plan))
+        return self.reason
+
+
 class _Sessions:
     """The planner session's notices."""
 
@@ -83,14 +106,19 @@ class _GateCase(unittest.TestCase):
         self.pull = _Pull(self.status)
         self.sessions = _Sessions()
         self.said: list[str] = []
+        self.check = _Check()
         self.gate = GitHubGate(
             self.pull,
+            approver=1001,
+            check=self.check,
             sessions=self.sessions,
             status=self.status,
             echo=self.said.append,
         )
 
-    def approve(self, accepted: Sequence[str] = ()) -> str | None:
+    def approve(
+        self, accepted: Sequence[str] = ()
+    ) -> ApprovedPlan | ChangesAsked:
         return self.gate.approve(
             'sess-1', 'plan', 'docs/plans/p.md', 'THE PLAN',
             accepted=accepted,
@@ -166,7 +194,7 @@ class TestARequestForChanges(_GateCase):
         })
 
     def test_what_the_approver_wrote_is_returned(self) -> None:
-        self.assertEqual(self.approve(), 'Split section 2.')
+        self.assertEqual(self.approve(), ChangesAsked('Split section 2.'))
 
     def test_the_pull_request_stays_open(self) -> None:
         self.approve()
@@ -185,9 +213,35 @@ class TestARequestForChanges(_GateCase):
         )
 
 
-class TestAnApprovalReturnsNothing(_GateCase):
-    def test_none_once_approved(self) -> None:
-        self.assertIsNone(self.approve())
+class TestAnApprovalSaysWhereItIs(_GateCase):
+    def test_the_review_pull_commit_and_approver(self) -> None:
+        self.assertEqual(self.approve(), _APPROVED)
+
+
+class TestAResumeChecksTheApprovalAgain(_GateCase):
+    def confirm(self, approved: ApprovedPlan = _APPROVED) -> None:
+        self.gate.confirm('plan', approved, 'docs/plans/p.md', 'THE PLAN')
+
+    def test_one_that_still_holds_passes(self) -> None:
+        self.confirm()
+        self.assertEqual(
+            self.check.asked, [(_APPROVED, 'docs/plans/p.md', 'THE PLAN')]
+        )
+
+    def test_the_console_names_it(self) -> None:
+        self.confirm()
+        self.assertIn(_APPROVED.url, '\n'.join(self.said))
+
+    def test_another_approvers_is_refused_unread(self) -> None:
+        other = _APPROVED.model_copy(update={'approver': 2002})
+        with self.assertRaisesRegex(PipelineRunError, '2002'):
+            self.confirm(other)
+        self.assertEqual(self.check.asked, [])
+
+    def test_one_that_no_longer_holds_is_refused_with_why(self) -> None:
+        self.check.reason = 'it was dismissed'
+        with self.assertRaisesRegex(PipelineRunError, 'it was dismissed'):
+            self.confirm()
 
 
 class TestTheTokenCheck(unittest.TestCase):

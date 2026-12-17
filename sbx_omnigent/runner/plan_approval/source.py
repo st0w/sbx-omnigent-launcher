@@ -12,6 +12,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    ChangesAsked,
+)
 from sbx_omnigent.runner.status import RunStatus
 from sbx_omnigent.swarm_session import PlanDecision, SwarmSessionClient
 
@@ -43,7 +47,7 @@ class FinalGate(Protocol):
         plan: str,
         *,
         accepted: Sequence[str] = (),
-    ) -> str | None:
+    ) -> ApprovedPlan | ChangesAsked:
         """
         Block until the final *plan* is approved, or changes are asked.
 
@@ -52,9 +56,22 @@ class FinalGate(Protocol):
         :param plan_path: Where the plan goes in the repository.
         :param plan: The final plan.
         :param accepted: Disputes the plan was accepted over.
-        :returns: ``None`` once approved; on a request for changes, what
-            the approver wrote with it (``''`` for nothing).
+        :returns: Where the approval is, or the changes asked.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
+        """
+        ...
+
+    def confirm(
+        self, key: str, approved: ApprovedPlan, plan_path: str, plan: str
+    ) -> None:
+        """
+        Refuse a resumed *plan* that its approval no longer approves.
+
+        :param key: The plan's name: its stage, or ``<module>-<stage>``.
+        :param approved: Its approval, as the run state recorded it.
+        :param plan_path: Where the plan sits in the repository.
+        :param plan: The plan the resumed run would build on.
+        :raises PipelineRunError: When it is not approved any more.
         """
         ...
 

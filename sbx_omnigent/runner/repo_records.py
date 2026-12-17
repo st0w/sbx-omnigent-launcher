@@ -22,6 +22,10 @@ from sbx_omnigent.runner.paths import (
     selection_record_path,
     session_record_path,
 )
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    approval_note,
+)
 from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -48,6 +52,8 @@ class RepoRecords:
         A callable because a resume replaces the mapping.
     :param plan_history: Each planner's accepted plan versions, by
         node. A callable for the same reason.
+    :param plan_approvals: Where each plan's approval on GitHub is, by
+        its planner's node. A callable for the same reason.
     """
 
     def __init__(
@@ -58,33 +64,48 @@ class RepoRecords:
         chunk_picks: Callable[[], list[JudgePick]],
         reader_turns: Callable[[], Mapping[str, tuple[tuple[str, str], ...]]],
         plan_history: Callable[[], Mapping[str, tuple[PlanVersion, ...]]],
+        plan_approvals: Callable[[], Mapping[str, ApprovedPlan]],
     ) -> None:
         self.ctx = ctx
         self._chunk_reviews = chunk_reviews
         self._chunk_picks = chunk_picks
         self._reader_turns = reader_turns
         self._plan_history = plan_history
+        self._plan_approvals = plan_approvals
 
-    def commit_plan(self, winner: str, plan_path: str, plan: str) -> None:
+    def commit_plan(
+        self,
+        winner: str,
+        plan_path: str,
+        plan: str,
+        *,
+        module: Subtask | None,
+    ) -> None:
         """
         Commit the plan of record onto the branch about to ship.
 
         The approved design travels with the code in the PR. Not
-        best-effort: a refused write raises.
+        best-effort: a refused write raises. A plan approved on GitHub
+        names its approval in the commit's message, so the code's
+        history leads to who approved the plan, and where.
 
         :param winner: The node whose branch publishes.
         :param plan_path: Where the plan goes.
         :param plan: The plan of record.
+        :param module: The module, or ``None`` outside a campaign.
         :raises click.ClickException: If git refuses the write.
         """
         wt = self.ctx.worktrees
         wt.write_tracked_file(
             wt.node_worktree_path(self.ctx.run_id, winner), plan_path, plan,
         )
+        message = 'docs: add plan of record'
+        node_id = planner_node_id(self.ctx.config, module)
+        approved = self._plan_approvals().get(node_id or '')
+        if approved is not None:
+            message += f'\n\n{approval_note(approved)}'
         wt.commit_node(
-            self.ctx.run_id, winner,
-            message='docs: add plan of record',
-            author=_PLANNER,
+            self.ctx.run_id, winner, message=message, author=_PLANNER,
         )
 
     def commit_reviews(

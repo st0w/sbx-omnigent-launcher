@@ -148,7 +148,7 @@ class TestPublishingAModule(_PublishTest):
     def test_every_record_is_committed_before_the_push(self) -> None:
         self.publish_m1(self.publisher())
         self.records.commit_plan.assert_called_once_with(
-            'm1-build', 'docs/plans/mods-m1.md', '# m1 plan',
+            'm1-build', 'docs/plans/mods-m1.md', '# m1 plan', module=_M1,
         )
         self.ledger.record_referrals.assert_called_once_with('m1', [], [])
         self.ledger.commit.assert_called_once_with('m1-build', [_M0, _M1])
@@ -306,7 +306,7 @@ class TestASinglePass(_PublishTest):
             'build', plan='# the plan', module=None,
         )
         self.records.commit_plan.assert_called_once_with(
-            'build', 'docs/plans/mods.md', '# the plan',
+            'build', 'docs/plans/mods.md', '# the plan', module=None,
         )
         self.records.commit_planning_session.assert_called_once()
         self.records.commit_plan_history.assert_called_once_with(

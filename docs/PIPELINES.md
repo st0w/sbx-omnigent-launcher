@@ -637,11 +637,18 @@ cannot approve a pull request it opened.
   changes there as usual; the changed plan goes onto the same pull request as a
   new commit, which needs a new approval.
 - The runner then comments with a link to your review and closes the pull
-  request. The plan itself ships with the code as its plan of record.
+  request. The plan itself ships with the code as its plan of record, and the
+  commit that adds it names your review.
 - A resumed run whose plan is not yet approved finds the plan's open pull
   request and pushes to it again rather than opening another; a plan that
-  changed needs a new approval. A resumed run whose planning finished keeps its
-  plan and does not ask again (see below).
+  changed needs a new approval.
+- A resumed run whose planning finished builds on the plan it saved, without
+  asking again. Before any VM it checks that plan's approval on GitHub once
+  more: your latest review of the plan pull request must still be that
+  approval, by the account `--plan-approver` names, and the plan file at the
+  approved commit must be the saved plan. Otherwise, or when the run saved no
+  approval (it was planned in another mode), the resume is refused: start a
+  fresh run. Plans of modules already published are not checked.
 
 Your numeric id is the `id` in `gh api users/<login>`. The runner refuses to
 start when the publish token acts as the approver, since anything holding that
@@ -675,11 +682,10 @@ true:
   the file can still change what the build does once you approve. Point the
   runner at a copy the agents cannot change, never at a checkout they write
   to.
-- **No agent can resume a run.** A resumed run whose planning finished keeps
-  the plan its saved state records, however that plan was approved: a run
-  planned with `--plan-approval session` and resumed with `github` builds with
-  no review. Keep the run's state, and the means to resume it, to the runner's
-  own user.
+- **No agent can resume a run, or change its state.** A resume checks each
+  finished plan against its approval on GitHub, but the run's state says which
+  stages finished and what the build has done so far. Keep the run's state,
+  and the means to resume it, to the runner's own user.
 
 What an approval does not do:
 

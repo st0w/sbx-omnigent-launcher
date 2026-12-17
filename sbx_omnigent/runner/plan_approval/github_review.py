@@ -283,6 +283,49 @@ def verdict(
     return Verdict(review=latest)
 
 
+def still_approved(
+    *,
+    reviews: list[Review],
+    plan_file: bytes | None,
+    review: int,
+    approver: int,
+    commit: str,
+    plan: str,
+) -> str | None:
+    """
+    Whether an approval taken earlier still approves *plan*.
+
+    A resumed run checks the approval its plan was built on once more:
+    the approver's latest deciding review must still be that approval,
+    of that commit, and the plan file there must be the plan resumed.
+    The pull request was closed once the approval was taken, so its
+    state and head say nothing here.
+
+    :param reviews: The pull request's reviews, oldest first.
+    :param plan_file: The plan file at *commit*, or ``None`` when
+        there is none.
+    :param review: The approving review's id, as recorded.
+    :param approver: The numeric GitHub user id whose approval counts.
+    :param commit: The commit it approved, as recorded.
+    :param plan: The plan the resumed run would build on.
+    :returns: ``None`` when it still approves the plan; else why not.
+    """
+    latest = _latest_decision(reviews, approver)
+    if latest is None or latest.id != review:
+        return (
+            "the approver's last review of the plan pull request is not "
+            'the approval recorded'
+        )
+    if latest.state != 'APPROVED' or latest.commit_id != commit:
+        return 'the approval recorded no longer approves its commit'
+    if plan_file != plan.encode():
+        return (
+            'the plan file at the approved commit is not the plan this '
+            'run would build on'
+        )
+    return None
+
+
 def _latest_decision(reviews: list[Review], approver: int) -> Review | None:
     """
     The approver's latest review that decides their standing.

@@ -32,6 +32,10 @@ from sbx_omnigent.runner.parsing.plans import (
 )
 from sbx_omnigent.runner.paths import chunk_plan_path
 from sbx_omnigent.runner.plan_approval import notices
+from sbx_omnigent.runner.plan_approval.approved import (
+    ApprovedPlan,
+    ChangesAsked,
+)
 from sbx_omnigent.runner.plan_approval.edits import (
     EditsRefused,
     apply_edits,
@@ -109,6 +113,10 @@ class PlanApproval:
         #: Kept in the run state, so the history committed at publish
         #: survives a resume (see :class:`RepoRecords`).
         self.history: dict[str, tuple[PlanVersion, ...]] = {}
+        #: Where each plan's approval at the final gate is, by its
+        #: planner's node. Kept in the run state, so the plan of
+        #: record's commit can link it and a resume can check it again.
+        self.approvals: dict[str, ApprovedPlan] = {}
 
     def await_approval(
         self, session: str, stage: PipelineStage
@@ -181,15 +189,22 @@ class PlanApproval:
         if self._final_gate is None:
             return None
         module = self._progress.active_subtask
-        return self._final_gate.approve(
-            session,
+        key = (
             f'{module.id}-{stage.id}'
             if module is not None and self.ctx.config.subtasks
-            else stage.id,
+            else stage.id
+        )
+        answer = self._final_gate.approve(
+            session,
+            key,
             chunk_plan_path(self.ctx.config, module),
             version.text,
             accepted=[f'{check}: {claim}' for check, claim in accepted],
         )
+        if isinstance(answer, ChangesAsked):
+            return answer.text
+        self.approvals[key] = answer
+        return None
 
     def _settle(
         self, session: str, stage: PipelineStage, versions: PlanVersions
