@@ -20,11 +20,11 @@ and, with ``--repo``, to those repositories.
 With ``--read-only`` it asks only to read the same things, for an agent
 account that reads repositories but never writes. Such an agent has an
 App of its own, installed only on the repositories it may read, so
-GitHub holds it to them wherever the key goes. The agent never needs
-the key: it runs one fixed command, through sudo, as the key's owner,
-and receives a token that expires within the hour. That command runs
-Python with ``-I``, so the agent's working folder and environment
-cannot put the agent's own code in its place.
+GitHub holds it to them wherever the key goes. The agent never holds
+the key: systemd runs this command as the key's owner for each
+connection to a socket only the agent may open, and the agent reads a
+token that expires within the hour
+(:mod:`sbx_omnigent.github_token_socket`).
 
 The key file must be a regular file that only its owner may read or
 write: whoever reads it can mint tokens for every repository the App is

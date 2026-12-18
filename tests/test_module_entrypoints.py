@@ -40,6 +40,7 @@ _MAIN_MODULES = (
     'agy',
     'entrypoint',
     'github_app_token',
+    'github_token_socket',
     'runner',
     'swarm',
     'swarm_session',

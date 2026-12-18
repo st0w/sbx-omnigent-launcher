@@ -1,0 +1,68 @@
+# Mints one read-only GitHub token for one project's agents, per
+# connection to gh-reader-PROJECT.socket, and sends it back on the
+# connection. A failed mint sends nothing; its reason goes to this
+# unit's journal.
+#
+# It runs as gh-reader-PROJECT, a user of its own that owns the App key
+# and nothing else, so no agent can read the key. The App is the
+# project's own read-only App, installed only on the repositories its
+# agents may read: GitHub holds every token to those. REPOS narrows the
+# token to them again, should the installation ever be widened.
+#
+# /etc/gh-reader/PROJECT.env, owned by root and readable by all (it
+# holds IDs, not secrets):
+#
+#   APP_ID=<app id>
+#   INSTALLATION_ID=<installation id>
+#   REPOS=--repo org/proj --repo org/other
+#
+# The key: /etc/gh-reader/PROJECT/app-key.pem, mode 0600, in a folder
+# of mode 0700, both owned by gh-reader-PROJECT.
+#
+# Install one copy per project, with its socket, PROJECT replaced by the
+# project's name and /path/to/venv by the launcher's venv:
+#
+#   sed -e 's/PROJECT/proj/g' -e 's#/path/to/venv#/real/venv#' \
+#     'gh-reader-PROJECT@.service' \
+#     > '/etc/systemd/system/gh-reader-proj@.service'
+#
+# The venv's own python; -I keeps the working folder off the import
+# path and ignores PYTHON* variables. $REPOS is unbraced so systemd
+# splits it into words.
+[Unit]
+Description=Mint a read-only GitHub token for the PROJECT project's agents
+
+[Service]
+Type=simple
+User=gh-reader-PROJECT
+Group=gh-reader-PROJECT
+EnvironmentFile=/etc/gh-reader/PROJECT.env
+ExecStart=/path/to/venv/bin/python -I -m sbx_omnigent.github_app_token --read-only --app-id ${APP_ID} --installation-id ${INSTALLATION_ID} --key /etc/gh-reader/PROJECT/app-key.pem $REPOS
+StandardInput=null
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=60
+UMask=0077
+
+# The mint reads its key, runs openssl and asks GitHub over HTTPS;
+# these take away the rest.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
