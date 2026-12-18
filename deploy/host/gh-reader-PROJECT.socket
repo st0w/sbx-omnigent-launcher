@@ -1,0 +1,31 @@
+# Read-only GitHub tokens for one project's agents, minted on demand
+# (see "A read-only token for an agent" in docs/PIPELINES.md). Each
+# connection starts gh-reader-PROJECT@.service, which mints a token as
+# gh-reader-PROJECT, the only user that can read the project's App
+# key, and sends it back on the connection. The agent can pass nothing:
+# no arguments, no environment, no input. It never sees the key.
+#
+# A socket, not sudo: the agents' hosts run with NoNewPrivileges=yes
+# (see omnigent-agent-host@.service), under which sudo cannot work.
+#
+# Only agent-PROJECT may connect. Install one copy per project, with
+# its service, PROJECT replaced by the project's name:
+#
+#   sed 's/PROJECT/proj/g' gh-reader-PROJECT.socket \
+#     > /etc/systemd/system/gh-reader-proj.socket
+[Unit]
+Description=Read-only GitHub tokens for the PROJECT project's agents
+
+[Socket]
+ListenStream=/run/gh-reader/PROJECT.sock
+SocketUser=agent-PROJECT
+SocketGroup=agent-PROJECT
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+# A few mints at once are plenty; more would only spend GitHub's rate
+# limit for the App.
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

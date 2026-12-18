@@ -503,31 +503,51 @@ microVM — agents never run git.
 
 **The same command mints a token that can only read**, with `--read-only`:
 contents, pull requests and issues to read, and metadata. Use it for an agent
-account that reads repositories but never writes.
+account that reads repositories but never writes. The agent never holds the
+key: it asks a socket, and systemd mints the token as the key's owner.
 
-1. Give each such agent an App of its own, with those four permissions at
+1. **Give each such agent an App of its own**, with those four permissions at
    **read** and no others, installed only on the repositories that agent may
-   read. GitHub then refuses every other repository, wherever the key goes, so
-   one App per agent is what holds each agent to its own repositories: all keys
-   of one App reach everything that App is installed on.
-2. Keep the key readable only by a separate user, never by the agent. Let the
-   agent run one fixed command as that user, and nothing else:
+   read. GitHub then refuses every other repository, wherever the key goes. One
+   App per agent is what holds each agent to its own repositories: every key of
+   one App reaches everything that App is installed on.
+2. **Make a user that owns the key and nothing else**, one per agent, and put
+   the key where only that user can read it:
+   - `/etc/gh-reader/<project>/app-key.pem`, mode 0600;
+   - in a folder of mode 0700, both owned by `gh-reader-<project>`.
+3. **Install the socket and its service** from `deploy/host/`, one copy of each
+   per agent: `gh-reader-PROJECT.socket` and `gh-reader-PROJECT@.service`.
+   - Only `agent-<project>` may connect to the socket.
+   - Each connection runs the fixed mint command as `gh-reader-<project>`, and
+     the token comes back on the connection.
+   - The agent can pass nothing: no arguments, no environment, no input.
+   - The App's IDs and the repositories go in `/etc/gh-reader/<project>.env`,
+     owned by root.
+   - The units' comments show how to install them.
+4. **Point the agent's git and `gh` at the socket**, in the agent's account:
+
+```sh
+git config --global credential.https://github.com.helper '!/path/to/venv/bin/python -I -m sbx_omnigent.github_token_socket --socket /run/gh-reader/<project>.sock git-credential'
+```
 
 ```sh
 #!/bin/sh
-# /path/to/agent-token: owned by root, mode 0755.
-exec /path/to/venv/bin/python -I -m sbx_omnigent.github_app_token --read-only --app-id <app id> --installation-id <installation id> --key /path/to/agent-key.pem --repo org/proj
+# A gh wrapper, ahead of the real gh on the agent's PATH.
+GH_TOKEN=$(/path/to/venv/bin/python -I -m sbx_omnigent.github_token_socket --socket /run/gh-reader/<project>.sock token) || exit 1
+export GH_TOKEN
+exec /path/to/real/gh "$@"
 ```
 
-```text
-# sudoers: the empty "" lets the agent pass no arguments.
-agent ALL=(key-owner) NOPASSWD: /path/to/agent-token ""
-```
+**Why a socket, not sudo:** the agents' hosts run with `NoNewPrivileges=yes`
+(see `deploy/host/omnigent-agent-host@.service`), under which sudo cannot work.
+The socket needs neither sudo nor setuid.
 
-The agent receives a token that expires within the hour, never the key. `-I`
-matters: without it, Python would import from the agent's working folder and
-read its `PYTHON*` variables, so the agent could run its own code as the key's
-owner.
+**Why `-I`:** without it, Python would import from the caller's working folder
+and read its `PYTHON*` variables.
+
+A failed mint closes the socket with nothing sent. The client then says so, and
+the reason is in the journal of `gh-reader-<project>@*`. Every token is minted
+fresh and kept nowhere: git's `store` and `erase` do nothing.
 
 ## Shared agent context
 
