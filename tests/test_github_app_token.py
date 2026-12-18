@@ -167,7 +167,10 @@ class TestTheReadPermissions(unittest.TestCase):
         self.assertEqual(set(READ_PERMISSIONS.values()), {'read'})
 
     def test_they_cover_what_a_run_may_write(self) -> None:
-        self.assertEqual(READ_PERMISSIONS.keys(), PERMISSIONS.keys())
+        self.assertLessEqual(PERMISSIONS.keys(), READ_PERMISSIONS.keys())
+
+    def test_they_also_read_actions(self) -> None:
+        self.assertEqual(READ_PERMISSIONS['actions'], 'read')
 
 
 class TestTheKeyFile(_KeyCase):

@@ -502,15 +502,18 @@ microVM — agents never run git.
 #### A read-only token for an agent
 
 **The same command mints a token that can only read**, with `--read-only`:
-contents, pull requests and issues to read, and metadata. Use it for an agent
-account that reads repositories but never writes. The agent never holds the
-key: it asks a socket, and systemd mints the token as the key's owner.
+contents, pull requests, issues and Actions to read, and metadata. Use it for an
+agent account that reads repositories but never writes. The agent never holds
+the key: it asks a socket, and systemd mints the token as the key's owner.
 
-1. **Give each such agent an App of its own**, with those four permissions at
+1. **Give each such agent an App of its own**, with those five permissions at
    **read** and no others, installed only on the repositories that agent may
    read. GitHub then refuses every other repository, wherever the key goes. One
    App per agent is what holds each agent to its own repositories: every key of
-   one App reaches everything that App is installed on.
+   one App reaches everything that App is installed on. Every one of the five
+   permissions is needed: GitHub refuses the whole token request if the App's
+   installation lacks a permission the mint asks for, so an App without
+   **Actions** gets no token at all.
 2. **Make a user that owns the key and nothing else**, one per agent, and put
    the key where only that user can read it:
    - `/etc/gh-reader/<project>/app-key.pem`, mode 0600;
@@ -548,6 +551,56 @@ and read its `PYTHON*` variables.
 A failed mint closes the socket with nothing sent. The client then says so, and
 the reason is in the journal of `gh-reader-<project>@*`. Every token is minted
 fresh and kept nowhere: git's `store` and `erase` do nothing.
+
+#### Changing what an agent may read
+
+**An agent's reach is set in two places, and both must name the repository:**
+- **The App's installation on GitHub:** what GitHub lets the App reach at all.
+- **`REPOS` in `/etc/gh-reader/<project>.env`:** what each token asks for.
+
+Neither needs a reload or a restart: each mint starts a fresh service, which
+reads the env file again.
+
+**To let an agent read one more repository:**
+
+1. **On GitHub,** add the repository to the App's existing installation: the
+   organization's Settings → GitHub Apps → the agent's App → **Configure** →
+   Repository access. Don't install the App a second time.
+2. **On the host,** add it to `REPOS`:
+
+```sh
+AGENT_PROJECT=proj
+REPO_TO_ADD=org/other
+sudo sed -i "/^REPOS=/ s#\$# --repo $REPO_TO_ADD#" "/etc/gh-reader/$AGENT_PROJECT.env"
+grep REPOS "/etc/gh-reader/$AGENT_PROJECT.env"
+```
+
+3. **Check it, as the agent.** `-H` matters: without it, git reads the config of
+   whoever runs `sudo`, not the agent's, and asks for a username.
+
+```sh
+cd / && sudo -H -u "agent-$AGENT_PROJECT" env GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$REPO_TO_ADD" HEAD >/dev/null && echo "agent-$AGENT_PROJECT can read $REPO_TO_ADD"
+```
+
+**To take a repository away, work in the reverse order:**
+1. **Take it out of `REPOS` first.**
+2. **Then remove it from the installation.**
+
+GitHub refuses the whole token request if `REPOS` names a repository the
+installation doesn't cover. Done the other way round, the agent would lose every
+repository, not just that one.
+
+Write the whole `REPOS` line, listing the repositories to keep. Cutting one
+name out of the line could also cut part of another whose name starts the same
+way.
+
+```sh
+AGENT_PROJECT=proj
+REPOS_TO_KEEP='--repo org/proj --repo org/docs'
+grep REPOS "/etc/gh-reader/$AGENT_PROJECT.env"
+sudo sed -i "s#^REPOS=.*#REPOS=$REPOS_TO_KEEP#" "/etc/gh-reader/$AGENT_PROJECT.env"
+grep REPOS "/etc/gh-reader/$AGENT_PROJECT.env"
+```
 
 ## Shared agent context
 
