@@ -501,19 +501,27 @@ microVM — agents never run git.
 
 #### A read-only token for an agent
 
-**The same command mints a token that can only read**, with `--read-only`:
-contents, pull requests, issues and Actions to read, and metadata. Use it for an
-agent account that reads repositories but never writes. The agent never holds
-the key: it asks a socket, and systemd mints the token as the key's owner.
+**The same command mints a token that can only read**, with `--read-only`: the
+repository's contents, pull requests and issues, and what CI and scanners report
+on it. Use it for an agent account that reads repositories but never writes.
+The agent never holds the key: it asks a socket, and systemd mints the token as
+the key's owner.
 
-1. **Give each such agent an App of its own**, with those five permissions at
-   **read** and no others, installed only on the repositories that agent may
-   read. GitHub then refuses every other repository, wherever the key goes. One
-   App per agent is what holds each agent to its own repositories: every key of
-   one App reaches everything that App is installed on. Every one of the five
-   permissions is needed: GitHub refuses the whole token request if the App's
-   installation lacks a permission the mint asks for, so an App without
-   **Actions** gets no token at all.
+1. **Give each such agent an App of its own**, installed only on the
+   repositories that agent may read. GitHub then refuses every other
+   repository, wherever the key goes. One App per agent is what holds each
+   agent to its own repositories: every key of one App reaches everything that
+   App is installed on. Give it these repository permissions at **Read-only**,
+   and no others:
+   - **Contents**, **Issues**, **Pull requests** and **Metadata**;
+   - **Actions**, **Checks** and **Commit statuses**: CI runs, logs and results,
+     whether a workflow or a CI App reports them (`gh pr checks` reads checks);
+   - **Code scanning alerts** and **Dependabot alerts**.
+
+   Leave **Secret scanning alerts** off: they hold the leaked secrets
+   themselves. Every permission listed is needed: GitHub refuses the whole
+   token request if the App's installation lacks one the mint asks for, so an
+   App missing any of them gets no token at all.
 2. **Make a user that owns the key and nothing else**, one per agent, and put
    the key where only that user can read it:
    - `/etc/gh-reader/<project>/app-key.pem`, mode 0600;
