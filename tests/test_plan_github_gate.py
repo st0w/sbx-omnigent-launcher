@@ -8,17 +8,12 @@ from __future__ import annotations
 import unittest
 from collections.abc import Sequence
 
-import click
-
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.plan_approval.approved import (
     ApprovedPlan,
     ChangesAsked,
 )
-from sbx_omnigent.runner.plan_approval.github_gate import (
-    GitHubGate,
-    refuse_approver_token,
-)
+from sbx_omnigent.runner.plan_approval.github_gate import GitHubGate
 from sbx_omnigent.runner.plan_approval.github_review import Review
 from sbx_omnigent.runner.plan_approval.plan_pull import Proposal
 from sbx_omnigent.runner.status import RunStatus
@@ -242,42 +237,6 @@ class TestAResumeChecksTheApprovalAgain(_GateCase):
         self.check.reason = 'it was dismissed'
         with self.assertRaisesRegex(PipelineRunError, 'it was dismissed'):
             self.confirm()
-
-
-class TestTheTokenCheck(unittest.TestCase):
-    """The publish token must not act as the approver."""
-
-    def check(self, answer: str | Exception) -> None:
-        def run(cmd: list[str]) -> str:
-            self.asked = cmd
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-
-        refuse_approver_token(run, 1001)
-
-    def test_another_account_passes(self) -> None:
-        self.check('2002\n')
-
-    def test_it_asks_github_whose_token_it_is(self) -> None:
-        self.check('2002\n')
-        self.assertEqual(self.asked, ['gh', 'api', 'user', '--jq', '.id'])
-
-    def test_the_approvers_own_token_refuses(self) -> None:
-        with self.assertRaisesRegex(click.ClickException, 'approver'):
-            self.check('1001\n')
-
-    def test_a_failed_read_refuses(self) -> None:
-        with self.assertRaisesRegex(click.ClickException, 'cannot tell'):
-            self.check(click.ClickException('HTTP 401'))
-
-    def test_an_unreadable_answer_refuses(self) -> None:
-        for answer in ('', 'null', '-1001', '1001x', '{"id": 1001}'):
-            with (
-                self.subTest(answer=answer),
-                self.assertRaisesRegex(click.ClickException, 'cannot tell'),
-            ):
-                self.check(answer)
 
 
 if __name__ == '__main__':

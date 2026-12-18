@@ -39,6 +39,7 @@ _PACKAGE_DIR = Path(sbx_omnigent.__file__).resolve().parent
 _MAIN_MODULES = (
     'agy',
     'entrypoint',
+    'github_app_token',
     'runner',
     'swarm',
     'swarm_session',

@@ -466,6 +466,36 @@ Any credential store works, so this stays portable:
 | HashiCorp Vault | `vault kv get -field=token secret/ci/pipeline` |
 | AWS Secrets Manager | `aws secretsmanager get-secret-value --secret-id ci/pipeline --query SecretString --output text` |
 
+#### Publishing as a GitHub App
+
+**A GitHub App can publish in place of a person's account.** An App needs no
+paid seat on GitHub, and it is never a person, so it can never approve a plan it
+proposed (see [Approval on GitHub](#approval-on-github)).
+
+1. Create the App under the organization that owns the repositories, installable
+   only on that account, with no webhook and no user authorization. Give it
+   these repository permissions and no others:
+   - **Contents**, **Pull requests** and **Issues**: read and write;
+   - **Metadata**: read, which GitHub sets for every App.
+
+   Leave **Workflows** off: a push that changes `.github/workflows/` is then
+   refused, so a run can never change the repository's CI.
+2. Install it on the repositories runs publish to, and only those.
+3. Generate a private key, and keep it on the runner's host, readable only by
+   the runner's user (mode `0600`). Whoever reads it can publish as the App.
+4. Mint the token with the launcher's own command, which prints only the token:
+
+```bash
+--publish-token-command '/path/to/venv/bin/python -m sbx_omnigent.github_app_token --app-id <app id> --installation-id <installation id> --key /path/to/app-key.pem --repo org/proj'
+```
+
+The command signs a short JWT with `openssl`, so no extra library is needed, and
+asks GitHub for an installation token held to the permissions above and, with
+`--repo`, to those repositories. It refuses a key that is a link, not a regular
+file, or readable by its group or others. An installation token lasts an hour:
+the runner reads it once, and when GitHub rejects it later in a long run, runs
+the command again and retries once with the new token.
+
 The token stays in the trusted host plane. It is never mounted or injected into a
 microVM — agents never run git.
 
@@ -657,10 +687,13 @@ cannot approve a pull request it opened.
 
 Your numeric id is the `id` in `gh api users/<login>`. The runner refuses to
 start when the publish token acts as the approver, since anything holding that
-token could approve as you; when the publish target is not on GitHub; and when
+token could approve as you; when it cannot tell whose the token is; when the
+publish target is not on GitHub; and when
 the pipeline's first stage is not its planner, on its own, since a pipeline
 with no planner would build with no approval, and a stage ahead of the planner
-would run before it.
+would run before it. A token that says which user it acts as is held to that
+check; a GitHub App's installation token, which cannot, passes, since an App is
+never a person (see [Publishing as a GitHub App](#publishing-as-a-github-app)).
 
 #### What the approval protects
 

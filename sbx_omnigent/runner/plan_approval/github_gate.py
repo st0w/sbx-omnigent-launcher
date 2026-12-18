@@ -12,7 +12,8 @@ until the approver approves it there, which an agent cannot do (see
 :mod:`~sbx_omnigent.runner.plan_approval.github_review`).
 
 That holds only while no token the runner holds acts as the approver,
-so the runner refuses to start when its publish token does.
+so the runner refuses to start when its publish token does (see
+:mod:`~sbx_omnigent.runner.plan_approval.approver_token`).
 
 The gate hands back where the approval is, for the run state; a
 resumed run that builds on a finished plan has the gate check that
@@ -22,7 +23,6 @@ approval on GitHub again (see
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
@@ -36,9 +36,6 @@ from sbx_omnigent.runner.plan_approval.approved import (
 from sbx_omnigent.runner.plan_approval.github_review import Review
 from sbx_omnigent.runner.plan_approval.plan_pull import Proposal
 from sbx_omnigent.runner.status import RunStatus
-
-#: A GitHub user id, as ``gh api user --jq .id`` prints it.
-_USER_ID = re.compile(r'[1-9][0-9]*')
 
 
 class _Pull(Protocol):
@@ -217,40 +214,4 @@ class GitHubGate:
             )
         self._echo(
             f'[resume] {key}: its plan is still approved in {approved.url}'
-        )
-
-
-def refuse_approver_token(
-    run_publish: Callable[[list[str]], str], approver: int
-) -> None:
-    """
-    Refuse a publish token that acts as the plan's approver.
-
-    Its holder could approve the plan as the approver, and the runner
-    could not tell. Asked of GitHub before anything else starts, so the
-    refusal costs seconds.
-
-    :param run_publish: Runs a command with the publish token.
-    :param approver: The approver's numeric GitHub user id.
-    :raises click.ClickException: When the token acts as the approver,
-        or whose it is cannot be read.
-    """
-    try:
-        answer = run_publish(['gh', 'api', 'user', '--jq', '.id']).strip()
-    except click.ClickException as exc:
-        raise click.ClickException(
-            f'cannot tell which GitHub account the publish token acts '
-            f'as, so a plan approval could not be trusted: '
-            f'{exc.format_message()}'
-        ) from None
-    if not _USER_ID.fullmatch(answer):
-        raise click.ClickException(
-            'cannot tell which GitHub account the publish token acts as: '
-            'GitHub answered in a shape this runner cannot read'
-        )
-    if int(answer) == approver:
-        raise click.ClickException(
-            f'the publish token acts as the plan approver (GitHub user '
-            f'{approver}): anything holding it could approve the plan '
-            f'as them. Publish with a token of another account.'
         )
