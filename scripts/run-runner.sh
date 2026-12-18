@@ -107,18 +107,17 @@
 # `--no-interactive-plan` would skip the human's approval of the plan. For
 # anything else, run `python -m sbx_omnigent.runner` directly.
 #
-# Each pipeline's `repo:` is a NEUTRAL local path (for example
-# /path/to/repos/<repo>), so the pipeline definition carries no
-# personal filesystem layout. Create it once per machine and repo:
+# Each pipeline's `repo:` is either its https://github.com/ URL or a
+# NEUTRAL local path (for example /path/to/repos/<repo>), so the pipeline
+# definition carries no personal filesystem layout. A GitHub `repo:` is
+# cloned and fetched with PUBLISH_TOKEN_CMD's token, with the host's git
+# credential helpers cleared, so the run reads the code as its own
+# identity and builds on what GitHub holds. A local path needs no
+# credential, and the run builds on whatever that checkout holds. Create
+# the path once per machine and repo:
 #
 #   sudo mkdir -p /path/to/repos
 #   sudo ln -s /absolute/path/to/your/<repo>-checkout /path/to/repos/<repo>
-#
-# A local path (rather than the GitHub URL) keeps the canonical mirror a fast
-# local clone that needs NO credential at all. Pointing `repo:` at
-# https://github.com/... would make every run authenticate with whatever the
-# host's git credential helper offers, often a broad personal token, for an
-# operation that currently needs none.
 #
 # NETWORK. List the hosts a pipeline's VMs fetch from under `egress:` in
 # its pipeline definition. Before any turn, the runner checks each one

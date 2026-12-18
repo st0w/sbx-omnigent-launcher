@@ -31,7 +31,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-import urllib.parse
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -43,6 +42,7 @@ from sbx_omnigent.github_commands import (
     pr_number,
 )
 from sbx_omnigent.github_mentions import neutralize_mentions
+from sbx_omnigent.mirrors import ensure_mirror, on_github, repo_identity
 from sbx_omnigent.publish_auth import (
     looks_like_auth_failure,
     redact,
@@ -148,41 +148,6 @@ def _repo_name(repo_url: str) -> str:
     return _validate_name(name, 'repo name')
 
 
-#: Git's own rule: ``host:path`` with no ``/`` before the colon is an
-#: scp-style remote, not a local path.
-_SCP_LIKE_RE = re.compile(r'[^/]+:')
-
-
-def _repo_identity(repo_url: str) -> str:
-    """
-    What makes two spellings of ``repo:`` the same repository.
-
-    :param repo_url: A remote URL or a local path.
-    :returns: A remote without its trailing ``/`` or ``.git``, or a
-        local path resolved with :func:`os.path.realpath`.
-    """
-    if '://' in repo_url or _SCP_LIKE_RE.match(repo_url):
-        remote = repo_url.rstrip('/')
-        return remote[:-4] if remote.endswith('.git') else remote
-    return os.path.realpath(repo_url)
-
-
-def _display_url(url: str) -> str:
-    """
-    *url* safe to print: any userinfo (a token, say) masked.
-
-    :param url: A remote URL or a local path.
-    :returns: *url* with ``user[:pass]@`` replaced by ``***@``.
-    """
-    if '://' not in url:
-        return url
-    parts = urllib.parse.urlsplit(url)
-    if '@' not in parts.netloc:
-        return url
-    host = parts.netloc.rsplit('@', 1)[1]
-    return urllib.parse.urlunsplit(parts._replace(netloc=f'***@{host}'))
-
-
 def _repo_key(repo_url: str) -> str:
     """
     Name a repository's mirror and build cache under the canonical root.
@@ -197,7 +162,7 @@ def _repo_key(repo_url: str) -> str:
     :returns: ``<name>-<12 hex>``, e.g. ``"app-3f2a9c1b0d4e"``.
     :raises click.ClickException: If no safe name can be derived.
     """
-    identity = _repo_identity(repo_url)
+    identity = repo_identity(repo_url)
     digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:12]
     return f'{_repo_name(identity)}-{digest}'
 
@@ -479,66 +444,20 @@ class WorktreeManager:
         """
         Create-or-refresh the canonical bare mirror of *repo_url*.
 
-        First call clones ``--mirror``; later calls ``fetch --prune`` so
-        a swarm is cut from current upstream. The mirror is fetch-only
-        (never pushed to), so refreshing can't drop a task branch.
+        A repository on GitHub is reached with the publish identity
+        (:meth:`run_publish`); see :mod:`sbx_omnigent.mirrors`.
 
-        A local ``repo:`` is cloned ``--no-local``, through git's own
-        transport, as every later fetch is. A plain local clone copies
-        the source's ``.git`` instead, and git refuses one owned by
-        another user, as a project's checkout is for a runner of its
-        own user. The fix git suggests, ``safe.directory``, would let
-        that checkout's config run commands as the runner, who holds
-        the publish token; the transport (``upload-pack``) avoids the
-        source's config and hooks. For a URL the flag changes nothing.
-
-        :param repo_url: The GitHub repo URL.
+        :param repo_url: The repository: a URL or a local path.
         :returns: The canonical mirror path.
-        :raises click.ClickException: If a git command fails.
+        :raises click.ClickException: If the mirror is another
+            repository's, or a git command fails.
         """
         path = self.canonical_path(repo_url)
-        if os.path.isdir(path):
-            self._check_mirror_origin(path, repo_url)
-            self._run(['git', '-C', path, 'fetch', '--prune', 'origin'])
-        else:
-            os.makedirs(self._canonical_root, exist_ok=True)
-            self._run(
-                ['git', 'clone', '--mirror', '--no-local', repo_url, path]
-            )
+        ensure_mirror(
+            path, repo_url, local=self._run,
+            remote=self.run_publish if on_github(repo_url) else self._run,
+        )
         return path
-
-    def _check_mirror_origin(self, path: str, repo_url: str) -> None:
-        """
-        Refuse a mirror that is not a mirror of *repo_url*.
-
-        The key makes a collision unlikely; this makes one loud. A run
-        cut from the wrong mirror works on another repository's code
-        and publishes its history to *repo_url*.
-
-        :param path: The existing mirror.
-        :param repo_url: The repository the run is for.
-        :raises click.ClickException: If the mirror's origin is
-            unreadable or names another repository.
-        """
-        try:
-            origin = self._run(
-                ['git', '-C', path, 'config', '--get', 'remote.origin.url']
-            ).strip()
-        except click.ClickException as exc:
-            raise click.ClickException(
-                f'cannot read the origin of the mirror at {path}: '
-                f'{exc.message}'
-            ) from exc
-        if _repo_identity(origin) != _repo_identity(repo_url):
-            raise click.ClickException(
-                f'the mirror at {path} is a mirror of '
-                f'{_display_url(origin)!r}, not '
-                f'{_display_url(repo_url)!r}. Refusing to fetch it: a '
-                f'run cut from it would work on the wrong repository '
-                f'and could publish '
-                f'that history to yours. Move it aside and the next '
-                f'run clones a fresh mirror.'
-            )
 
     def create_swarm_worktree(
         self,

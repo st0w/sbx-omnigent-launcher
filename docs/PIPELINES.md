@@ -447,6 +447,11 @@ helper:
   The token is never offered to another host, and `gh` must be on the runner's
   `PATH`, as it already is for `gh pr create`.
 
+A `repo:` on GitHub (`https://github.com/...`) is cloned and fetched the same
+way, with the token and the same helper, so a run reads the code it builds on as
+its own identity, never as the host's. Any other `repo:`, such as a local
+checkout or an ssh remote, is fetched without the token.
+
 Both are **CLI flags only, never `pipeline.yaml` keys**: a token command inside a
 shareable pipeline file would turn merely running that file into arbitrary code
 execution on the host.
