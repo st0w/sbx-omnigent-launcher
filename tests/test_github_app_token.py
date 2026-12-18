@@ -169,8 +169,18 @@ class TestTheReadPermissions(unittest.TestCase):
     def test_they_cover_what_a_run_may_write(self) -> None:
         self.assertLessEqual(PERMISSIONS.keys(), READ_PERMISSIONS.keys())
 
-    def test_they_also_read_actions(self) -> None:
-        self.assertEqual(READ_PERMISSIONS['actions'], 'read')
+    def test_they_also_read_ci_and_alerts(self) -> None:
+        self.assertLessEqual(
+            {'actions', 'checks', 'statuses', 'security_events',
+             'vulnerability_alerts'},
+            READ_PERMISSIONS.keys(),
+        )
+
+    def test_they_never_read_secrets_or_settings(self) -> None:
+        self.assertFalse(
+            {'secret_scanning_alerts', 'secrets', 'administration',
+             'environments'} & READ_PERMISSIONS.keys()
+        )
 
 
 class TestTheKeyFile(_KeyCase):

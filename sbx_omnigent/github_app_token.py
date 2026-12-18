@@ -17,8 +17,8 @@ launcher needs no cryptography library. The token asked for is held to
 what a run does (contents, pull requests and issues; metadata to read)
 and, with ``--repo``, to those repositories.
 
-With ``--read-only`` it asks only to read the same things, and the
-repository's Actions runs, for an agent account that reads
+With ``--read-only`` it asks only to read the same things, and what CI
+and scanners report on the repository, for an agent account that reads
 repositories but never writes. Such an agent has an App of its own,
 installed only on the repositories it may read, so GitHub holds it to
 them wherever the key goes. The agent never holds
@@ -60,12 +60,21 @@ PERMISSIONS = {
     'metadata': 'read',
 }
 
-#: What a read-only token may do: read what a run may write, and the
-#: repository's Actions runs and logs, so an agent can see why CI
-#: failed. Every reader App must grant all of these: GitHub refuses
-#: the whole request for a permission its installation lacks.
+#: What a read-only token may do: read what a run may write, and every
+#: way CI and scanners report on a repository, so an agent can see why
+#: a check failed: Actions runs and logs, check runs (what CI Apps and
+#: ``gh pr checks`` use), commit statuses, code scanning alerts
+#: (``security_events``) and Dependabot alerts
+#: (``vulnerability_alerts``). Secret scanning alerts are left out:
+#: they hold the leaked secrets themselves. Every reader App must grant
+#: all of these: GitHub refuses the whole request for a permission its
+#: installation lacks.
 READ_PERMISSIONS = {
     'actions': 'read',
+    'checks': 'read',
+    'statuses': 'read',
+    'security_events': 'read',
+    'vulnerability_alerts': 'read',
     'contents': 'read',
     'pull_requests': 'read',
     'issues': 'read',
@@ -349,7 +358,7 @@ def _b64url(data: bytes) -> str:
 @click.option(
     '--read-only',
     is_flag=True,
-    help='Ask only to read contents, pull requests, issues and Actions.',
+    help='Ask only to read: contents, pull requests, issues and CI.',
 )
 def main(
     app_id: int,
