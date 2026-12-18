@@ -499,6 +499,36 @@ the command again and retries once with the new token.
 The token stays in the trusted host plane. It is never mounted or injected into a
 microVM — agents never run git.
 
+#### A read-only token for an agent
+
+**The same command mints a token that can only read**, with `--read-only`:
+contents, pull requests and issues to read, and metadata. Use it for an agent
+account that reads repositories but never writes.
+
+1. Give each such agent an App of its own, with those four permissions at
+   **read** and no others, installed only on the repositories that agent may
+   read. GitHub then refuses every other repository, wherever the key goes, so
+   one App per agent is what holds each agent to its own repositories: all keys
+   of one App reach everything that App is installed on.
+2. Keep the key readable only by a separate user, never by the agent. Let the
+   agent run one fixed command as that user, and nothing else:
+
+```sh
+#!/bin/sh
+# /path/to/agent-token: owned by root, mode 0755.
+exec /path/to/venv/bin/python -I -m sbx_omnigent.github_app_token --read-only --app-id <app id> --installation-id <installation id> --key /path/to/agent-key.pem --repo org/proj
+```
+
+```text
+# sudoers: the empty "" lets the agent pass no arguments.
+agent ALL=(key-owner) NOPASSWD: /path/to/agent-token ""
+```
+
+The agent receives a token that expires within the hour, never the key. `-I`
+matters: without it, Python would import from the agent's working folder and
+read its `PYTHON*` variables, so the agent could run its own code as the key's
+owner.
+
 ## Shared agent context
 
 A top-level **`context:`** is project-wide guidance — facts every agent should
