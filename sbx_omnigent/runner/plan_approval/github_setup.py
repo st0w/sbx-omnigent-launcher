@@ -4,8 +4,8 @@ The command's choice of plan approval, and the GitHub gate it builds.
 ``--plan-approval github`` needs ``--plan-approver``, a pipeline whose
 first stage is its planner, a publish target on GitHub, and a publish
 token that does not act as the approver (see
-:mod:`~sbx_omnigent.runner.plan_approval.github_gate`). Each is refused
-here, before any VM is started.
+:mod:`~sbx_omnigent.runner.plan_approval.approver_token`). Each is
+refused here, before any VM is started.
 """
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ import click
 
 from sbx_omnigent.github_commands import github_slug
 from sbx_omnigent.pipeline.model import PipelineConfig, _iter_stages
-from sbx_omnigent.runner.plan_approval.github_gate import (
-    GitHubGate,
+from sbx_omnigent.runner.plan_approval.approver_token import (
     refuse_approver_token,
 )
+from sbx_omnigent.runner.plan_approval.github_gate import GitHubGate
 from sbx_omnigent.runner.plan_approval.plan_pull import PlanPull
 from sbx_omnigent.runner.plan_approval.resumed import ApprovalCheck
 from sbx_omnigent.runner.stage_kinds import is_planner
