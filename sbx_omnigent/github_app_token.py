@@ -17,6 +17,15 @@ launcher needs no cryptography library. The token asked for is held to
 what a run does (contents, pull requests and issues; metadata to read)
 and, with ``--repo``, to those repositories.
 
+With ``--read-only`` it asks only to read the same things, for an agent
+account that reads repositories but never writes. Such an agent has an
+App of its own, installed only on the repositories it may read, so
+GitHub holds it to them wherever the key goes. The agent never needs
+the key: it runs one fixed command, through sudo, as the key's owner,
+and receives a token that expires within the hour. That command runs
+Python with ``-I``, so the agent's working folder and environment
+cannot put the agent's own code in its place.
+
 The key file must be a regular file that only its owner may read or
 write: whoever reads it can mint tokens for every repository the App is
 installed on.
@@ -33,7 +42,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import click
@@ -47,6 +56,14 @@ PERMISSIONS = {
     'contents': 'write',
     'pull_requests': 'write',
     'issues': 'write',
+    'metadata': 'read',
+}
+
+#: What a read-only token may do: read what a run may write.
+READ_PERMISSIONS = {
+    'contents': 'read',
+    'pull_requests': 'read',
+    'issues': 'read',
     'metadata': 'read',
 }
 
@@ -95,7 +112,7 @@ def key_file(path: str) -> Path:
         raise click.ClickException(
             f'the App key {path} may be read or written by its group or '
             f'others (mode {stat.S_IMODE(found.st_mode):04o}): whoever '
-            f'reads it can publish as the App. Make it 0600.'
+            f'reads it can act as the App. Make it 0600.'
         )
     return Path(path)
 
@@ -155,6 +172,7 @@ def mint(
     key: Path,
     *,
     repos: Sequence[str] = (),
+    permissions: Mapping[str, str] = PERMISSIONS,
     clock: Callable[[], float] = time.time,
     sign: Sign | None = None,
     post: Post | None = None,
@@ -167,6 +185,8 @@ def mint(
     :param key: The App's private key, already checked.
     :param repos: Repository names to hold the token to; empty for
         every repository the installation may reach.
+    :param permissions: What the token may do: :data:`PERMISSIONS` to
+        publish, :data:`READ_PERMISSIONS` to read.
     :param clock: The time (injected in tests).
     :param sign: Signs with the key; :func:`openssl_sign` by default.
     :param post: Sends the request; :func:`https_post` by default.
@@ -176,7 +196,7 @@ def mint(
         the key, the JWT or a token.
     """
     jwt = app_jwt(app_id, key, now=clock(), sign=sign or openssl_sign)
-    body: dict[str, object] = {'permissions': PERMISSIONS}
+    body: dict[str, object] = {'permissions': dict(permissions)}
     if repos:
         body['repositories'] = list(repos)
     status, answer = (post or https_post)(
@@ -321,12 +341,25 @@ def _b64url(data: bytes) -> str:
     multiple=True,
     help='<owner>/<repo> to hold the token to; repeat for several.',
 )
+@click.option(
+    '--read-only',
+    is_flag=True,
+    help='Ask only to read contents, pull requests and issues.',
+)
 def main(
-    app_id: int, installation_id: int, key_path: str, repos: tuple[str, ...]
+    app_id: int,
+    installation_id: int,
+    key_path: str,
+    repos: tuple[str, ...],
+    read_only: bool,
 ) -> None:
     """Print a GitHub App installation token, and nothing else."""
     token = mint(
-        app_id, installation_id, key_file(key_path), repos=repo_names(repos)
+        app_id,
+        installation_id,
+        key_file(key_path),
+        repos=repo_names(repos),
+        permissions=READ_PERMISSIONS if read_only else PERMISSIONS,
     )
     click.echo(token)
 

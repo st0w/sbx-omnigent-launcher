@@ -21,6 +21,7 @@ from click.testing import CliRunner, Result
 from sbx_omnigent import github_app_token
 from sbx_omnigent.github_app_token import (
     PERMISSIONS,
+    READ_PERMISSIONS,
     app_jwt,
     key_file,
     mint,
@@ -60,10 +61,18 @@ class _KeyCase(unittest.TestCase):
         self.sent.append((path, body, headers))
         return self.answer
 
-    def mint(self, repos: tuple[str, ...] = ()) -> str:
+    def mint(
+        self,
+        repos: tuple[str, ...] = (),
+        permissions: dict[str, str] = PERMISSIONS,
+    ) -> str:
         return mint(
-            7, 42, self.key, repos=repos, clock=lambda: _NOW, post=self.post
+            7, 42, self.key, repos=repos, permissions=permissions,
+            clock=lambda: _NOW, post=self.post,
         )
+
+    def permissions_sent(self) -> object:
+        return json.loads(self.sent[0][1])['permissions']
 
 
 class TestTheJwt(_KeyCase):
@@ -124,6 +133,10 @@ class TestTheRequest(_KeyCase):
             json.loads(self.sent[0][1]), {'permissions': PERMISSIONS}
         )
 
+    def test_a_read_only_token_asks_for_the_read_permissions(self) -> None:
+        self.mint(permissions=READ_PERMISSIONS)
+        self.assertEqual(self.permissions_sent(), READ_PERMISSIONS)
+
     def test_it_is_held_to_the_repositories_named(self) -> None:
         self.mint(('app', 'docs'))
         self.assertEqual(
@@ -147,6 +160,14 @@ class TestTheRequest(_KeyCase):
         self.answer = (201, b'{"expires_at": "x"}')
         with self.assertRaisesRegex(click.ClickException, 'without a token'):
             self.mint()
+
+
+class TestTheReadPermissions(unittest.TestCase):
+    def test_they_only_read(self) -> None:
+        self.assertEqual(set(READ_PERMISSIONS.values()), {'read'})
+
+    def test_they_cover_what_a_run_may_write(self) -> None:
+        self.assertEqual(READ_PERMISSIONS.keys(), PERMISSIONS.keys())
 
 
 class TestTheKeyFile(_KeyCase):
@@ -216,6 +237,14 @@ class TestTheCommand(_KeyCase):
         self.assertEqual(
             (result.exit_code, result.stdout), (0, f'{_TOKEN}\n')
         )
+
+    def test_it_asks_to_write_by_default(self) -> None:
+        self.invoke()
+        self.assertEqual(self.permissions_sent(), PERMISSIONS)
+
+    def test_read_only_asks_only_to_read(self) -> None:
+        self.invoke('--read-only')
+        self.assertEqual(self.permissions_sent(), READ_PERMISSIONS)
 
     def test_ids_must_be_positive(self) -> None:
         for flag in ('--app-id', '--installation-id'):
