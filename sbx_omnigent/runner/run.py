@@ -92,6 +92,7 @@ from sbx_omnigent.runner.records.results import (
     NodeResult,
     RunResult,
 )
+from sbx_omnigent.runner.repo_pipeline import PinnedBase
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.review_book import ReviewBook
 from sbx_omnigent.runner.review_turns import ReviewTurns
@@ -163,6 +164,9 @@ class PipelineRunner:
         approved on GitHub; ``None`` when the session has the last word.
     :param access: How the runner reaches sbx, which makes the verify
         gate's VM: itself, or the sbx service. ``None`` makes it here.
+    :param pinned_base: The commit a new run builds on, for a pipeline
+        read from its repository; ``None`` for its base branch as the
+        run's clone finds it.
     """
 
     def __init__(
@@ -187,6 +191,7 @@ class PipelineRunner:
         approval: ApprovalSource | None = None,
         final_gate: FinalGate | None = None,
         access: SbxAccess | None = None,
+        pinned_base: PinnedBase | None = None,
     ) -> None:
         self._config = config
         self._status = status or RunStatus(
@@ -202,6 +207,7 @@ class PipelineRunner:
         self._keep = keep
         #: Continue a previous attempt rather than starting clean.
         self._resume = resume
+        self._pinned_base = pinned_base
         #: Stage ids whose stage FULLY completed. The authority on what
         #: a resume may skip — deliberately not "has a branch", since a
         #: pre-warmed writer has a branch before it has ever run.
@@ -507,9 +513,11 @@ class PipelineRunner:
         self._status.start(resumed=self._resume)
         try:
             if not self._resume:
-                self._wt.create_run(
+                hub = self._wt.create_run(
                     self._run_id, self._config.repo, reuse=False
                 )
+                if self._pinned_base is not None:
+                    self._pinned_base.pin(hub)
             # Before any session: each VM boots the image recorded here.
             if not self._wt.write_run_artifact(
                 self._run_id,

@@ -39,6 +39,12 @@ from sbx_omnigent.runner.preflight.sandbox import (
 )
 from sbx_omnigent.runner.preflight.served_agy import require_served_agy
 from sbx_omnigent.runner.preflight.served_codex import require_served_codex
+from sbx_omnigent.runner.repo_pipeline import (
+    PinnedBase,
+    RepoPipeline,
+    in_repo_path,
+    read_pipeline,
+)
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
     reclaim_for_resume,
@@ -46,7 +52,7 @@ from sbx_omnigent.runner.resume import (
 )
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.runner.run_folder import runs_root
-from sbx_omnigent.runner.run_root import run_home
+from sbx_omnigent.runner.run_root import RunHome, run_home
 from sbx_omnigent.runner.server_client import (
     login_home,
     require_login_for_sharing,
@@ -78,9 +84,19 @@ EXIT_INTERRUPTED = 130
     '-c',
     '--config',
     'config_path',
-    required=True,
+    default=None,
     type=click.Path(exists=True),
-    help='Path to the pipeline.yaml.',
+    help='Path to the pipeline.yaml. Or --pipeline-in-repo.',
+)
+@click.option(
+    '--pipeline-in-repo',
+    default=None,
+    callback=lambda _ctx, _param, value: (
+        None if value is None else in_repo_path(value)
+    ),
+    help="The pipeline's path inside the --publish-repo repository: "
+    'the pipeline and the code the run builds on are read from its '
+    'default branch on GitHub, at one commit. In place of -c.',
 )
 @click.option(
     '--server',
@@ -232,7 +248,8 @@ EXIT_INTERRUPTED = 130
     'token is still refused.',
 )
 def main(
-    config_path: str,
+    config_path: str | None,
+    pipeline_in_repo: str | None,
     server: str,
     login_home_path: str | None,
     share_with: str | None,
@@ -260,8 +277,6 @@ def main(
     check_plan_approval(
         plan_approval, plan_approver, interactive=not no_interactive_plan
     )
-    config = load_pipeline(config_path)
-    refuse_unplanned_build(plan_approver, config)
     # Where this run keeps its work; a run root another user could
     # change is refused here, before anything is written to it.
     home = run_home(
@@ -290,6 +305,15 @@ def main(
     # later, because a token captured here can be rotated or expired by
     # then and a run that publishes at the end has no way to notice.
     publish_token_provider()
+    config, from_repo = _pipeline(
+        config_path,
+        pipeline_in_repo,
+        resume=resume,
+        publish_repo=publish_repo,
+        home=home,
+        publish_token=publish_token_provider,
+    )
+    refuse_unplanned_build(plan_approver, config)
     # A config problem, so it refuses in seconds, before sbx is asked.
     # The sbx service gives the gate the operator's list itself.
     operator_egress = (
@@ -304,6 +328,9 @@ def main(
     # Before any VM, from the file as it is now: an agent the server
     # refuses costs seconds, and no edit needs a server restart.
     agent_ids = install_agents(config, AgentInstaller(server, transport))
+    if from_repo is not None:
+        # The last read of the pipeline's folder: its skills.
+        from_repo.release()
     # The folder this pipeline's runs live in, apart from another
     # pipeline's runs of the same id. The worktree root itself keeps
     # what the server publishes there, read above and below.
@@ -420,6 +447,7 @@ def main(
             vm_budget=vm_budget,
             pipeline_image=pipeline_image,
             access=access,
+            pinned_base=None if from_repo is None else from_repo.base,
         )
     except KeyboardInterrupt:
         interrupted = True
@@ -476,6 +504,60 @@ def _exit_now(code: int) -> None:
     os._exit(code)
 
 
+def _pipeline(
+    config_path: str | None,
+    in_repo: str | None,
+    *,
+    resume: bool,
+    publish_repo: str | None,
+    home: RunHome,
+    publish_token: Callable[[], str | None],
+) -> tuple[PipelineConfig, RepoPipeline | None]:
+    """
+    The pipeline, from ``-c`` or from the repository on GitHub.
+
+    :param config_path: ``-c``, or ``None``.
+    :param in_repo: ``--pipeline-in-repo``, or ``None``.
+    :param resume: ``--resume``.
+    :param publish_repo: ``--publish-repo``: with *in_repo*, where the
+        pipeline and the code are read from.
+    :param home: Where the run's mirrors go.
+    :param publish_token: Reads the publish token, which fetches the
+        repository.
+    :returns: The pipeline, and with *in_repo* where it was read.
+    :raises click.UsageError: For neither or both of -c and *in_repo*,
+        or *in_repo* without ``--publish-repo`` or with ``--resume``.
+    :raises click.ClickException: When the repository or its pipeline
+        cannot be read, or the pipeline is refused.
+    """
+    if (config_path is None) == (in_repo is None):
+        raise click.UsageError(
+            'pass the pipeline as -c <file>, or as --pipeline-in-repo '
+            '<path in the repository>: one of them'
+        )
+    if in_repo is None:
+        return load_pipeline(str(config_path)), None
+    if publish_repo is None:
+        raise click.UsageError(
+            '--pipeline-in-repo reads the pipeline from --publish-repo, '
+            'its repository on GitHub: pass it'
+        )
+    if resume:
+        raise click.UsageError(
+            '--resume does not take --pipeline-in-repo yet: a resumed '
+            'run must read its pipeline at the commit it started from'
+        )
+    manager = WorktreeManager(
+        canonical_root=home.canonical_root,
+        worktree_root=home.base,
+        publish_token=publish_token,
+    )
+    found = read_pipeline(
+        manager.ensure_canonical(publish_repo), publish_repo, in_repo
+    )
+    return found.config, found
+
+
 def _worktree_manager(
     config: PipelineConfig,
     *,
@@ -525,12 +607,15 @@ def _drive(
     vm_budget: Ledger | None = None,
     pipeline_image: str | None = None,
     access: SbxAccess | None = None,
+    pinned_base: PinnedBase | None = None,
 ) -> None:
     """
     Build the runner, drive the run, and report its outcome.
 
     The run's status record is written beside its folder, in
     *worktree_root*, which is the pipeline's folder of runs.
+    *pinned_base* is the commit a pipeline read from the repository was
+    read at, which the run builds on.
 
     :raises PipelineRunError: When the run fails.
     :raises SystemExit: With :data:`EXIT_BLOCKED` when a review gate
@@ -561,6 +646,7 @@ def _drive(
         vm_budget=vm_budget,
         image=pipeline_image,
         access=access,
+        pinned_base=pinned_base,
         status=status,
         approval=approval_source(
             plan_approval,
