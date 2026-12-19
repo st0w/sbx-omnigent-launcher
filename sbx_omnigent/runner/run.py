@@ -72,6 +72,7 @@ from sbx_omnigent.runner.parallel import ParallelNodes
 from sbx_omnigent.runner.parsing.verdicts import (
     check_finished,
 )
+from sbx_omnigent.runner.pipeline_source import PipelineSource
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.plan_approval.resumed import (
     confirm_resumed,
@@ -92,7 +93,6 @@ from sbx_omnigent.runner.records.results import (
     NodeResult,
     RunResult,
 )
-from sbx_omnigent.runner.repo_pipeline import PinnedBase
 from sbx_omnigent.runner.repo_records import RepoRecords
 from sbx_omnigent.runner.review_book import ReviewBook
 from sbx_omnigent.runner.review_turns import ReviewTurns
@@ -164,9 +164,10 @@ class PipelineRunner:
         approved on GitHub; ``None`` when the session has the last word.
     :param access: How the runner reaches sbx, which makes the verify
         gate's VM: itself, or the sbx service. ``None`` makes it here.
-    :param pinned_base: The commit a new run builds on, for a pipeline
-        read from its repository; ``None`` for its base branch as the
-        run's clone finds it.
+    :param pipeline_source: Where a pipeline read from its repository
+        was read: a new run builds on that commit and records it, for
+        a resume. ``None`` for its base branch as the run's clone finds
+        it.
     """
 
     def __init__(
@@ -191,7 +192,7 @@ class PipelineRunner:
         approval: ApprovalSource | None = None,
         final_gate: FinalGate | None = None,
         access: SbxAccess | None = None,
-        pinned_base: PinnedBase | None = None,
+        pipeline_source: PipelineSource | None = None,
     ) -> None:
         self._config = config
         self._status = status or RunStatus(
@@ -207,7 +208,7 @@ class PipelineRunner:
         self._keep = keep
         #: Continue a previous attempt rather than starting clean.
         self._resume = resume
-        self._pinned_base = pinned_base
+        self._pipeline_source = pipeline_source
         #: Stage ids whose stage FULLY completed. The authority on what
         #: a resume may skip — deliberately not "has a branch", since a
         #: pre-warmed writer has a branch before it has ever run.
@@ -516,8 +517,8 @@ class PipelineRunner:
                 hub = self._wt.create_run(
                     self._run_id, self._config.repo, reuse=False
                 )
-                if self._pinned_base is not None:
-                    self._pinned_base.pin(hub)
+                if self._pipeline_source is not None:
+                    self._pipeline_source.start(hub, self._wt, self._run_id)
             # Before any session: each VM boots the image recorded here.
             if not self._wt.write_run_artifact(
                 self._run_id,

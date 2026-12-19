@@ -14,8 +14,8 @@ from unittest import mock
 
 import click
 
+from sbx_omnigent.runner.pipeline_source import RECORD, PipelineSource
 from sbx_omnigent.runner.repo_pipeline import (
-    PinnedBase,
     RepoPipeline,
     in_repo_path,
     read_pipeline,
@@ -85,8 +85,10 @@ class _RepoCase(unittest.TestCase):
             _git(path, 'fetch', '-q', '--prune', 'origin')
         return str(path)
 
-    def read(self, path: str = 'omnigent/pipeline.yaml') -> RepoPipeline:
-        found = read_pipeline(self.mirror(), _REPO, path)
+    def read(
+        self, path: str = 'omnigent/pipeline.yaml', *, at: str | None = None
+    ) -> RepoPipeline:
+        found = read_pipeline(self.mirror(), _REPO, path, at=at)
         self.addCleanup(found.release)
         return found
 
@@ -95,8 +97,13 @@ class TestReadingIt(_RepoCase):
     def test_it_is_read_at_the_default_branchs_commit(self) -> None:
         found = self.read()
         self.assertEqual(
-            found.base,
-            PinnedBase('main', _git(self.up, 'rev-parse', 'HEAD')),
+            found.source,
+            PipelineSource(
+                repo=_REPO,
+                path='omnigent/pipeline.yaml',
+                branch='main',
+                commit=_git(self.up, 'rev-parse', 'HEAD'),
+            ),
         )
 
     def test_the_files_beside_it_are_read(self) -> None:
@@ -164,20 +171,60 @@ class TestRefusals(_RepoCase):
         self.assertFalse(os.path.exists(made[0]))
 
 
-class TestThePinnedBase(_RepoCase):
-    def test_the_run_builds_on_the_commit_read(self) -> None:
-        found = self.read()
-        later = self.write(extra='context: moved on\n')
-        hub = self.root / 'hub'
+class TestTheStart(_RepoCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.found = self.read()
+        self.later = self.write(extra='context: moved on\n')
+        self.hub = self.root / 'hub'
         subprocess.run(
-            ['git', 'clone', '-q', '--no-checkout', self.mirror(), str(hub)],
+            [
+                'git', 'clone', '-q', '--no-checkout', self.mirror(),
+                str(self.hub),
+            ],
             check=True,
         )
-        self.assertEqual(_git(hub, 'rev-parse', 'main'), later)
-        found.base.pin(str(hub))
+        self.worktrees = mock.Mock(name='worktrees')
+        self.worktrees.write_run_artifact.return_value = True
+
+    def test_the_run_builds_on_the_commit_read(self) -> None:
+        self.assertEqual(_git(self.hub, 'rev-parse', 'main'), self.later)
+        self.found.source.start(str(self.hub), self.worktrees, 'r1')
         self.assertEqual(
-            _git(hub, 'rev-parse', 'main'), found.base.commit
+            _git(self.hub, 'rev-parse', 'main'), self.found.source.commit
         )
+
+    def test_the_run_records_where_it_was_read(self) -> None:
+        self.found.source.start(str(self.hub), self.worktrees, 'r1')
+        run_id, name, text = self.worktrees.write_run_artifact.call_args.args
+        self.assertEqual(
+            (run_id, name, PipelineSource.model_validate_json(text)),
+            ('r1', RECORD, self.found.source),
+        )
+
+
+class TestReadingItAgain(_RepoCase):
+    """A resumed run reads its pipeline at the commit it began at."""
+
+    def test_it_is_read_at_that_commit_once_the_branch_moved(self) -> None:
+        first = _git(self.up, 'rev-parse', 'HEAD')
+        self.write(extra='context: moved on\n')
+        found = self.read(at=first)
+        self.assertEqual(
+            (found.source.commit, found.config.context),
+            (first, None),
+        )
+
+    def test_a_commit_on_another_branch_is_refused(self) -> None:
+        _git(self.up, 'switch', '-q', '-c', 'unreviewed')
+        elsewhere = self.write(extra='context: not merged\n')
+        _git(self.up, 'switch', '-q', 'main')
+        with self.assertRaisesRegex(click.ClickException, 'not on main'):
+            self.read(at=elsewhere)
+
+    def test_a_commit_the_repository_lacks_is_refused(self) -> None:
+        with self.assertRaisesRegex(click.ClickException, 'not on main'):
+            self.read(at='b' * 40)
 
 
 class TestThePath(unittest.TestCase):

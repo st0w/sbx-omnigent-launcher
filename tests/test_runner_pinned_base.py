@@ -1,4 +1,4 @@
-"""A new run builds on the commit its pipeline was read at.
+"""A new run builds on its pipeline's commit, and records it.
 
 Run: python -m unittest tests.test_runner_pinned_base
 """
@@ -37,19 +37,19 @@ class TestTheRunsClone(unittest.TestCase):
         self.wt = mock.Mock(name='worktrees')
         self.wt.create_run.return_value = '/runs/r1/repo'
         self.wt.read_run_state.return_value = {'version': 1}
-        self.pinned = mock.Mock(name='pinned')
+        self.source = mock.Mock(name='source')
         echo = mock.patch('click.echo')
         echo.start()
         self.addCleanup(echo.stop)
 
     def run_it(
-        self, *, resume: bool = False, pinned: mock.Mock | None = None
+        self, *, resume: bool = False, source: mock.Mock | None = None
     ) -> None:
         runner = PipelineRunner(
             self.config, session_client=mock.Mock(),
             worktree_manager=self.wt, run_id='r1',
             agent_ids={'plan': 'ag-plan', 'build': 'ag-build'},
-            resume=resume, swap_age_s=lambda: 0.0, pinned_base=pinned,
+            resume=resume, swap_age_s=lambda: 0.0, pipeline_source=source,
         )
         done = RunResult(run_id='r1', status='completed')
         with mock.patch.object(
@@ -57,13 +57,15 @@ class TestTheRunsClone(unittest.TestCase):
         ):
             runner.run()
 
-    def test_a_new_run_pins_its_clone_to_the_commit(self) -> None:
-        self.run_it(pinned=self.pinned)
-        self.pinned.pin.assert_called_once_with('/runs/r1/repo')
+    def test_a_new_run_pins_its_clone_and_records_where(self) -> None:
+        self.run_it(source=self.source)
+        self.source.start.assert_called_once_with(
+            '/runs/r1/repo', self.wt, 'r1'
+        )
 
-    def test_a_resumed_run_keeps_its_clone(self) -> None:
-        self.run_it(resume=True, pinned=self.pinned)
-        self.pinned.pin.assert_not_called()
+    def test_a_resumed_run_keeps_its_clone_and_record(self) -> None:
+        self.run_it(resume=True, source=self.source)
+        self.source.start.assert_not_called()
 
     def test_without_a_pin_the_clone_is_left_as_fetched(self) -> None:
         self.run_it()

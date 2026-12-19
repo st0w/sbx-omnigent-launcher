@@ -15,6 +15,7 @@ from sbx_omnigent.pipeline.model import PipelineConfig
 from sbx_omnigent.runner.agents import AgentInstaller, install_agents
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.limits import _DEFAULT_TURN_TIMEOUT_S
+from sbx_omnigent.runner.pipeline_source import PipelineSource
 from sbx_omnigent.runner.plan_approval.digest import approval_source
 from sbx_omnigent.runner.plan_approval.github_setup import (
     check_plan_approval,
@@ -40,11 +41,11 @@ from sbx_omnigent.runner.preflight.sandbox import (
 from sbx_omnigent.runner.preflight.served_agy import require_served_agy
 from sbx_omnigent.runner.preflight.served_codex import require_served_codex
 from sbx_omnigent.runner.repo_pipeline import (
-    PinnedBase,
     RepoPipeline,
     in_repo_path,
     read_pipeline,
 )
+from sbx_omnigent.runner.repo_resume import read_resumed
 from sbx_omnigent.runner.resume import (
     _resume_worktree_count,
     reclaim_for_resume,
@@ -309,6 +310,7 @@ def main(
         config_path,
         pipeline_in_repo,
         resume=resume,
+        run_id=run_id,
         publish_repo=publish_repo,
         home=home,
         publish_token=publish_token_provider,
@@ -447,7 +449,7 @@ def main(
             vm_budget=vm_budget,
             pipeline_image=pipeline_image,
             access=access,
-            pinned_base=None if from_repo is None else from_repo.base,
+            pipeline_source=None if from_repo is None else from_repo.source,
         )
     except KeyboardInterrupt:
         interrupted = True
@@ -509,6 +511,7 @@ def _pipeline(
     in_repo: str | None,
     *,
     resume: bool,
+    run_id: str | None,
     publish_repo: str | None,
     home: RunHome,
     publish_token: Callable[[], str | None],
@@ -516,9 +519,15 @@ def _pipeline(
     """
     The pipeline, from ``-c`` or from the repository on GitHub.
 
+    A resumed run's pipeline is read from the repository at the commit
+    the run started from (see :mod:`sbx_omnigent.runner.repo_resume`).
+
     :param config_path: ``-c``, or ``None``.
     :param in_repo: ``--pipeline-in-repo``, or ``None``.
     :param resume: ``--resume``.
+    :param run_id: ``--run-id``, which a resume from the repository
+        needs: the pipeline that names a run by default is read only
+        once the run is found.
     :param publish_repo: ``--publish-repo``: with *in_repo*, where the
         pipeline and the code are read from.
     :param home: Where the run's mirrors go.
@@ -526,7 +535,8 @@ def _pipeline(
         repository.
     :returns: The pipeline, and with *in_repo* where it was read.
     :raises click.UsageError: For neither or both of -c and *in_repo*,
-        or *in_repo* without ``--publish-repo`` or with ``--resume``.
+        or *in_repo* without ``--publish-repo``, or resumed without
+        *run_id*.
     :raises click.ClickException: When the repository or its pipeline
         cannot be read, or the pipeline is refused.
     """
@@ -542,18 +552,22 @@ def _pipeline(
             '--pipeline-in-repo reads the pipeline from --publish-repo, '
             'its repository on GitHub: pass it'
         )
-    if resume:
+    if resume and run_id is None:
         raise click.UsageError(
-            '--resume does not take --pipeline-in-repo yet: a resumed '
-            'run must read its pipeline at the commit it started from'
+            '--resume with --pipeline-in-repo needs --run-id: the '
+            'pipeline that names a run by default is read only once the '
+            'run is found'
         )
     manager = WorktreeManager(
         canonical_root=home.canonical_root,
         worktree_root=home.base,
         publish_token=publish_token,
     )
-    found = read_pipeline(
-        manager.ensure_canonical(publish_repo), publish_repo, in_repo
+    mirror = manager.ensure_canonical(publish_repo)
+    found = (
+        read_resumed(mirror, home.base, run_id, publish_repo, in_repo)
+        if resume and run_id is not None
+        else read_pipeline(mirror, publish_repo, in_repo)
     )
     return found.config, found
 
@@ -607,15 +621,15 @@ def _drive(
     vm_budget: Ledger | None = None,
     pipeline_image: str | None = None,
     access: SbxAccess | None = None,
-    pinned_base: PinnedBase | None = None,
+    pipeline_source: PipelineSource | None = None,
 ) -> None:
     """
     Build the runner, drive the run, and report its outcome.
 
     The run's status record is written beside its folder, in
     *worktree_root*, which is the pipeline's folder of runs.
-    *pinned_base* is the commit a pipeline read from the repository was
-    read at, which the run builds on.
+    *pipeline_source* is where a pipeline read from the repository was
+    read, whose commit the run builds on.
 
     :raises PipelineRunError: When the run fails.
     :raises SystemExit: With :data:`EXIT_BLOCKED` when a review gate
@@ -646,7 +660,7 @@ def _drive(
         vm_budget=vm_budget,
         image=pipeline_image,
         access=access,
-        pinned_base=pinned_base,
+        pipeline_source=pipeline_source,
         status=status,
         approval=approval_source(
             plan_approval,
