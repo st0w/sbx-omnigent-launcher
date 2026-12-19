@@ -123,7 +123,10 @@ repo mirrors and records in a run root of its own (`--run-root`). The
 setup scripts and systemd units are in `deploy/host/`.
 [docs/IDENTITIES.md](docs/IDENTITIES.md) compares the two ways of
 running and walks through every step of this one, with the checks that
-prove each boundary.
+prove each boundary. On top of that, a project's agents may start fresh
+runs of its pipeline, read from GitHub and approved by your review
+there, and nothing more (see
+[docs/CLOUD.md](docs/CLOUD.md#runs-an-agent-starts)).
 If you run as one user, skip all of this: nothing changes for you.
 
 ## Quickstart

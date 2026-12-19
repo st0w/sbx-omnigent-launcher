@@ -534,6 +534,108 @@ runs as root.
   there can be changed by the runner once the service has shared them
   (the service logs each `share-tree`).
 
+## Runs an agent starts
+
+Optional, on top of [a runner per project](#a-runner-per-project): a
+project's agents may start a fresh run of the project's pipeline, and
+nothing more. The agent runs
+
+```bash
+systemctl start omni-example-campaign@<run-id>.service
+```
+
+and chooses only the run id. polkit lets `agent-example` start that
+unit's instances and do nothing else: not stop, restart or reload them,
+not start another project's runs or any other unit, and not change
+systemd's environment or unit files. The run itself is fixed by root:
+
+- It runs as `run-example`, with the settings of
+  `/etc/omni-campaign/example.env`, which only root reads. Nothing from
+  the agent's environment reaches it.
+- It reads the pipeline, and the code it builds on, from the publish
+  repo's default branch on GitHub (see "The pipeline and the code from
+  GitHub" in [PIPELINES.md](PIPELINES.md#the-pipeline-and-the-code-from-github)),
+  so it does only what was reviewed and merged. A pipeline file on the
+  host is refused, since an agent might change it.
+- Its plan is approved only by your review on GitHub (see "Approval on
+  GitHub" in [PIPELINES.md](PIPELINES.md#approval-on-github)). In the
+  planner session the agent could type `APPROVED` itself.
+- It is a fresh run: a run id that names a run already in the run root,
+  of any of the project's pipelines, is refused. Resuming a run,
+  keeping its VMs or stopping it is yours, as root or with
+  `scripts/run-runner.sh`.
+
+The publish token must not act as you, or the runner refuses to start:
+anything holding it could approve the plan. A GitHub App's installation
+token never does (see "Publishing as a GitHub App" in
+[PIPELINES.md](PIPELINES.md#publishing-as-a-github-app)).
+
+**Once per project**, as root, after the runner and the agent's account
+are set up:
+
+1. Write the environment file. It holds every setting
+   `scripts/run-runner.sh` takes (its header lists them), and these
+   four as shown. Quote a value with a space in it:
+
+   ```bash
+   install -d -m 0755 /etc/omni-campaign
+   install -m 0600 /dev/null /etc/omni-campaign/example.env
+   ```
+
+   ```bash
+   OMNI_PIPELINE_IN_REPO=omnigent/pipeline.yaml
+   OMNI_PLAN_APPROVAL=github
+   OMNI_PLAN_APPROVER=<your numeric GitHub user id>
+   OMNI_SBX_RUN_ROOT=/path/to/runs/example
+   OMNI_PUBLISH_REPO=https://github.com/org/example
+   OMNI_SBX_SERVICE=/run/omni-sbx/service.sock
+   OMNI_WORKTREE_ROOT=/path/to/worktrees
+   OMNI_LOGIN_HOME=/var/lib/run-example/omnigent-login
+   OMNI_SHARE_WITH=<your Omnigent username>
+   OMNI_LAUNCHER_PY=/path/to/venv/bin/python
+   OMNI_SERVER=http://127.0.0.1:6767
+   PUBLISH_TOKEN_CMD='/path/to/command printing the token'
+   ```
+
+   Leave `OMNI_PIPELINE` out: the run refuses it.
+2. Install the unit and the polkit rule from the deployed launcher
+   checkout, the one whose venv `OMNI_LAUNCHER_PY` names:
+
+   ```bash
+   /path/to/launcher/deploy/host/setup-campaign.sh example /path/to/launcher
+   ```
+
+   It installs `/etc/systemd/system/omni-example-campaign@.service` and
+   `/etc/polkit-1/rules.d/60-omni-example-campaign.rules`, and reloads
+   systemd; polkit reads the rule at once. It refuses a checkout, or a
+   folder above it, that anyone but root may change, since the run
+   executes its code with the publish token, and an environment file
+   anyone but root may read or change. Run it again after updating the
+   launcher, so the unit matches the checkout.
+
+**Checks**, with a run id no run has used:
+
+- As the agent, `systemctl start omni-example-campaign@<run-id>.service`
+  starts the run, and `journalctl -u omni-example-campaign@<run-id>`
+  shows the runner reading the pipeline from GitHub and waiting for
+  your review of the plan.
+- As the agent, `systemctl stop` of that run, `systemctl start` of
+  another project's run or of any other unit, and `systemctl
+  set-environment` are refused.
+- As the agent, starting the same run id again fails at once: the unit
+  makes its checks before the run starts, so a refusal fails the
+  agent's `systemctl start` (the agent cannot read the journal, which
+  names the reason).
+
+**To undo it**, remove the rule first, so no agent can start a run,
+then the unit:
+
+```bash
+rm -f /etc/polkit-1/rules.d/60-omni-example-campaign.rules
+rm -f /etc/systemd/system/omni-example-campaign@.service
+systemctl daemon-reload
+```
+
 ## Reaching the UI without exposing it
 
 The human approves plans and answers the planner in the Omnigent UI, so you

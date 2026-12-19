@@ -178,6 +178,15 @@ that takes access away:
 sudo /path/to/sbx-omnigent-launcher/deploy/host/check-path-unused.sh --only <user> /path/to/example
 ```
 
+### Runs the project's agents start
+
+Optional: see [Runs an agent starts](CLOUD.md#runs-an-agent-starts).
+`deploy/host/setup-campaign.sh` installs a unit that runs one fresh
+run as `run-example`, from GitHub and approved by your review there,
+and a polkit rule that lets `agent-example` start it and nothing else.
+A runner that reads its pipeline from GitHub needs no read access to
+the checkout.
+
 ### Checks that prove each boundary
 
 As the agent (`runuser -u agent-example -- <command>`):

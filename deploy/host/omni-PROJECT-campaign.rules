@@ -1,0 +1,27 @@
+// Lets agent-PROJECT start one fresh run of its project's pipeline,
+// omni-PROJECT-campaign@<run-id>.service, and nothing else: not stop,
+// restart or reload it, not another project's runs, no other unit, and
+// not systemd's environment or unit files. Every other request is left
+// to polkit's default, which asks for an administrator's password, and
+// the agent has none.
+//
+// The run id is held to the runner's own rule: letters, digits, '.',
+// '_' and '-', not starting with '.' or '-'. That also refuses a
+// systemd escape such as '\x2d'.
+//
+// setup-campaign.sh installs one copy per project, with PROJECT
+// replaced by the project's name, as
+// /etc/polkit-1/rules.d/60-omni-PROJECT-campaign.rules. polkit reads
+// it at once.
+polkit.addRule(function (action, subject) {
+  if (action.id !== 'org.freedesktop.systemd1.manage-units' ||
+      subject.user !== 'agent-PROJECT' ||
+      action.lookup('verb') !== 'start') {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var run = /^omni-PROJECT-campaign@[A-Za-z0-9_][A-Za-z0-9._-]{0,63}\.service$/;
+  if (run.test(action.lookup('unit'))) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});
