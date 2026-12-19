@@ -654,6 +654,9 @@ python -m sbx_omnigent.runner --pipeline-in-repo omnigent/pipeline.yaml \
   --publish-repo https://github.com/org/proj --run-id m6 --resume ...
 ```
 
+With `scripts/run-runner.sh`, set `OMNI_PIPELINE_IN_REPO` to the pipeline's
+path in place of `OMNI_PIPELINE`. Setting both is refused.
+
 ## Shared agent context
 
 A top-level **`context:`** is project-wide guidance — facts every agent should
@@ -839,6 +842,9 @@ cannot approve a pull request it opened.
   approved commit must be the saved plan. Otherwise, or when the run saved no
   approval (it was planned in another mode), the resume is refused: start a
   fresh run. Plans of modules already published are not checked.
+
+With `scripts/run-runner.sh`, set `OMNI_PLAN_APPROVAL=github`, and
+`OMNI_PLAN_APPROVER` to the approver's numeric id.
 
 Your numeric id is the `id` in `gh api users/<login>`. The runner refuses to
 start when the publish token acts as the approver, since anything holding that

@@ -1,72 +1,25 @@
 """``scripts/run-runner.sh``: environment in, runner arguments out.
 
-Runs the real script under ``/bin/sh`` with ``OMNI_LAUNCHER_PY``
-pointing at a fake interpreter that records its arguments, so nothing
-here starts the runner. Run from the repository root.
+The arguments it takes and the settings every run needs. The pipeline's
+source and the plan approval are in
+``tests/test_run_runner_pipeline_settings.py``. Run from the repository
+root.
 """
 
 from __future__ import annotations
 
-import os
-import stat
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-_SCRIPT = Path('scripts/run-runner.sh')
-
-_FAKE_PYTHON = '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$OMNI_TEST_ARGV"\n'
+from tests.support.run_runner import ScriptTest
 
 
-class _ScriptTest(unittest.TestCase):
-    def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
-        python = self.tmp / 'python'
-        python.write_text(_FAKE_PYTHON)
-        python.chmod(stat.S_IRWXU)
-        self.argv_file = self.tmp / 'argv'
-        self.env = {
-            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
-            'OMNI_TEST_ARGV': str(self.argv_file),
-            'OMNI_PIPELINE': '/repos/demo/omnigent/pipeline.live.yaml',
-            'OMNI_PUBLISH_REPO': 'https://github.com/org/demo',
-            'OMNI_LAUNCHER_PY': str(python),
-            'OMNI_CANONICAL_ROOT': '/srv/canonical',
-            'OMNI_WORKTREE_ROOT': '/srv/worktrees',
-            'OMNI_SERVER': 'http://127.0.0.1:6767',
-            'OMNI_LOGIN_HOME': '/var/lib/omni/runner-login',
-            'OMNI_SHARE_WITH': 'alice',
-            'PUBLISH_TOKEN_CMD': '/usr/bin/cat /etc/token',
-        }
-
-    def run_script(
-        self, *args: str, **env: str | None
-    ) -> subprocess.CompletedProcess[str]:
-        merged = dict(self.env)
-        for name, value in env.items():
-            if value is None:
-                merged.pop(name, None)
-            else:
-                merged[name] = value
-        return subprocess.run(
-            ['/bin/sh', str(_SCRIPT), *args],
-            env=merged, capture_output=True, text=True, check=False,
-            timeout=30,
-        )
-
-    def runner_argv(self) -> list[str]:
-        return self.argv_file.read_text().splitlines()
-
-
-class TestTheRunnerIsCalled(_ScriptTest):
+class TestTheRunnerIsCalled(ScriptTest):
     def test_each_setting_reaches_the_runner(self) -> None:
         result = self.run_script('--run-id', 'demo-1')
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = self.runner_argv()
         for flag, value in (
+            ('-c', '/repos/demo/omnigent/pipeline.live.yaml'),
             ('--server', 'http://127.0.0.1:6767'),
             ('--login-home', '/var/lib/omni/runner-login'),
             ('--share-with', 'alice'),
@@ -79,7 +32,7 @@ class TestTheRunnerIsCalled(_ScriptTest):
         self.assertEqual(self.runner_argv()[-2:], ['--run-id', 'demo-1'])
 
 
-class TestARunRoot(_ScriptTest):
+class TestARunRoot(ScriptTest):
     def test_without_one_the_mirrors_go_where_they_did(self) -> None:
         result = self.run_script('--run-id', 'demo-1')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -146,7 +99,7 @@ class TestARunRoot(_ScriptTest):
                 self.assertIn(f"refusing '{flag}'", result.stderr)
 
 
-class TestAServerWithoutAccounts(_ScriptTest):
+class TestAServerWithoutAccounts(ScriptTest):
     def test_no_login_and_no_sharing_are_passed(self) -> None:
         for value in (None, ''):
             with self.subTest(value=value):
@@ -171,7 +124,7 @@ class TestAServerWithoutAccounts(_ScriptTest):
                 self.assertIn(flag, self.runner_argv())
 
 
-class TestTheArguments(_ScriptTest):
+class TestTheArguments(ScriptTest):
     def test_resume_and_keep_are_passed_on(self) -> None:
         result = self.run_script('--keep', '--run-id', 'demo-1', '--resume')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -196,6 +149,9 @@ class TestTheArguments(_ScriptTest):
             ('--worktree-root', '/'),
             ('--login-home', '/tmp/other-login'),
             ('--share-with', 'mallory'),
+            ('--pipeline-in-repo', 'other/pipeline.yaml'),
+            ('--plan-approval', 'session'),
+            ('--plan-approver', '1'),
         ):
             with self.subTest(flag=extra[0]):
                 result = self.run_script('--run-id', 'demo-1', *extra)
@@ -246,7 +202,7 @@ class TestTheArguments(_ScriptTest):
         self.assertIn('campaign id', result.stderr)
 
 
-class TestItRefuses(_ScriptTest):
+class TestItRefuses(ScriptTest):
     def test_without_a_server(self) -> None:
         result = self.run_script('--run-id', 'demo-1', OMNI_SERVER=None)
         self.assertNotEqual(result.returncode, 0)

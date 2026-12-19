@@ -10,9 +10,17 @@
 # defaulting to something that only works on one machine or for one
 # pipeline.
 #
-# ENVIRONMENT. Per pipeline:
+# ENVIRONMENT. Per pipeline, OMNI_PUBLISH_REPO and one of the other two:
 #
 #   OMNI_PIPELINE      The pipeline definition (its pipeline.live.yaml).
+#   OMNI_PIPELINE_IN_REPO
+#                      The pipeline's path inside OMNI_PUBLISH_REPO, such
+#                      as omnigent/pipeline.yaml, in place of
+#                      OMNI_PIPELINE: the pipeline and the code the run
+#                      builds on are read from the repo's default branch
+#                      on GitHub, at one commit, so a run does only what
+#                      was merged there (see "The pipeline and the code
+#                      from GitHub" in docs/PIPELINES.md).
 #   OMNI_PUBLISH_REPO  https://github.com/ URL of the repo the run publishes
 #                      its branches to.
 #
@@ -57,6 +65,15 @@
 #                      which holds its runs, mirrors and records (see
 #                      "A runner per project" in docs/CLOUD.md).
 #
+#   OMNI_PLAN_APPROVAL How the plan is approved: session, digest or
+#                      github. Unset, a human types APPROVED in the
+#                      planner session.
+#   OMNI_PLAN_APPROVER With OMNI_PLAN_APPROVAL=github, and only then: the
+#                      numeric GitHub user id whose review of the plan's
+#                      pull request starts the build (see "Approval on
+#                      GitHub" in docs/PIPELINES.md). The runner refuses
+#                      one without the other.
+#
 #   OMNI_SBX_DISK_METRICS=1
 #                      Record what each module costs on disk (every node
 #                      worktree and the sbx store, sampled at each stage
@@ -73,6 +90,7 @@
 # that the command prints a token):
 #
 #   export OMNI_PIPELINE="/path/to/repos/<repo>/omnigent/pipeline.live.yaml"
+#   # or, from GitHub: export OMNI_PIPELINE_IN_REPO="omnigent/pipeline.yaml"
 #   export OMNI_PUBLISH_REPO="https://github.com/<org>/<repo>"
 #   export OMNI_LAUNCHER_PY="/path/to/sbx-omnigent-launcher/.venv/bin/python"
 #   export OMNI_SERVER="http://127.0.0.1:6767"
@@ -103,16 +121,19 @@
 # else is refused. Every other runner setting comes from the environment
 # above, and a caller must not be able to override it: the runner takes
 # the LAST of a repeated flag, so a passed-through `--server`, `-c` or
-# `--publish-token-command` would replace what the environment set, and
-# `--no-interactive-plan` would skip the human's approval of the plan. For
-# anything else, run `python -m sbx_omnigent.runner` directly.
+# `--publish-token-command` would replace what the environment set, a
+# `--plan-approval session` would let whoever can type in the planner
+# session approve the plan, and `--no-interactive-plan` would skip the
+# approval altogether. For anything else, run `python -m
+# sbx_omnigent.runner` directly.
 #
 # Each pipeline's `repo:` is either its https://github.com/ URL or a
 # NEUTRAL local path (for example /path/to/repos/<repo>), so the pipeline
-# definition carries no personal filesystem layout. A GitHub `repo:` is
-# cloned and fetched with PUBLISH_TOKEN_CMD's token, with the host's git
-# credential helpers cleared, so the run reads the code as its own
-# identity and builds on what GitHub holds. A local path needs no
+# definition carries no personal filesystem layout. With
+# OMNI_PIPELINE_IN_REPO it must be the URL of OMNI_PUBLISH_REPO. A GitHub
+# `repo:` is cloned and fetched with PUBLISH_TOKEN_CMD's token, with the
+# host's git credential helpers cleared, so the run reads the code as its
+# own identity and builds on what GitHub holds. A local path needs no
 # credential, and the run builds on whatever that checkout holds. Create
 # the path once per machine and repo:
 #
@@ -140,7 +161,6 @@
 
 set -eu
 
-: "${OMNI_PIPELINE:?set OMNI_PIPELINE to the pipeline definition}"
 : "${OMNI_PUBLISH_REPO:?set OMNI_PUBLISH_REPO to the https://github.com/ URL of the publish repo}"
 : "${OMNI_LAUNCHER_PY:?set OMNI_LAUNCHER_PY to the launcher venv python}"
 : "${OMNI_SERVER:?set OMNI_SERVER to the Omnigent server URL}"
@@ -158,7 +178,16 @@ require_absolute() {
     *) die "$1 must be an absolute path, not '$2'" ;;
   esac
 }
-require_absolute OMNI_PIPELINE "$OMNI_PIPELINE"
+
+# The pipeline is a file on this host or a path in the publish repo, never
+# both: the runner would take one and leave the other unread.
+if [ -n "${OMNI_PIPELINE:-}" ]; then
+  [ -z "${OMNI_PIPELINE_IN_REPO:-}" ] ||
+    die 'set OMNI_PIPELINE or OMNI_PIPELINE_IN_REPO, not both'
+  require_absolute OMNI_PIPELINE "$OMNI_PIPELINE"
+elif [ -z "${OMNI_PIPELINE_IN_REPO:-}" ]; then
+  die 'set OMNI_PIPELINE to the pipeline definition, or OMNI_PIPELINE_IN_REPO to its path in the publish repo'
+fi
 require_absolute OMNI_LAUNCHER_PY "$OMNI_LAUNCHER_PY"
 require_absolute OMNI_WORKTREE_ROOT "$OMNI_WORKTREE_ROOT"
 
@@ -245,6 +274,15 @@ if [ "$keep" = true ]; then
   set -- "$@" --keep
 fi
 
+# How the plan is approved, when the environment says. Whether a mode
+# and an approver go together is the runner's check, made before any VM.
+if [ -n "${OMNI_PLAN_APPROVER:-}" ]; then
+  set -- --plan-approver "$OMNI_PLAN_APPROVER" "$@"
+fi
+if [ -n "${OMNI_PLAN_APPROVAL:-}" ]; then
+  set -- --plan-approval "$OMNI_PLAN_APPROVAL" "$@"
+fi
+
 # A server with accounts: sign in from the runner account's login, and
 # share each session with the person watching. A server without accounts
 # needs neither, so each is passed only when set.
@@ -266,8 +304,13 @@ if [ -n "${OMNI_CANONICAL_ROOT:-}" ]; then
   set -- --canonical-root "$OMNI_CANONICAL_ROOT" "$@"
 fi
 
+if [ -n "${OMNI_PIPELINE_IN_REPO:-}" ]; then
+  set -- --pipeline-in-repo "$OMNI_PIPELINE_IN_REPO" "$@"
+else
+  set -- -c "$OMNI_PIPELINE" "$@"
+fi
+
 exec "$OMNI_LAUNCHER_PY" -m sbx_omnigent.runner \
-  -c "$OMNI_PIPELINE" \
   --server "$OMNI_SERVER" \
   --worktree-root "$OMNI_WORKTREE_ROOT" \
   --publish-repo "$OMNI_PUBLISH_REPO" \
