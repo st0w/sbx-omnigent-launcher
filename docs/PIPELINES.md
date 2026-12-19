@@ -634,9 +634,25 @@ python -m sbx_omnigent.runner --pipeline-in-repo omnigent/pipeline.yaml \
 - **Its `repo:` must be that repository**, and its `base_branch:`, if set, that
   branch: the run builds on the code its pipeline was read with.
 - **The run builds on that very commit**, even if the branch moves before the
-  run's own clone is made. The console names the commit.
-- `--resume` does not take it yet: a resumed run must read its pipeline at the
-  commit it started from, and that comes next.
+  run's own clone is made. The console names the commit, and the run records it
+  in its folder, as `pipeline-source.json`, with the repository, branch and
+  path.
+- **A resume reads the pipeline at that commit again**, not at the branch's
+  commit now: a pipeline merged since could change what the finished stages
+  meant. The commit comes from the run's own record, which proves nothing alone,
+  so it must still be on the default branch: a commit only an unmerged branch
+  holds is refused. The run's clone is reused as it is, so the code stays at
+  that commit too.
+- **A resume names its run with `--run-id`.** The run's folder sits under its
+  pipeline's name, which is known only once the pipeline is read, so the run is
+  found by its id among every pipeline's runs, by a record naming the same
+  repository and path. No such run, or two of them, is refused, as is a pipeline
+  read at the commit whose name is not the folder's.
+
+```bash
+python -m sbx_omnigent.runner --pipeline-in-repo omnigent/pipeline.yaml \
+  --publish-repo https://github.com/org/proj --run-id m6 --resume ...
+```
 
 ## Shared agent context
 
@@ -2480,7 +2496,7 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 | Flag | Meaning |
 | --- | --- |
 | `-c, --config` | Path to the `pipeline.yaml`. Pass this or `--pipeline-in-repo`. |
-| `--pipeline-in-repo` | The pipeline's path inside the `--publish-repo` repository, in place of `-c`: the pipeline and the code the run builds on are read from its default branch on GitHub, at one commit (see [The pipeline and the code from GitHub](#the-pipeline-and-the-code-from-github)). Not yet with `--resume`. |
+| `--pipeline-in-repo` | The pipeline's path inside the `--publish-repo` repository, in place of `-c`: the pipeline and the code the run builds on are read from its default branch on GitHub, at one commit (see [The pipeline and the code from GitHub](#the-pipeline-and-the-code-from-github)). With `--resume`, it is read at the commit the run started from, and `--run-id` is needed. |
 | `--canonical-root` | Host dir for the canonical repo mirrors, kept bundles and disk records (required unless `--run-root` is set; `OMNI_SBX_CANONICAL_ROOT`). |
 | `--worktree-root` | Must equal the server's `sbx.worktree_root` (required; `OMNI_SBX_WORKTREE_ROOT`). Runs go in its `runs/<pipeline>` folder unless `--run-root` is set. |
 | `--run-root` | Only for a runner per project (see "One user or a user per project" in the README): the project's own folder (`OMNI_SBX_RUN_ROOT`). Its runs go in `<run-root>/runs/<pipeline>`, and its mirrors and records in `<run-root>/canonical`, or in `--canonical-root` when that lies inside it. The server's `sbx.run_roots` must name the same folder for the runner's account. Refused unless it belongs to the runner's user and no other user may write it; every folder above it must belong to root, the runner's user or the server's user, and must not be writable by its group or others unless sticky. |

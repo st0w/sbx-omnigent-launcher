@@ -15,12 +15,14 @@ import click
 from click.testing import CliRunner, Result
 
 from sbx_omnigent.runner import cli
-from sbx_omnigent.runner.repo_pipeline import PinnedBase
+from sbx_omnigent.runner.pipeline_source import PipelineSource
 from sbx_omnigent.runner.run import RunResult
 
 _SERVER = 'http://127.0.0.1:6767'
 _REPO = 'https://github.com/o/r'
-_BASE = PinnedBase('main', 'a' * 40)
+_SOURCE = PipelineSource(
+    repo=_REPO, path='omnigent/pipeline.yaml', branch='main', commit='a' * 40
+)
 
 
 class _CommandCase(unittest.TestCase):
@@ -37,11 +39,14 @@ class _CommandCase(unittest.TestCase):
         self.loaded.name = 'app'
         self.loaded.base_branch = None
         self.loaded.repo = _REPO
-        self.found = mock.Mock(name='found', config=self.loaded, base=_BASE)
+        self.found = mock.Mock(
+            name='found', config=self.loaded, source=_SOURCE
+        )
         self.found.release.side_effect = lambda: self.events.append('release')
         self.read = mock.Mock(return_value=self.found)
+        self.resumed = mock.Mock(return_value=self.found)
 
-    def invoke(self, *args: str) -> Result:
+    def invoke(self, *args: str, run_id: str | None = 'm6') -> Result:
         runner = mock.Mock(name='runner')
         runner.run.return_value = RunResult(run_id='m6', status='completed')
         manager = mock.Mock(name='mirrors')
@@ -49,6 +54,10 @@ class _CommandCase(unittest.TestCase):
         replaced: dict[str, mock.Mock] = {
             'load_pipeline': mock.Mock(return_value=self.loaded),
             'read_pipeline': self.read,
+            'read_resumed': self.resumed,
+            'refuse_other_pipeline': mock.Mock(),
+            'reclaim_for_resume': mock.Mock(),
+            '_resume_worktree_count': mock.Mock(return_value=0),
             'WorktreeManager': mock.Mock(return_value=manager),
             'session_client': mock.Mock(),
             'preflight_sbx': mock.Mock(),
@@ -75,13 +84,14 @@ class _CommandCase(unittest.TestCase):
                 '--server', _SERVER,
                 '--canonical-root', str(self.root),
                 '--worktree-root', str(self.root),
-                '--run-id', 'm6', '--skip-agy-check', *args,
+                *(['--run-id', run_id] if run_id else []),
+                '--skip-agy-check', *args,
             ])
 
-    def from_repo(self, *args: str) -> Result:
+    def from_repo(self, *args: str, run_id: str | None = 'm6') -> Result:
         return self.invoke(
             '--pipeline-in-repo', 'omnigent/pipeline.yaml',
-            '--publish-repo', _REPO, *args,
+            '--publish-repo', _REPO, *args, run_id=run_id,
         )
 
 
@@ -96,8 +106,10 @@ class TestFromTheRepository(_CommandCase):
     def test_the_run_builds_on_the_commit_read(self) -> None:
         self.from_repo()
         self.assertEqual(
-            self.patched['PipelineRunner'].call_args.kwargs['pinned_base'],
-            _BASE,
+            self.patched['PipelineRunner'].call_args.kwargs[
+                'pipeline_source'
+            ],
+            _SOURCE,
         )
 
     def test_its_folder_is_released_once_the_agents_are_installed(
@@ -117,6 +129,32 @@ class TestFromTheRepository(_CommandCase):
         self.patched['preflight_sbx'].assert_not_called()
 
 
+class TestAResume(_CommandCase):
+    def test_it_is_read_where_the_run_started(self) -> None:
+        result = self.from_repo('--resume')
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.patched['read_resumed'].assert_called_once_with(
+            '/mirrors/r.git', str(self.root), 'm6', _REPO,
+            'omnigent/pipeline.yaml',
+        )
+
+    def test_it_is_not_read_at_the_branchs_commit_now(self) -> None:
+        self.from_repo('--resume')
+        self.patched['read_pipeline'].assert_not_called()
+
+    def test_the_runner_resumes_it(self) -> None:
+        self.from_repo('--resume')
+        self.assertTrue(
+            self.patched['PipelineRunner'].call_args.kwargs['resume']
+        )
+
+    def test_a_run_not_found_stops_before_sbx(self) -> None:
+        self.resumed.side_effect = click.ClickException('no run')
+        result = self.from_repo('--resume')
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.patched['preflight_sbx'].assert_not_called()
+
+
 class TestFromAFile(_CommandCase):
     def test_c_loads_it_and_pins_nothing(self) -> None:
         result = self.invoke('-c', str(self.config_file))
@@ -125,7 +163,7 @@ class TestFromAFile(_CommandCase):
             (
                 self.patched['read_pipeline'].called,
                 self.patched['PipelineRunner'].call_args.kwargs[
-                    'pinned_base'
+                    'pipeline_source'
                 ],
             ),
             (False, None),
@@ -153,11 +191,14 @@ class TestTheChoice(_CommandCase):
             '--pipeline-in-repo', 'omnigent/pipeline.yaml',
         ))
 
-    def test_a_resume_is_refused_for_now(self) -> None:
-        self.assertIn('--resume', self.usage(
-            '--pipeline-in-repo', 'omnigent/pipeline.yaml',
-            '--publish-repo', _REPO, '--resume',
-        ))
+    def test_a_resume_needs_the_run_id(self) -> None:
+        result = self.from_repo('--resume', run_id=None)
+        self.assertEqual(
+            (result.exit_code, '--run-id' in result.output),
+            (2, True),
+            result.output,
+        )
+        self.patched['read_resumed'].assert_not_called()
 
     def test_a_path_outside_the_repository_is_refused(self) -> None:
         self.assertIn('inside the', self.usage(

@@ -16,7 +16,8 @@ change, and never from a local copy someone has to keep current:
   to that folder (see :mod:`sbx_omnigent.pipeline.confine`), plus the
   folder of the bases the launcher ships, which it may extend;
 - the run builds on that very commit, even if the branch moves before
-  the run's own clone is made (:class:`PinnedBase`).
+  the run's own clone is made, and records it, so a resume reads the
+  pipeline at it again (see :mod:`sbx_omnigent.runner.pipeline_source`).
 
 The temporary folder is removed once the agents are installed, the
 last step that reads it, and in any case when the process ends.
@@ -36,6 +37,7 @@ from sbx_omnigent.mirrors import on_github, repo_identity
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.pipeline.model import PipelineConfig
+from sbx_omnigent.runner.pipeline_source import PipelineSource
 from sbx_omnigent.worktrees import _run_default
 
 #: Runs a git command and returns its output.
@@ -69,47 +71,18 @@ def in_repo_path(value: str) -> str:
     return value
 
 
-@dataclass(frozen=True)
-class PinnedBase:
-    """
-    The commit a run builds on, whatever its branch does meanwhile.
-
-    :param branch: The repository's default branch.
-    :param commit: Its commit when the pipeline was read.
-    """
-
-    branch: str
-    commit: str
-
-    def pin(self, hub: str, *, git: Git = _run_default) -> None:
-        """
-        Point the run's clone's *branch* at :attr:`commit`.
-
-        Every stage is cut from that branch of the run's own clone,
-        which was fetched later than the pipeline was read.
-
-        :param hub: The run's clone.
-        :param git: Runs a git command (injected in tests).
-        :raises click.ClickException: If git fails.
-        """
-        git([
-            'git', '-C', hub, 'update-ref',
-            f'refs/heads/{self.branch}', self.commit,
-        ])
-
-
 @dataclass
 class RepoPipeline:
     """
     A pipeline read from the repository, and where it was read.
 
     :param config: The pipeline.
-    :param base: The branch and commit it was read at.
+    :param source: The repository, path and commit it was read at.
     :param folder: The temporary folder it was written to.
     """
 
     config: PipelineConfig
-    base: PinnedBase
+    source: PipelineSource
     folder: tempfile.TemporaryDirectory[str]
 
     def release(self) -> None:
@@ -118,7 +91,12 @@ class RepoPipeline:
 
 
 def read_pipeline(
-    mirror: str, repo_url: str, path: str, *, git: Git = _run_default
+    mirror: str,
+    repo_url: str,
+    path: str,
+    *,
+    at: str | None = None,
+    git: Git = _run_default,
 ) -> RepoPipeline:
     """
     Read the pipeline at *path* from the default branch of *mirror*.
@@ -126,12 +104,14 @@ def read_pipeline(
     :param mirror: The run's mirror of *repo_url*, just fetched.
     :param repo_url: The repository on GitHub.
     :param path: The pipeline's path inside it.
+    :param at: The commit to read it at, for a resumed run; ``None``
+        for the branch's commit now.
     :param git: Runs a git command (injected in tests).
-    :returns: The pipeline, and the commit it was read at.
+    :returns: The pipeline, and where it was read.
     :raises click.ClickException: When *repo_url* is not on GitHub,
-        the branch or the pipeline cannot be read, or the pipeline is
-        refused: malformed, naming a file outside its folder, or for
-        another repository or branch.
+        the branch or the pipeline cannot be read, *at* is not on the
+        branch, or the pipeline is refused: malformed, naming a file
+        outside its folder, or for another repository or branch.
     """
     if not on_github(repo_url):
         raise click.ClickException(
@@ -145,6 +125,8 @@ def read_pipeline(
         'git', '-C', mirror, 'rev-parse', '--verify',
         f'refs/heads/{branch}^{{commit}}',
     ]).strip()
+    if at is not None:
+        commit = _on_branch(mirror, branch, commit, at, git)
     folder = tempfile.TemporaryDirectory(prefix='sbx-pipeline-')
     try:
         root = Path(folder.name) / 'tree'
@@ -164,7 +146,44 @@ def read_pipeline(
         folder.cleanup()
         raise
     click.echo(f'[pipeline] {path} from {repo_url}, {branch} at {commit}')
-    return RepoPipeline(config, PinnedBase(branch, commit), folder)
+    source = PipelineSource(
+        repo=repo_url, path=path, branch=branch, commit=commit
+    )
+    return RepoPipeline(config, source, folder)
+
+
+def _on_branch(
+    mirror: str, branch: str, tip: str, commit: str, git: Git
+) -> str:
+    """
+    Refuse a commit to resume at that is not on the default branch.
+
+    The commit comes from the run's own record, which proves nothing
+    alone (see :mod:`sbx_omnigent.runner.pipeline_source`). The mirror
+    holds every branch the repository has, unreviewed ones too, so the
+    commit must be the branch's tip or one of its ancestors: code that
+    was reviewed and merged.
+
+    :param mirror: The mirror.
+    :param branch: The default branch.
+    :param tip: Its commit now.
+    :param commit: The commit the run started from.
+    :returns: *commit*.
+    :raises click.ClickException: If *commit* is not on *branch*, or
+        not in the mirror at all.
+    """
+    try:
+        base = git(['git', '-C', mirror, 'merge-base', commit, tip])
+    except click.ClickException:
+        # Not in the mirror, or sharing no history with the branch.
+        base = ''
+    if base.strip() != commit:
+        raise click.ClickException(
+            f'the run started from {commit}, which is not on {branch} '
+            f'of the repository: a resume reads its pipeline only from '
+            f'a commit that branch holds'
+        )
+    return commit
 
 
 def _extract(
