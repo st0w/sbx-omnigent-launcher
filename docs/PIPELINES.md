@@ -610,6 +610,34 @@ sudo sed -i "s#^REPOS=.*#REPOS=$REPOS_TO_KEEP#" "/etc/gh-reader/$AGENT_PROJECT.e
 grep REPOS "/etc/gh-reader/$AGENT_PROJECT.env"
 ```
 
+### The pipeline and the code from GitHub
+
+**With `--pipeline-in-repo <path>`, a run takes its pipeline and the code it
+builds on from the repository's default branch on GitHub**, as it stands when the
+run starts, in place of `-c`. A run an agent starts then does only what was
+reviewed and merged: no checkout an agent can change is read, and no local copy
+has to be kept current.
+
+```bash
+python -m sbx_omnigent.runner --pipeline-in-repo omnigent/pipeline.yaml \
+  --publish-repo https://github.com/org/proj \
+  --publish-token-command 'secret-tool lookup service pipeline-pat' ...
+```
+
+- **The repository is `--publish-repo`**, fetched with the publish token into the
+  run's mirror (see above). The runner reads the default branch's commit there.
+- **Only the pipeline's own folder, at that commit, is written**, to a private
+  temporary folder, which is removed once the agents are installed.
+- **The pipeline may read files only from that folder**, plus the bases the
+  launcher ships under `pipelines/`, which it may `extends:`. A file it names
+  elsewhere, through `..`, an absolute path or a link, is refused.
+- **Its `repo:` must be that repository**, and its `base_branch:`, if set, that
+  branch: the run builds on the code its pipeline was read with.
+- **The run builds on that very commit**, even if the branch moves before the
+  run's own clone is made. The console names the commit.
+- `--resume` does not take it yet: a resumed run must read its pipeline at the
+  commit it started from, and that comes next.
+
 ## Shared agent context
 
 A top-level **`context:`** is project-wide guidance — facts every agent should
@@ -828,9 +856,10 @@ true:
 - **No agent chooses the pipeline.** The pipeline file says which stage plans,
   what the build runs and where its VMs may connect. The runner's check on the
   first stage stops a build ahead of the approval, but an agent that can edit
-  the file can still change what the build does once you approve. Point the
-  runner at a copy the agents cannot change, never at a checkout they write
-  to.
+  the file can still change what the build does once you approve. Read it
+  with `--pipeline-in-repo` (see
+  [The pipeline and the code from GitHub](#the-pipeline-and-the-code-from-github)),
+  never from a checkout the agents write to.
 - **No agent can resume a run, or change its state.** A resume checks each
   finished plan against its approval on GitHub, but the run's state says which
   stages finished and what the build has done so far. Keep the run's state,
@@ -2450,7 +2479,8 @@ Override any of them with an inline `prompt`/`prompt_file`, and augment with
 
 | Flag | Meaning |
 | --- | --- |
-| `-c, --config` | Path to the `pipeline.yaml` (required). |
+| `-c, --config` | Path to the `pipeline.yaml`. Pass this or `--pipeline-in-repo`. |
+| `--pipeline-in-repo` | The pipeline's path inside the `--publish-repo` repository, in place of `-c`: the pipeline and the code the run builds on are read from its default branch on GitHub, at one commit (see [The pipeline and the code from GitHub](#the-pipeline-and-the-code-from-github)). Not yet with `--resume`. |
 | `--canonical-root` | Host dir for the canonical repo mirrors, kept bundles and disk records (required unless `--run-root` is set; `OMNI_SBX_CANONICAL_ROOT`). |
 | `--worktree-root` | Must equal the server's `sbx.worktree_root` (required; `OMNI_SBX_WORKTREE_ROOT`). Runs go in its `runs/<pipeline>` folder unless `--run-root` is set. |
 | `--run-root` | Only for a runner per project (see "One user or a user per project" in the README): the project's own folder (`OMNI_SBX_RUN_ROOT`). Its runs go in `<run-root>/runs/<pipeline>`, and its mirrors and records in `<run-root>/canonical`, or in `--canonical-root` when that lies inside it. The server's `sbx.run_roots` must name the same folder for the runner's account. Refused unless it belongs to the runner's user and no other user may write it; every folder above it must belong to root, the runner's user or the server's user, and must not be writable by its group or others unless sticky. |

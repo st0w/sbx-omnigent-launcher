@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from sbx_omnigent.pipeline.compose import compose
+from sbx_omnigent.pipeline.confine import confine
 from sbx_omnigent.pipeline.document import PipelineFile
 from sbx_omnigent.pipeline.errors import PipelineError
 from sbx_omnigent.pipeline.image_spec import _validate_image
@@ -19,7 +21,9 @@ from sbx_omnigent.pipeline.validate import _validate
 from sbx_omnigent.pipeline.verify_config import _validate_verify_setup
 
 
-def load_pipeline(path: str | Path) -> PipelineConfig:
+def load_pipeline(
+    path: str | Path, *, within: Sequence[Path] = ()
+) -> PipelineConfig:
     """
     Parse and validate a ``pipeline.yaml``.
 
@@ -28,17 +32,24 @@ def load_pipeline(path: str | Path) -> PipelineConfig:
     merged document.
 
     :param path: Path to the pipeline file.
+    :param within: The folders it may read files from (see
+        :mod:`sbx_omnigent.pipeline.confine`); empty for anywhere.
     :returns: The validated :class:`PipelineConfig`.
-    :raises PipelineError: When a file is missing or malformed, or the
-        merged document is internally inconsistent.
+    :raises PipelineError: When a file is missing or malformed, names
+        a file outside *within*, or the merged document is internally
+        inconsistent.
     """
     fpath = Path(path).resolve()
     raw, sources = compose(fpath, path)
-    return build(raw, fpath, sources)
+    return build(raw, fpath, sources, within=within)
 
 
 def build(
-    raw: object, fpath: Path, sources: tuple[Path, ...]
+    raw: object,
+    fpath: Path,
+    sources: tuple[Path, ...],
+    *,
+    within: Sequence[Path] = (),
 ) -> PipelineConfig:
     """
     Validate a pipeline document and assemble its config.
@@ -50,6 +61,8 @@ def build(
     :param fpath: The file it is loaded as; relative paths in the
         document resolve against its folder.
     :param sources: The files the document came from, *fpath* first.
+    :param within: The folders it may read files from; empty for
+        anywhere.
     :returns: The validated :class:`PipelineConfig`.
     :raises PipelineError: When the document is malformed or
         internally inconsistent, or a file it names cannot be read.
@@ -65,6 +78,9 @@ def build(
             )
         raise refused from exc
     base_dir = fpath.parent
+    if within:
+        # Before the texts, prompts and skills it names are read.
+        confine(doc, sources, base_dir, within)
     agents = {
         name: _resolve_agent(name, entry, base_dir=base_dir)
         for name, entry in doc.agents.items()
