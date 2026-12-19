@@ -1,0 +1,59 @@
+# One fresh pipeline run of the PROJECT project, which its agents may
+# start (see "Runs an agent starts" in docs/CLOUD.md). The instance is
+# the run id:
+#
+#   systemctl start omni-PROJECT-campaign@<run-id>.service
+#
+# omni-PROJECT-campaign.rules lets agent-PROJECT start it, and nothing
+# else: not stop, restart or reload it, not another project's runs, and
+# not systemd's environment. So the agent chooses only the run id.
+# Everything else is fixed here and in /etc/omni-campaign/PROJECT.env,
+# which root owns and only root reads: systemd reads it before the run
+# starts. start-campaign.sh refuses a run id that names a run already
+# there, and settings that would read the pipeline from this host or
+# let anyone but the approver on GitHub approve the plan.
+#
+# setup-campaign.sh installs one copy per project, with PROJECT
+# replaced by the project's name and /path/to/launcher by the deployed
+# launcher checkout, which only root may change: the run executes its
+# code with the project's publish token.
+[Unit]
+Description=Pipeline run %i of the PROJECT project
+Wants=network-online.target
+After=network-online.target omnigent-server.service omni-sbx-service.socket
+
+[Service]
+Type=exec
+User=run-PROJECT
+Group=run-PROJECT
+WorkingDirectory=~
+# Nothing from the caller reaches the run: systemd starts it with its
+# own environment, and polkit lets no agent change that.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/omni-campaign/PROJECT.env
+# The checks first, on their own, so a refusal fails the agent's start.
+ExecStartPre=/path/to/launcher/deploy/host/start-campaign.sh --check %i
+ExecStart=/path/to/launcher/deploy/host/start-campaign.sh %i
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+# A run that ends is not started again: the same id twice would be a
+# second campaign under the first one's name.
+Restart=no
+
+# The runner asks the sbx service for its VMs, so it needs no device,
+# no privilege and nothing under /home. Not ProtectProc=: the VM budget
+# tells a live run from a dead one by reading other users' processes.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
