@@ -607,13 +607,17 @@ are set up:
    /path/to/launcher/deploy/host/setup-campaign.sh example /path/to/launcher
    ```
 
-   It installs `/etc/systemd/system/omni-example-campaign@.service` and
-   `/etc/polkit-1/rules.d/60-omni-example-campaign.rules`, and reloads
-   systemd; polkit reads the rule at once. It refuses a checkout, or a
-   folder above it, that anyone but root may change, since the run
-   executes its code with the publish token, and an environment file
-   anyone but root may read or change. Run it again after updating the
-   launcher, so the unit matches the checkout.
+   It installs `/etc/systemd/system/omni-example-campaign@.service`,
+   reloads systemd, and only once systemd sees that template installs
+   `/etc/polkit-1/rules.d/05-omni-example-campaign.rules`; polkit reads
+   the rule at once. polkit runs rules in the order of their names and
+   takes the first answer, so the `05` puts it ahead of any rule of
+   your own that refuses the agent everything it does not list. It
+   answers nothing but the start, so such refusals stand. It refuses a
+   checkout, or a folder above it, that anyone but root may change,
+   since the run executes its code with the publish token, and an
+   environment file anyone but root may read or change. Run it again
+   after updating the launcher, so the unit matches the checkout.
 
 **Checks**, with a run id no run has used:
 
@@ -624,16 +628,23 @@ are set up:
 - As the agent, `systemctl stop` of that run, `systemctl start` of
   another project's run or of any other unit, and `systemctl
   set-environment` are refused.
+- As the agent, `systemd-run --unit=omni-example-campaign@probe.service
+  /bin/true` fails with "was already loaded or has a fragment file".
+  systemd asks polkit the same question for a transient unit as for a
+  start, and refuses the name only because the template provides it:
+  without the template the agent could run a command of its own, as
+  root, under that name. The rule therefore says yes only while the
+  template file is there.
 - As the agent, starting the same run id again fails at once: the unit
   makes its checks before the run starts, so a refusal fails the
   agent's `systemctl start` (the agent cannot read the journal, which
   names the reason).
 
-**To undo it**, remove the rule first, so no agent can start a run,
-then the unit:
+**To undo it**, remove the rule first, so no agent can start a run and
+no yes outlives the template, then the unit:
 
 ```bash
-rm -f /etc/polkit-1/rules.d/60-omni-example-campaign.rules
+rm -f /etc/polkit-1/rules.d/05-omni-example-campaign.rules
 rm -f /etc/systemd/system/omni-example-campaign@.service
 systemctl daemon-reload
 ```
