@@ -16,6 +16,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from sbx_omnigent.runner.status import RECORD_SUFFIXES
+
 _SCRIPT = Path('deploy/host/start-campaign.sh')
 
 _FAKE_RUNNER = (
@@ -97,7 +99,7 @@ class TestAFreshRun(_StartTest):
 
     def test_a_check_refuses_what_a_start_refuses(self) -> None:
         (self.run_root / 'runs' / 'demo' / 'm6-1').mkdir(parents=True)
-        self.refused(self.start('--check', 'm6-1'), 'there already')
+        self.refused(self.start('--check', 'm6-1'), 'started already')
         self.refused(
             self.start('--check', 'm6-2', OMNI_PLAN_APPROVAL='session'),
             'OMNI_PLAN_APPROVAL=github',
@@ -114,16 +116,35 @@ class TestARunThereAlready(_StartTest):
             with self.subTest(pipeline=pipeline):
                 run = self.run_root / 'runs' / pipeline / 'm6-1'
                 run.mkdir(parents=True)
-                self.refused(self.start('m6-1'), 'there already')
+                self.refused(self.start('m6-1'), 'started already')
                 run.rmdir()
 
     def test_is_refused_as_a_file_or_a_dangling_link(self) -> None:
         pipeline = self.run_root / 'runs' / 'demo'
         pipeline.mkdir()
         (pipeline / 'm6-1').write_text('')
-        self.refused(self.start('m6-1'), 'there already')
+        self.refused(self.start('m6-1'), 'started already')
         (pipeline / 'm6-2').symlink_to(pipeline / 'gone')
-        self.refused(self.start('m6-2'), 'there already')
+        self.refused(self.start('m6-2'), 'started already')
+
+    def test_is_refused_by_a_finished_runs_records(self) -> None:
+        pipeline = self.run_root / 'runs' / 'demo'
+        pipeline.mkdir()
+        for suffix in RECORD_SUFFIXES:
+            with self.subTest(suffix=suffix):
+                record = pipeline / f'm6-1{suffix}'
+                record.write_text('{}')
+                self.refused(self.start('m6-1'), 'started already')
+                self.refused(self.start('--check', 'm6-1'), 'started already')
+                record.unlink()
+
+    def test_another_runs_records_do_not_stop_it(self) -> None:
+        pipeline = self.run_root / 'runs' / 'demo'
+        pipeline.mkdir()
+        for suffix in RECORD_SUFFIXES:
+            (pipeline / f'm6-10{suffix}').write_text('{}')
+        result = self.start('m6-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class TestTheRunId(_StartTest):
@@ -142,6 +163,13 @@ class TestTheRunId(_StartTest):
         ):
             with self.subTest(run_id=run_id):
                 self.refused(self.start(run_id), 'not a run id')
+
+    def test_one_named_as_a_runs_record_is_refused(self) -> None:
+        for suffix in RECORD_SUFFIXES:
+            with self.subTest(suffix=suffix):
+                self.refused(
+                    self.start(f'm6-1{suffix}'), 'record kept beside a run'
+                )
 
     def test_one_over_64_characters_is_refused(self) -> None:
         self.refused(self.start('a' * 65), 'at most 64')
