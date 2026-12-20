@@ -560,9 +560,11 @@ systemd's environment or unit files. The run itself is fixed by root:
 - Its plan is approved only by your review on GitHub (see "Approval on
   GitHub" in [PIPELINES.md](PIPELINES.md#approval-on-github)). In the
   planner session the agent could type `APPROVED` itself.
-- It is a fresh run: a run id that names a run already in the run root,
-  of any of the project's pipelines, is refused. Resuming a run,
-  keeping its VMs or stopping it is yours, as root or with
+- It is a fresh run: a run id any of the project's pipelines has run
+  under is refused, whether that run is going or finished. A run that
+  finished cleanly leaves no folder, so its records beside where the
+  folder was (`<run-id>.status.json` and the like) mark it. Resuming a
+  run, keeping its VMs or stopping it is yours, as root or with
   `scripts/run-runner.sh`.
 
 The publish token must not act as you, or the runner refuses to start:

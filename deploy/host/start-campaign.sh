@@ -16,8 +16,8 @@
 #     file names (OMNI_PLAN_APPROVAL=github, OMNI_PLAN_APPROVER). In the
 #     planner session an agent could type APPROVED itself.
 #   - The run has a folder of the project's own (OMNI_SBX_RUN_ROOT).
-#   - The run is a fresh one: an id that names a run already there, of
-#     any of the project's pipelines, is refused. Resuming a run, or
+#   - The run is a fresh one: an id any of the project's pipelines has
+#     run under, going or finished, is refused. Resuming a run, or
 #     starting it again from scratch, is the human's.
 #
 # With --check it makes the same checks and starts nothing. The unit
@@ -47,6 +47,13 @@ case $run_id in
     ;;
 esac
 [ "${#run_id}" -le 64 ] || die 'a run id is at most 64 characters'
+# The runner refuses these too, but only once the run has started, so
+# the agent would not see it.
+case $run_id in
+  *.status.json | *.approval.json | *.plan.md)
+    die "'$run_id' is not a run id: it ends as a record kept beside a run does"
+    ;;
+esac
 
 [ -z "${OMNI_PIPELINE:-}" ] \
   || die 'a run an agent starts reads its pipeline from GitHub: set OMNI_PIPELINE_IN_REPO, not OMNI_PIPELINE'
@@ -66,9 +73,14 @@ esac
 
 # A run's folder is runs/<pipeline>/<run-id>, and the pipeline's name
 # is known only once the runner reads it, so look under every pipeline.
-for found in "$OMNI_SBX_RUN_ROOT"/runs/*/"$run_id"; do
+# A run that finished cleanly has no folder left, only the records the
+# runner keeps beside it (RECORD_SUFFIXES in
+# sbx_omnigent/runner/status.py), so those mark a run too.
+runs=$OMNI_SBX_RUN_ROOT/runs
+for found in "$runs"/*/"$run_id" "$runs"/*/"$run_id".status.json \
+  "$runs"/*/"$run_id".approval.json "$runs"/*/"$run_id".plan.md; do
   if [ -e "$found" ] || [ -L "$found" ]; then
-    die "run $run_id is there already ($found): a run an agent starts is a fresh one, so choose a new id"
+    die "run $run_id was started already ($found): a run an agent starts is a fresh one, so choose a new id"
   fi
 done
 

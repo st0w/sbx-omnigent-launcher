@@ -9,9 +9,9 @@
 # not systemd's environment. So the agent chooses only the run id.
 # Everything else is fixed here and in /etc/omni-campaign/PROJECT.env,
 # which root owns and only root reads: systemd reads it before the run
-# starts. start-campaign.sh refuses a run id that names a run already
-# there, and settings that would read the pipeline from this host or
-# let anyone but the approver on GitHub approve the plan.
+# starts. start-campaign.sh refuses a run id the project has run under,
+# going or finished, and settings that would read the pipeline from
+# this host or let anyone but the approver on GitHub approve the plan.
 #
 # setup-campaign.sh installs one copy per project, with PROJECT
 # replaced by the project's name and /path/to/launcher by the deployed
