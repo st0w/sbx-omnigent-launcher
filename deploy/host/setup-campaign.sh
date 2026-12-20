@@ -13,11 +13,15 @@
 #   /etc/systemd/system/omni-<project>-campaign@.service
 #                        one run per instance, as run-<project>, with
 #                        the settings of the env file
-#   /etc/polkit-1/rules.d/60-omni-<project>-campaign.rules
+#   /etc/polkit-1/rules.d/05-omni-<project>-campaign.rules
 #                        agent-<project> may start that unit and do
 #                        nothing else with it, or with any other unit
 #
-# and reloads systemd; polkit reads the rule at once.
+# in that order, and reloads systemd; polkit reads the rule at once.
+# The rule is written only once systemd sees the unit's template: its
+# yes would otherwise also let the agent start a transient unit of
+# that name as root (see the rule's comment). For the same reason,
+# remove the rule first when undoing it.
 #
 # The run executes the checkout's code with the project's publish
 # token, and the env file decides what it runs, so it refuses a
@@ -113,12 +117,25 @@ check_parents "$ENV_DIR"
   || die "$env_file must be for root only (chmod 0600): systemd reads it before the run starts"
 
 unit="omni-$project-campaign@.service"
-rule="60-omni-$project-campaign.rules"
+rule="05-omni-$project-campaign.rules"
+# Its name before it had to run ahead of a project's own rules, and
+# before it checked for the template: never left beside the new one.
+old_rule="60-omni-$project-campaign.rules"
 install_template "$launcher/deploy/host/omni-PROJECT-campaign@.service" \
   "$UNIT_DIR/$unit"
+systemctl daemon-reload
+# A yes for a name no unit file provides would let the agent start a
+# transient unit of that name, so the rule waits until systemd sees
+# the template, and goes if systemd does not.
+probe="omni-$project-campaign@setup-probe.service"
+fragment=$(systemctl show -P FragmentPath -- "$probe")
+if [ "$fragment" != "$UNIT_DIR/$unit" ]; then
+  rm -f -- "$RULES_DIR/$rule" "$RULES_DIR/$old_rule"
+  die "systemd reads $probe from '$fragment', not $UNIT_DIR/$unit: the rule is not installed, and any earlier copy is removed"
+fi
 install_template "$launcher/deploy/host/omni-PROJECT-campaign.rules" \
   "$RULES_DIR/$rule"
-systemctl daemon-reload
+rm -f -- "$RULES_DIR/$old_rule"
 
 cat <<EOF
 done: $agent may start $unit instances, one run each.
@@ -132,9 +149,13 @@ and that each of these is refused:
 
   runuser -u $agent -- systemctl stop omni-$project-campaign@<run-id>.service
   runuser -u $agent -- systemctl set-environment X=1
+  runuser -u $agent -- systemd-run --unit=omni-$project-campaign@probe.service /bin/true
 
-To undo it:
+The last must say the unit "was already loaded or has a fragment file".
 
-  rm -f $RULES_DIR/$rule $UNIT_DIR/$unit
+To undo it, the rule first, so no yes outlives the unit:
+
+  rm -f $RULES_DIR/$rule
+  rm -f $UNIT_DIR/$unit
   systemctl daemon-reload
 EOF
