@@ -101,9 +101,9 @@ class GateTest(unittest.TestCase):
             final_gate=self.final_gate,
         )
 
-    def approve(self) -> str:
+    def approve(self, stage: PipelineStage = PLAN) -> str:
         self.last_gate = self.gate()
-        return self.last_gate.await_approval('s-plan', PLAN)
+        return self.last_gate.await_approval('s-plan', stage)
 
     def decisions(self, *pairs: tuple[str, str]) -> None:
         self.source.wait.side_effect = [
