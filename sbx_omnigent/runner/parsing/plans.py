@@ -16,6 +16,13 @@ from sbx_omnigent.runner.errors import PipelineRunError
 #: (a ``1. [<id>] …`` numbered variant is accepted).
 _SUBTASKS_HEADER_RE = re.compile(r'^[ \t]*SUBTASKS:[ \t]*$', re.MULTILINE)
 
+#: The ``SURFACE:`` line the consolidation turn asks for under each
+#: item (``consolidation_instruction`` in
+#: :mod:`sbx_omnigent.runner.prompts.plans`), as a planner may write
+#: it: indented, as a bullet, or in backticks. Only a line that starts
+#: with the flag; one that merely mentions it is prose.
+_SURFACE_FLAG_RE = re.compile(r'^[ \t]*(?:[-*][ \t]+)?`?SURFACE:')
+
 #: A plan of record must look like a DOCUMENT, not a chat reply. An agy
 #: planner that has ALREADY written the plan tends to answer the
 #: consolidation turn with an acknowledgement instead of re-emitting it
@@ -252,7 +259,10 @@ def parse_subtasks(text: str | None) -> list[Subtask]:
     (a numbered ``1. [<id>] …`` variant is accepted too). The LAST such
     header wins; blank lines inside the list are tolerated; the first
     non-blank line that is not an item ends the block (prose after the
-    list is ignored). Ids are lowercased to ``[a-z0-9-]`` and de-duped
+    list is ignored). The ``SURFACE:`` line the same turn asks for under
+    each item is read past: ending the list there gave a planner that
+    did as asked one item, and so a single pass instead of a campaign,
+    without a word. Ids are lowercased to ``[a-z0-9-]`` and de-duped
     so they are safe to namespace branches with. A missing/empty block
     yields ``[]`` — the runner then falls back to a single pass.
 
@@ -267,8 +277,8 @@ def parse_subtasks(text: str | None) -> list[Subtask]:
     header = matches[-1]  # the LAST header is the authoritative list
     block: list[str] = []
     for line in text[header.end():].splitlines():
-        if not line.strip():
-            continue  # tolerate blank lines within the list
+        if not line.strip() or _SURFACE_FLAG_RE.match(line):
+            continue  # blank lines and each item's flag are no item
         if _SUBTASK_ITEM_RE.match(line) is None:
             break  # prose after the list ends the block
         block.append(line)
