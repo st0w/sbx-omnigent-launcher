@@ -8,7 +8,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from sbx_omnigent.pipeline.model import Subtask
+from sbx_omnigent.pipeline.model import PipelineStage, Subtask
 from sbx_omnigent.runner.plan_approval.approved import (
     ApprovedPlan,
     ChangesAsked,
@@ -16,6 +16,10 @@ from sbx_omnigent.runner.plan_approval.approved import (
 from sbx_omnigent.runner.prompts.checks import _APPROVED_AS_IS
 from sbx_omnigent.runner.prompts.plans import github_changes_instruction
 from tests.support.plan_gate import CHECK, PROPOSAL, GateTest
+
+#: A module's planner as a per-module campaign runs it: the stage's
+#: namespaced copy, whose id names the module already.
+_MODULE_PLAN = PipelineStage(id='m0-plan', run=('planner',))
 
 _APPROVED = ApprovedPlan(
     review=9, url='https://github.com/o/r/pull/7#pullrequestreview-9',
@@ -65,14 +69,21 @@ class TestTheGateHoldsTheFinalPlan(_FinalGateTest):
             ['plan-check: wrong table'],
         )
 
-    def test_a_module_plan_is_named_and_placed_for_its_module(self) -> None:
+    def in_module(self) -> None:
         module = Subtask(id='m0', title='core')
         self.ctx.config.subtasks = [module]
         self.progress.active_subtask = module
-        self.approve()
+
+    def test_a_module_plan_is_named_for_its_node(self) -> None:
+        self.in_module()
+        self.approve(_MODULE_PLAN)
+        self.assertEqual(self.final_gate.approve.call_args.args[1], 'm0-plan')
+
+    def test_a_module_plan_is_placed_for_its_module(self) -> None:
+        self.in_module()
+        self.approve(_MODULE_PLAN)
         self.assertEqual(
-            self.final_gate.approve.call_args.args[1:3],
-            ('m0-plan', 'docs/plans/app-m0.md'),
+            self.final_gate.approve.call_args.args[2], 'docs/plans/app-m0.md'
         )
 
     def test_the_approval_is_kept_under_the_plans_node(self) -> None:
@@ -80,10 +91,8 @@ class TestTheGateHoldsTheFinalPlan(_FinalGateTest):
         self.assertEqual(self.last_gate.approvals, {'plan': _APPROVED})
 
     def test_a_modules_approval_is_kept_under_its_node(self) -> None:
-        module = Subtask(id='m0', title='core')
-        self.ctx.config.subtasks = [module]
-        self.progress.active_subtask = module
-        self.approve()
+        self.in_module()
+        self.approve(_MODULE_PLAN)
         self.assertEqual(list(self.last_gate.approvals), ['m0-plan'])
 
     def test_ctrl_c_in_the_gate_stops_the_run(self) -> None:

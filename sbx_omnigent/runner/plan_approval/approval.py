@@ -179,8 +179,15 @@ class PlanApproval:
         """
         Hold the settled plan at the final gate, if there is one.
 
+        The plan is named by its planner's node, ``stage.id``: in a
+        per-module campaign the stage is the module's namespaced copy,
+        ``<module>-<stage>``, already. Adding the module's id again
+        named it ``<module>-<module>-<stage>``, under which nothing
+        looked it up: a resume refused the approved plan, and the plan
+        of record's commit did not name its approval.
+
         :param session: The planner session.
-        :param stage: The plan stage.
+        :param stage: The plan stage, as its planner's node ran it.
         :param version: The version settled in the session.
         :param accepted: The disputes it was accepted over.
         :returns: ``None`` once approved, or with no gate; otherwise
@@ -189,11 +196,7 @@ class PlanApproval:
         if self._final_gate is None:
             return None
         module = self._progress.active_subtask
-        key = (
-            f'{module.id}-{stage.id}'
-            if module is not None and self.ctx.config.subtasks
-            else stage.id
-        )
+        key = stage.id
         answer = self._final_gate.approve(
             session,
             key,
