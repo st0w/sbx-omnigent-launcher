@@ -8,6 +8,19 @@ from __future__ import annotations
 import unittest
 
 from sbx_omnigent.runner.parsing.plans import parse_subtasks
+from sbx_omnigent.runner.prompts.plans import consolidation_instruction
+
+#: A list as the consolidation turn asks for it: each increment's line,
+#: then a second line with its SURFACE: flag.
+_FLAGGED = (
+    'SUBTASKS:\n'
+    '- [core] contracts and core skeleton\n'
+    'SURFACE: a public Ports type\n'
+    '- [ingest] ingestion pipeline\n'
+    'SURFACE: none\n'
+    '- [query] query engine\n'
+    'SURFACE: none\n'
+)
 
 
 class TestParseSubtasks(unittest.TestCase):
@@ -62,6 +75,55 @@ class TestParseSubtasks(unittest.TestCase):
         self.assertEqual(parse_subtasks(''), [])
         self.assertEqual(parse_subtasks('# plan\nno subtasks block'), [])
         self.assertEqual(parse_subtasks('SUBTASKS:\nnot an item\n'), [])
+
+
+
+class TestTheSurfaceFlags(unittest.TestCase):
+    """
+    The consolidation turn asks for a SURFACE: line under each
+    increment. The parser ended the list at the first one, so a planner
+    that did as asked got a single pass instead of a campaign.
+    """
+
+    def test_the_instruction_still_asks_for_them(self) -> None:
+        self.assertIn('SURFACE: none', consolidation_instruction(None))
+
+    def test_every_increment_is_read(self) -> None:
+        self.assertEqual(
+            [s.id for s in parse_subtasks(_FLAGGED)],
+            ['core', 'ingest', 'query'],
+        )
+
+    def test_a_flag_is_no_part_of_the_goal(self) -> None:
+        self.assertEqual(
+            parse_subtasks(_FLAGGED)[0].title, 'contracts and core skeleton'
+        )
+
+    def test_an_indented_flag_is_read_past(self) -> None:
+        plan = 'SUBTASKS:\n- [a] first\n  SURFACE: none\n- [b] second\n'
+        self.assertEqual([s.id for s in parse_subtasks(plan)], ['a', 'b'])
+
+    def test_a_flag_as_a_bullet_is_read_past(self) -> None:
+        plan = 'SUBTASKS:\n- [a] first\n  - SURFACE: none\n- [b] second\n'
+        self.assertEqual([s.id for s in parse_subtasks(plan)], ['a', 'b'])
+
+    def test_a_flag_in_backticks_is_read_past(self) -> None:
+        plan = 'SUBTASKS:\n- [a] first\n`SURFACE: none`\n- [b] second\n'
+        self.assertEqual([s.id for s in parse_subtasks(plan)], ['a', 'b'])
+
+    def test_prose_after_a_flag_still_ends_the_list(self) -> None:
+        plan = (
+            'SUBTASKS:\n- [a] first\nSURFACE: none\n'
+            'That concludes the plan.\n- [b] not part of the list\n'
+        )
+        self.assertEqual([s.id for s in parse_subtasks(plan)], ['a'])
+
+    def test_a_line_that_only_mentions_surface_ends_the_list(self) -> None:
+        plan = (
+            'SUBTASKS:\n- [a] first\nNo SURFACE: lines needed.\n'
+            '- [b] not part of the list\n'
+        )
+        self.assertEqual([s.id for s in parse_subtasks(plan)], ['a'])
 
 
 if __name__ == '__main__':
