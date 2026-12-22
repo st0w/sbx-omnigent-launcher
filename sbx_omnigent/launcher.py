@@ -42,6 +42,7 @@ from omnigent.onboarding.sandboxes.types import SandboxCapabilities
 
 from sbx_omnigent import agy, claude, codex, gce_metadata, run_image, sbx_cli
 from sbx_omnigent import swarm as swarm_mod
+from sbx_omnigent.agy_install import AgyPin, install_agy
 from sbx_omnigent.defaults import DEFAULT_HOST_IMAGE
 from sbx_omnigent.google_hosts import swap_hosts_for
 from sbx_omnigent.harness_egress import harness_egress
@@ -249,7 +250,9 @@ class SbxLauncher(ExecModelHostLauncher):
         host starts, with its updater's hosts allowed for that VM.
         Off by default: the image pins agy because Omnigent's bridge
         drives agy's screen, and a newer agy can draw it differently.
-        See :func:`agy.build_update_script`.
+        See :mod:`sbx_omnigent.agy_install`.
+    :param agy_pin: With ``agy_update``, install this release instead
+        of the newest; ``None`` runs ``agy update``.
     :param vm_budget: The host's VM budget every ``sbx create`` is
         admitted against, or ``None`` for none.
 
@@ -339,6 +342,7 @@ class SbxLauncher(ExecModelHostLauncher):
         agy_gcp_location: str = 'us',
         claude_version: str | None = None,
         agy_update: bool = False,
+        agy_pin: AgyPin | None = None,
         vm_budget: Ledger | None = None,
     ) -> None:
         self._image = image
@@ -359,6 +363,7 @@ class SbxLauncher(ExecModelHostLauncher):
             else claude.validate_claude_version(claude_version)
         )
         self._agy_update = agy_update
+        self._agy_pin = agy_pin
         self._vm_budget = vm_budget
 
     def prepare(self) -> None:
@@ -1035,47 +1040,26 @@ class SbxLauncher(ExecModelHostLauncher):
             credential,
             agy_location=self._agy_gcp_location,
             agy_update=self._agy_update,
+            agy_pinned=self._agy_pin is not None,
         )
 
     def _update_agy(self, name: str) -> None:
         """
-        Update the VM's agy to its latest release.
+        Replace the VM's agy: the pinned release, else the newest.
 
         The host image pins agy, and Omnigent passes the model through
         unchecked, so an agy older than a model serves a different one
-        without error: ``gemini-4-argon-high`` ran as Gemini 3.8 Flash
-        on the image's 1.1.16. Updating before the host starts means
-        the first turn already runs the new agy.
+        without error. Replacing it before the host starts means the
+        first turn already runs the new agy. See
+        :func:`sbx_omnigent.agy_install.install_agy`.
 
-        Fail-loud, like the Claude pin: a VM left on the old agy would
-        quietly serve a model nobody asked for.
-
-        :param name: The agy sandbox to update.
-        :raises click.ClickException: If the update cannot run, fails,
-            or leaves agy reporting no version.
+        :param name: The agy sandbox.
+        :raises click.ClickException: If the install cannot run, fails,
+            or does not say it finished.
         :raises sbx_cli.SbxNotResponding: If it does not finish within
             :data:`sbx_cli.INSTALL_TIMEOUT_S`.
         """
-        try:
-            proc = sbx_cli.run(
-                ['sbx', 'exec', name, '--', 'sh', '-c',
-                 agy.build_update_script()],
-                timeout_s=sbx_cli.INSTALL_TIMEOUT_S,
-            )
-        except OSError as exc:
-            raise click.ClickException(
-                f'failed to update agy in {name!r}: {exc}'
-            ) from exc
-        out = proc.stdout or ''
-        if proc.returncode != 0 or agy.UPDATE_OK_MARKER not in out:
-            detail = (out + (proc.stderr or '')).strip()
-            raise click.ClickException(
-                f'failed to update agy in {name!r} (rc={proc.returncode}). '
-                f"Turn off 'sandbox.sbx.agy_update' to run the image's "
-                f'agy instead: {detail[-800:]}'
-            )
-        versions = out.split(agy.UPDATE_OK_MARKER, 1)[1].split()
-        before, after = [*versions, '?', '?'][:2]
+        before, after = install_agy(name, self._agy_pin)
         _logger.info('agy updated in %s: %s -> %s', name, before, after)
 
     def _pin_claude_version(self, name: str) -> None:

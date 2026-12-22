@@ -49,6 +49,7 @@ from omnigent.server.managed_hosts import (
 
 from sbx_omnigent import agy, claude, egress, google_hosts, session_mounts
 from sbx_omnigent._compat import load_agy_bridge
+from sbx_omnigent.agy_install import resolve_pin
 from sbx_omnigent.defaults import (
     DEFAULT_EGRESS_ALLOW,
     DEFAULT_HOST_IMAGE,
@@ -732,6 +733,9 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
     agy_update = _as_agy_update(
         sbx.get('agy_update'), agy_enabled, agy_gcp_project
     )
+    agy_pin = resolve_pin(
+        sbx.get('agy_version'), sbx.get('agy_sha256'), update=agy_update
+    )
     claude_version = _as_claude_version(
         sbx.get('claude_version'), egress_allow
     )
@@ -763,6 +767,7 @@ def _build_sbx_config(raw: dict[str, Any]) -> ManagedSandboxConfig:
             agy_gcp_location=agy_gcp_location,
             claude_version=claude_version,
             agy_update=agy_update,
+            agy_pin=agy_pin,
             vm_budget=ledger,
         )
 

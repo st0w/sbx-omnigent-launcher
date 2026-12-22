@@ -23,6 +23,7 @@ from unittest import mock
 import click
 
 from sbx_omnigent import agy, codex, gce_metadata, google_hosts, sbx_cli
+from sbx_omnigent.agy_install import PIN_EGRESS, AgyPin, build_pin_script
 from sbx_omnigent.launcher import _MOUNT_SENTINEL_PREFIX, SbxLauncher
 
 
@@ -63,10 +64,12 @@ class _Base(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def _launcher(self, update: bool = True) -> SbxLauncher:
+    def _launcher(
+        self, update: bool = True, pin: AgyPin | None = None
+    ) -> SbxLauncher:
         return SbxLauncher(
             worktree_root=self.root, agy_enabled=True, agy_update=update,
-            agy_gcp_project='proj-1',
+            agy_gcp_project='proj-1', agy_pin=pin,
         )
 
     def _start(
@@ -221,6 +224,44 @@ class TestTheUpdateStep(_Base):
         ):
             with self.assertRaises(sbx_cli.SbxNotResponding):
                 self._launcher()._update_agy('box')
+
+
+class TestAPinnedAgy(_Base):
+    """
+    With ``sbx.agy_version``, an agy VM installs that release instead
+    of the newest, reaching the release download, not the updater.
+    """
+
+    pin = AgyPin('1.5.20', 'a' * 64)
+
+    def test_its_vm_reaches_the_release_not_the_updater(self) -> None:
+        _steps, extras = self._start(self._launcher(pin=self.pin))
+        hosts = google_hosts.swap_hosts_for('us')
+        self.assertEqual(extras, [(*hosts, *PIN_EGRESS)])
+
+    def test_it_is_installed_after_egress_before_the_host(self) -> None:
+        steps, _extras = self._start(self._launcher(pin=self.pin))
+        self.assertLess(
+            steps.index('_apply_egress'), steps.index('_update_agy')
+        )
+        self.assertLess(
+            steps.index('_update_agy'), steps.index('_launch_host (adc)')
+        )
+
+    def test_the_vm_runs_the_pin_script(self) -> None:
+        ok = _proc(stdout='__omni_agy_pin_ok__ 1.1.16 1.5.20\n')
+        with mock.patch(_RUN, return_value=ok) as run:
+            self._launcher(pin=self.pin)._update_agy('box')
+        self.assertEqual(
+            run.call_args.args[0][-1], build_pin_script(self.pin)
+        )
+
+    def test_it_logs_the_versions(self) -> None:
+        ok = _proc(stdout='__omni_agy_pin_ok__ 1.1.16 1.5.20\n')
+        with mock.patch(_RUN, return_value=ok), \
+                self.assertLogs('sbx_omnigent.launcher', 'INFO') as logs:
+            self._launcher(pin=self.pin)._update_agy('box')
+        self.assertIn('1.1.16 -> 1.5.20', '\n'.join(logs.output))
 
 
 class TestTheHostSignsAgyInThroughAdc(_Base):

@@ -221,6 +221,41 @@ before; the trusted box, the harvester and the swap secret are unchanged.
 - Only pipeline and swarm VMs are updated. A session started from the Omnigent UI
   keeps the image's agy.
 
+### Pinning agy: `sbx.agy_version`
+
+**agy 1.6 broke Omnigent 0.23.0's agy bridge.** With agy 1.6.2 (2026-12-22),
+nothing an agy session did reached its chat session: not the instruction, not
+agy's steps, not its reply. The terminal pane showed the whole turn, and the
+runner waited for a reply that never came. A pipeline judge's `SELECT:` line was
+only in the pane. The same judge hung the same way on 2026-12-20, when the
+newest release was 1.6.1. 1.5.20 is the last release known to work; the ones
+between are untested.
+
+So pin the release instead of floating to the newest:
+
+```yaml
+sandbox:
+  sbx:
+    agy_update: true
+    agy_version: 1.5.20
+    agy_sha256: <sha256 of that release's agy_cli_linux_x64.tar.gz>
+```
+
+- Each agy VM then downloads exactly that release from agy's GitHub releases
+  (`google-antigravity/antigravity-cli`), checks it against `agy_sha256`, and
+  installs it in place of the image's agy. It is the same asset and check the
+  Omnigent image's own agy install uses.
+- Read the checksum from the release, not from a download of your own:
+  `gh api repos/google-antigravity/antigravity-cli/releases/tags/<version> --jq
+  '.assets[] | select(.name == "agy_cli_linux_x64.tar.gz") | .digest'`, without
+  its `sha256:` prefix.
+- **The VM fails loudly** when the download fails, does not match the checksum,
+  holds no agy, or reports another version. It is x86_64 only, like this host.
+- **The VM reaches `github.com` and `release-assets.githubusercontent.com`** for
+  the download, in place of the updater's two hosts.
+- Set both or neither, and only with `agy_update: true`: a pinned agy signs in the
+  way an updated one does. The server reads them at startup.
+
 ## The operational rule
 
 **A run that times out on the FIRST turn of a harness gets its pane read before
