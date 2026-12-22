@@ -16,6 +16,7 @@ from unittest import mock
 
 from sbx_omnigent import agy
 from sbx_omnigent import entrypoint as E
+from sbx_omnigent.agy_install import AgyPin
 from sbx_omnigent.entrypoint import _build_sbx_config
 from sbx_omnigent.launcher import SbxLauncher
 
@@ -142,6 +143,32 @@ class TestAgyUpdateConfig(unittest.TestCase):
 
     def test_false_without_agy_enabled_is_fine(self) -> None:
         self.assertFalse(_launcher({'agy_update': False})._agy_update)
+
+class TestAgyPinConfig(unittest.TestCase):
+    """`sbx.agy_version` and `sbx.agy_sha256` reach the launcher."""
+
+    def on(self, **more: object) -> dict[str, object]:
+        return {
+            'agy_enabled': True, 'agy_update': True,
+            'agy_gcp_project': 'p', **more,
+        }
+
+    def test_default_none(self) -> None:
+        self.assertIsNone(_launcher(self.on())._agy_pin)
+
+    def test_both_reach_the_launcher(self) -> None:
+        launcher = _launcher(
+            self.on(agy_version='1.5.20', agy_sha256='b' * 64)
+        )
+        self.assertEqual(launcher._agy_pin, AgyPin('1.5.20', 'b' * 64))
+
+    def test_refused_without_agy_update(self) -> None:
+        with self.assertRaisesRegex(ValueError, 'agy_update'):
+            _build_sbx_config(_cfg({
+                'agy_enabled': True, 'agy_version': '1.5.20',
+                'agy_sha256': 'b' * 64,
+            }))
+
 
 class _Proc:
     """A spawned harvester, as far as the server sees one."""

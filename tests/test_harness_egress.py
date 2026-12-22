@@ -8,15 +8,17 @@ from __future__ import annotations
 import unittest
 
 from sbx_omnigent import codex, google_hosts
+from sbx_omnigent.agy_install import PIN_EGRESS
 from sbx_omnigent.harness_egress import harness_egress
 
 
 def _hosts(
     credential: str | None, *, location: str | None = 'us',
-    update: bool = False,
+    update: bool = False, pinned: bool = False,
 ) -> tuple[str, ...]:
     return harness_egress(
-        credential, agy_location=location, agy_update=update
+        credential, agy_location=location, agy_update=update,
+        agy_pinned=pinned,
     )
 
 
@@ -44,6 +46,19 @@ class TestAnAgyVm(unittest.TestCase):
         self.assertEqual(
             _hosts('agy', update=True),
             (*google_hosts.SWAP_HOSTS, *google_hosts.UPDATE_EGRESS),
+        )
+
+    def test_a_pinned_update_reaches_the_release_not_the_updater(
+        self,
+    ) -> None:
+        self.assertEqual(
+            _hosts('agy', update=True, pinned=True),
+            (*google_hosts.SWAP_HOSTS, *PIN_EGRESS),
+        )
+
+    def test_a_pin_without_updating_adds_nothing(self) -> None:
+        self.assertEqual(
+            _hosts('agy', pinned=True), google_hosts.SWAP_HOSTS
         )
 
     def test_a_location_that_is_not_one_is_refused(self) -> None:
