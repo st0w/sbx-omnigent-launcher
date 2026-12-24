@@ -1191,6 +1191,11 @@ Several plan checks in one `parallel:` block run side by side, as with
 dispute reopens approval. In a per-module campaign each module's plan is
 checked in that module's approval, on the campaign tip that module's planner
 designed against (see [Threading](#campaigns--build-in-sequence-one-chunk-at-a-time)).
+In a flat campaign, where one planner plans every module up front, the plan is
+checked once, in its approval, and no module checks it again. Before this, each
+module ran its own copy of the plan check on the shared, approved plan with
+nobody in the planning session, and one stopped a campaign on two claims the
+approval's check had passed.
 Each round is recorded beside the reviewers'
 reports, `NO DISPUTE` or `DISPUTE RAISED`, and never reaches the writers as
 design context. If the plan stage finished in an earlier attempt and the check

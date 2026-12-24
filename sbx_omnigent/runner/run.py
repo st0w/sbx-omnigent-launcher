@@ -103,6 +103,7 @@ from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.session_registry import SessionRegistry
 from sbx_omnigent.runner.session_release import SessionRelease
 from sbx_omnigent.runner.stage_kinds import (
+    checks_a_planner,
     is_planner,
     stage_kind,
 )
@@ -553,8 +554,15 @@ class PipelineRunner:
         blocked: str | None = None
         finished = False
         stages = self._config.stages
-        planner = [s for s in stages if is_planner(s, self._config)]
-        build = [s for s in stages if not is_planner(s, self._config)]
+        # A plan's checks go with the plan, never into a module's copy
+        # of the build: one there re-checked the approved plan
+        # unattended and stopped a campaign (k8s-paging-1).
+        planner = [
+            s for s in stages
+            if is_planner(s, self._config)
+            or checks_a_planner(s, self._config)
+        ]
+        build = [s for s in stages if s not in planner]
         try:
             try:
                 if self._config.subtasks:
