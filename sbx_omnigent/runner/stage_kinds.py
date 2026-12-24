@@ -102,6 +102,28 @@ def is_planner(
     return _uses_template(stage, config, 'planner')
 
 
+def checks_a_planner(
+    stage: PipelineStage, config: PipelineConfig
+) -> bool:
+    """
+    Whether *stage* checks a planner's plan, alone or in a group.
+
+    A plan check runs inside its plan's approval, so it belongs with
+    the plan: a flat campaign's modules must not copy it, or each one
+    checks the shared, approved plan again with nobody there to settle
+    a dispute. A parallel group counts only when every stage in it
+    checks a planner.
+
+    :param stage: A top-level stage.
+    :param config: The parsed pipeline, which defines the planners.
+    :returns: ``True`` for a plan check or a group of them.
+    """
+    planners = {s.id for s in config.stages if is_planner(s, config)}
+    if stage.parallel:
+        return all(sub.checks in planners for sub in stage.parallel)
+    return stage.checks in planners
+
+
 def planner_node_id(
     config: PipelineConfig, module: Subtask | None
 ) -> str | None:
