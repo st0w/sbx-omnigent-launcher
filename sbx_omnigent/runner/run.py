@@ -369,6 +369,8 @@ class PipelineRunner:
             parallel=self._parallel,
             # Read at call time: a resume replaces the set.
             complete=lambda ids: self._completed.update(ids),
+            save_state=self._save_state,
+            reviews=lambda: self._book.reviews,
             final_gate=final_gate,
         )
         self._final_gate = final_gate
@@ -632,6 +634,7 @@ class PipelineRunner:
         self._release.reader_turns = restored.reader_turns
         self._plan.history = restored.plan_history
         self._plan.approvals = restored.plan_approvals
+        self._plan.settled = restored.plan_settled
         self._book.picks = restored.picks
         self._progress.plan_of_record = restored.plan_of_record
         self._publisher.published = restored.published
@@ -700,6 +703,7 @@ class PipelineRunner:
                 reader_turns=self._release.reader_turns,
                 plan_history=self._plan.history,
                 plan_approvals=self._plan.approvals,
+                plan_settled=self._plan.settled,
                 picks=self._book.picks,
                 last_branch_node=self._progress.last_branch_node,
                 published=self._publisher.published,

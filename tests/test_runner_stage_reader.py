@@ -13,6 +13,8 @@ import click
 
 from sbx_omnigent.pipeline.model import PipelineStage, Subtask
 from sbx_omnigent.runner.context import RunContext
+from sbx_omnigent.runner.plan_approval.restored import Settled
+from sbx_omnigent.runner.plan_approval.versions import PlanVersion
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.stages.reader import ReaderStage
 
@@ -61,6 +63,7 @@ class _ReaderTest(unittest.TestCase):
         self.plan = mock.Mock()
         self.plan.await_approval.return_value = _PLAN_TEXT
         self.plan.check.return_value = []
+        self.plan.restored.return_value = None
         self.turns = mock.Mock()
         self.turns.instruction.side_effect = (
             lambda stage: self.events.append('instruct') or 'TURN'
@@ -117,7 +120,9 @@ class TestAnApprovedPlan(_ReaderTest):
 
     def test_the_approved_plan_is_the_plan_of_record(self) -> None:
         self.run_stage()
-        self.plan.await_approval.assert_called_once_with('s-plan', _PLAN)
+        self.plan.await_approval.assert_called_once_with(
+            's-plan', _PLAN, settled=None
+        )
         self.assertEqual(self.progress.plan_of_record, _PLAN_TEXT)
         self.assertEqual(self.ctx.nodes['plan'].output, _PLAN_TEXT)
 
@@ -139,6 +144,36 @@ class TestAnApprovedPlan(_ReaderTest):
     def test_without_prewarm_no_writer_boots(self) -> None:
         self.run_stage()
         self.writer.prewarm.assert_not_called()
+
+
+class TestAPlanSettledInAnEarlierAttempt(_ReaderTest):
+    def setUp(self) -> None:
+        super().setUp()
+        version = PlanVersion(number=2, text=_PLAN_TEXT, source='edited')
+        self.settled = Settled(version, (), 'checked')
+        self.plan.restored.return_value = self.settled
+
+    def test_a_resume_is_not_planned_again(self) -> None:
+        self.run_stage(resume=True)
+        self.driver.drive.assert_not_called()
+
+    def test_it_goes_to_approval_as_settled(self) -> None:
+        self.run_stage(resume=True)
+        self.plan.await_approval.assert_called_once_with(
+            's-plan', _PLAN, settled=self.settled
+        )
+
+    def test_its_planner_session_still_opens(self) -> None:
+        self.run_stage(resume=True)
+        self.driver.create.assert_called_once()
+
+    def test_a_fresh_run_looks_for_none(self) -> None:
+        self.run_stage()
+        self.plan.restored.assert_not_called()
+
+    def test_an_unattended_resume_looks_for_none(self) -> None:
+        self.run_stage(interactive=False, resume=True)
+        self.plan.restored.assert_not_called()
 
 
 class TestAModulesPlan(_ReaderTest):

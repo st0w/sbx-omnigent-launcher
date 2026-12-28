@@ -16,7 +16,7 @@ by a rewrite that nobody saw, and that was what got checked and built.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 import click
@@ -41,6 +41,11 @@ from sbx_omnigent.runner.plan_approval.edits import (
     apply_edits,
     parse_edits,
 )
+from sbx_omnigent.runner.plan_approval.restored import (
+    Settled,
+    SettledPlan,
+    settled_version,
+)
 from sbx_omnigent.runner.plan_approval.source import (
     ApprovalSource,
     FinalGate,
@@ -62,6 +67,7 @@ from sbx_omnigent.runner.prompts.plans import (
     edits_refused_instruction,
     github_changes_instruction,
 )
+from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.swarm_session import SwarmSessionError
@@ -82,6 +88,10 @@ class PlanApproval:
     :param parallel: Runs the checks naming one plan side by side.
     :param complete: Marks stages complete, so the DAG does not run a
         plan check again after its plan stage.
+    :param save_state: Persists the run's state, so a settled plan
+        survives a failure on its way to approval.
+    :param reviews: The run's review records, whose check rounds can
+        prove a plan settled for a resume.
     :param final_gate: Holds the final plan until it is approved
         somewhere an agent cannot approve it, such as GitHub; ``None``
         when the approval in the session is the last word.
@@ -98,6 +108,8 @@ class PlanApproval:
         source: ApprovalSource,
         parallel: Parallel,
         complete: Callable[[Iterable[str]], None],
+        save_state: Callable[[], None],
+        reviews: Callable[[], Sequence[ReviewRecord]],
         final_gate: FinalGate | None = None,
     ) -> None:
         self.ctx = ctx
@@ -108,6 +120,8 @@ class PlanApproval:
         self._source = source
         self._parallel = parallel
         self._complete = complete
+        self._save_state = save_state
+        self._reviews = reviews
         self._final_gate = final_gate
         #: Each planner's accepted versions, oldest first, by its node.
         #: Kept in the run state, so the history committed at publish
@@ -117,9 +131,33 @@ class PlanApproval:
         #: planner's node. Kept in the run state, so the plan of
         #: record's commit can link it and a resume can check it again.
         self.approvals: dict[str, ApprovedPlan] = {}
+        #: Which version of each plan was final, by its planner's node,
+        #: until a request for changes reopens it. Kept in the run
+        #: state, so a resume takes it to approval without planning
+        #: again (see :mod:`~.restored`).
+        self.settled: dict[str, SettledPlan] = {}
+
+    def restored(self, stage: PipelineStage) -> Settled | None:
+        """
+        The version of *stage*'s plan an earlier attempt settled.
+
+        :param stage: The plan stage, as its planner's node runs it.
+        :returns: The version, or ``None`` when none is recorded and
+            none can be proven.
+        """
+        return settled_version(
+            self.history.get(stage.id, ()),
+            self.settled.get(stage.id),
+            checks=[check.id for check in self._checks.plan_checks(stage)],
+            reviews=self._reviews(),
+        )
 
     def await_approval(
-        self, session: str, stage: PipelineStage
+        self,
+        session: str,
+        stage: PipelineStage,
+        *,
+        settled: Settled | None = None,
     ) -> str:
         """
         Block the pipeline until a human approves the plan in the UI.
@@ -145,8 +183,12 @@ class PlanApproval:
         shown with it. Changes asked there go to the planner, and the
         plan is settled here again, with its versions numbered on.
 
+        On a resume, a version an earlier attempt settled goes straight
+        to the final gate, and is not planned again.
+
         :param session: The planner session.
         :param stage: The plan stage, to find the checks that name it.
+        :param settled: The version an earlier attempt settled, if any.
         :returns: The plan of record: the last version accepted.
         :raises KeyboardInterrupt: On Ctrl-C while waiting.
         :raises SwarmSessionError: When the planner session is gone.
@@ -155,11 +197,22 @@ class PlanApproval:
             the plan up for approval.
         """
         versions = PlanVersions()
+        if settled is not None:
+            versions = PlanVersions.resumed(
+                self.history.get(stage.id, ()), settled.version
+            )
+            self._say_restored(session, stage, settled)
         while True:
-            version, accepted = self._settle(session, stage, versions)
+            if settled is None:
+                version, accepted = self._settle(session, stage, versions)
+            else:
+                version, accepted = settled.version, list(settled.accepted)
+                settled = None
+            self._keep_settled(stage, version, accepted)
             asked = self._at_final_gate(session, stage, version, accepted)
             if asked is None:
                 return version.text
+            del self.settled[stage.id]
             # Changes were asked where the plan is approved: back to
             # the planner, with them, to settle as before.
             self._driver.drive(
@@ -168,6 +221,55 @@ class PlanApproval:
                     asked, version.number, version.text
                 ),
             )
+
+    def _keep_settled(
+        self,
+        stage: PipelineStage,
+        version: PlanVersion,
+        accepted: list[tuple[str, str]],
+    ) -> None:
+        """
+        Record *version* as final, and save the state at once.
+
+        Saved before the final gate, which can fail on its way: live, a
+        push to GitHub was refused, and a plan already checked had to
+        be planned again.
+
+        :param stage: The plan stage.
+        :param version: The version settled.
+        :param accepted: The disputes it was accepted over.
+        """
+        self.settled[stage.id] = SettledPlan(
+            number=version.number, accepted=tuple(accepted)
+        )
+        self._save_state()
+
+    def _say_restored(
+        self, session: str, stage: PipelineStage, settled: Settled
+    ) -> None:
+        """
+        Tell the console and the session the plan was not planned again.
+
+        :param session: The planner session.
+        :param stage: The plan stage.
+        :param settled: The version restored.
+        """
+        number = settled.version.number
+        how = (
+            'the run recorded it'
+            if settled.proof == 'recorded'
+            else 'its check passed this exact text'
+        )
+        click.echo(
+            f'[plan] {stage.id}: version {number} was settled in an '
+            f'earlier attempt ({how}); it goes to approval without '
+            f'planning again.'
+        )
+        self.ctx.sessions.post_notice(
+            session,
+            f'Version {number} was settled in an earlier attempt',
+            f'It is not planned again. {self._next_step(sentence=True)}',
+        )
 
     def _at_final_gate(
         self,

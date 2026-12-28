@@ -848,6 +848,19 @@ cannot approve a pull request it opened.
 - A resumed run whose plan is not yet approved finds the plan's open pull
   request and pushes to it again rather than opening another; a plan that
   changed needs a new approval.
+- A resumed run whose plan was settled but never approved is not planned
+  again. The moment the plan is final (its checks found nothing, or you
+  replied `APPROVED AS IS`), and before it goes to GitHub, the run records
+  which version that was, and the disputes it was accepted over. A resume
+  opens the planner session with a notice saying so, and puts that version
+  up for approval as usual. A request for changes there goes to the planner
+  with the plan in full, and its versions number on. Runs from before this
+  record are covered when every check of the plan has a last round with no
+  dispute whose turn holds the newest version's exact text, since a plan
+  check is given the whole plan. A plan accepted as is before the record
+  can't be proven that way, and is planned again. Until 2026-12-27 a resume
+  always planned again: a plan agreed and checked over an hour, then refused
+  at GitHub on its way to approval, had to be planned from scratch.
 - A resumed run whose planning finished builds on the plan it saved, without
   asking again. Before any VM it checks that plan's approval on GitHub once
   more: your latest review of the plan pull request must still be that
