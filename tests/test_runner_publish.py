@@ -59,12 +59,17 @@ class _FakeWorktrees:
         self.base_has: bool | None = False
         self.edits: list[tuple[str, str]] = []
         self.refuse_edit = False
+        #: Where the push moves the branch: a merge of the base's tip,
+        #: made when the base changed its workflows.
+        self.tip_after_push: str | None = None
 
     def hub_branch_tip(self, run_id: str, node_id: str) -> str | None:
         return self.tip
 
     def publish_node(self, run_id, node_id, repo_url, **kw) -> str:
         self.published.append({'node': node_id, 'repo': repo_url, **kw})
+        if self.tip_after_push is not None:
+            self.tip = self.tip_after_push
         return f'{_GITHUB}/pull/{40 + len(self.published)}\n'
 
     def base_contains(self, repo_url, *, branch, commit) -> bool | None:
@@ -186,6 +191,12 @@ class TestPublishingAModule(_PublishTest):
         )
         self.assertEqual(publisher.published, [f'{_GITHUB}/pull/41\n'])
         self.assertEqual(self.saves, 1)
+
+    def test_the_seed_is_the_commit_pushed_after_a_base_merge(self) -> None:
+        publisher = self.publisher()
+        self.wt.tip_after_push = 'c' * 40
+        self.publish_m1(publisher)
+        self.assertEqual(publisher.chunk_publishes['m1']['seed'], 'c' * 40)
 
     def test_a_seed_that_is_not_a_commit_is_not_remembered(self) -> None:
         publisher = self.publisher()

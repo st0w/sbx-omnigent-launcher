@@ -202,13 +202,16 @@ class PlanPull:
             message=f'docs: propose the plan of {stage_id} for approval',
             author=_PLANNER,
         )
+        url, number = self._push(stage_id, node, accepted)
+        # Read after the push: it may merge the base's tip in first
+        # (see :mod:`sbx_omnigent.base_sync`), and the commit to approve
+        # is the one GitHub shows.
         commit = self._repo.hub_branch_tip(self._run_id, node)
         if commit is None:
             raise click.ClickException(
                 f'the plan of {stage_id} was committed, but its branch '
                 f'cannot be found'
             )
-        url, number = self._push(stage_id, node, accepted)
         return Proposal(url=url, number=number, commit=commit, path=plan_path)
 
     def wait(self, proposal: Proposal, plan: str) -> Review:

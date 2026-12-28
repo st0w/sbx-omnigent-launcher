@@ -38,6 +38,9 @@ class _FakeRepo:
         self.reviews: list[dict[str, object]] = []
         self.on_github = _PLAN
         self.fail_reads = 0
+        #: Where the push moves the branch: a merge of the base's tip,
+        #: made when the base changed its workflows.
+        self.tip_after_push: str | None = None
 
     def node_worktree_path(self, run_id: str, node_id: str) -> str:
         return os.path.join(self.root, run_id, node_id)
@@ -90,6 +93,8 @@ class _FakeRepo:
         open_pr: bool = True,
     ) -> str:
         self.published.append((remote_branch, open_pr, draft, body))
+        if self.tip_after_push is not None:
+            self.tip = self.tip_after_push
         return f'{_PR}\n' if open_pr else 'Pushed.'
 
     def run_publish(self, cmd: list[str]) -> str:
@@ -188,6 +193,10 @@ class TestProposing(_Case):
                 url=_PR, number=7, commit='a' * 40, path='docs/plans/p.md'
             ),
         )
+
+    def test_the_commit_is_the_one_pushed_after_a_base_merge(self) -> None:
+        self.repo.tip_after_push = 'd' * 40
+        self.assertEqual(self.propose().commit, 'd' * 40)
 
     def test_a_changed_plan_goes_onto_the_same_pull(self) -> None:
         self.propose()
