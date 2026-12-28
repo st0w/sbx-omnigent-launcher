@@ -27,7 +27,8 @@ _REVIEW = Review.model_validate({
     'html_url': f'{_PR}#pullrequestreview-9',
 })
 _PROPOSAL = Proposal(
-    url=_PR, number=7, commit='a' * 40, path='docs/plans/p.md'
+    url=_PR, number=7, commit='a' * 40, path='docs/plans/p.md',
+    branch='plan/r1/plan',
 )
 _APPROVED = ApprovedPlan(
     review=9, url=f'{_PR}#pullrequestreview-9', pull=7, commit='a' * 40,

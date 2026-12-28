@@ -41,6 +41,10 @@ class _FakeRepo:
         #: Where the push moves the branch: a merge of the base's tip,
         #: made when the base changed its workflows.
         self.tip_after_push: str | None = None
+        #: Where GitHub says the plan branch is; ``None`` is the tip.
+        self.ref_tip: str | None = None
+        #: Calls GitHub refuses: ``'close'``, ``'ref'``, ``'delete'``.
+        self.refuse: set[str] = set()
 
     def node_worktree_path(self, run_id: str, node_id: str) -> str:
         return os.path.join(self.root, run_id, node_id)
@@ -100,7 +104,14 @@ class _FakeRepo:
     def run_publish(self, cmd: list[str]) -> str:
         self.gh.append(cmd)
         if cmd[2] == '--method':
+            call = {'PATCH': 'close', 'DELETE': 'delete'}.get(cmd[3])
+            if call in self.refuse:
+                raise click.ClickException('HTTP 403')
             return ''
+        if '/git/ref/heads/' in cmd[2]:
+            if 'ref' in self.refuse:
+                raise click.ClickException('HTTP 404')
+            return f'{self.ref_tip or self.tip}\n'
         if self.fail_reads:
             self.fail_reads -= 1
             raise click.ClickException('HTTP 502')
@@ -190,9 +201,13 @@ class TestProposing(_Case):
         self.assertEqual(
             self.propose(),
             Proposal(
-                url=_PR, number=7, commit='a' * 40, path='docs/plans/p.md'
+                url=_PR, number=7, commit='a' * 40, path='docs/plans/p.md',
+                branch='plan/r1/plan',
             ),
         )
+
+    def test_the_proposal_names_its_branch(self) -> None:
+        self.assertEqual(self.propose().branch, 'plan/r1/plan')
 
     def test_the_commit_is_the_one_pushed_after_a_base_merge(self) -> None:
         self.repo.tip_after_push = 'd' * 40
@@ -323,17 +338,56 @@ class TestWaiting(_Case):
 
 
 class TestClosing(_Case):
-    def test_it_comments_with_the_review_then_closes(self) -> None:
+    def close(self) -> None:
         proposal = self.propose()
         self.repo.reviews = [_approval(proposal.commit)]
         review = self.pull.wait(proposal, _PLAN)
         self.pull.close(proposal, review)
-        writes = [c for c in self.repo.gh if '--method' in c]
+
+    def writes(self) -> list[tuple[str, str]]:
+        return [
+            (w[3], w[4]) for w in self.repo.gh if '--method' in w
+        ]
+
+    def test_it_comments_closes_then_deletes_the_branch(self) -> None:
+        self.close()
         self.assertEqual(
-            [(w[4], w[-1].split(' ')[0]) for w in writes],
-            [('repos/o/r/issues/7/comments', 'body=Approved'),
-             ('repos/o/r/pulls/7', 'state=closed')],
+            self.writes(),
+            [('POST', 'repos/o/r/issues/7/comments'),
+             ('PATCH', 'repos/o/r/pulls/7'),
+             ('DELETE', 'repos/o/r/git/refs/heads/plan/r1/plan')],
         )
+
+    def test_the_comment_links_the_review(self) -> None:
+        self.close()
+        comment = next(c for c in self.repo.gh if '--method' in c)
+        self.assertTrue(comment[-1].startswith('body=Approved in'))
+
+    def test_a_branch_that_moved_after_the_approval_is_left(self) -> None:
+        self.repo.ref_tip = 'f' * 40
+        self.close()
+        self.assertNotIn('DELETE', [m for m, _path in self.writes()])
+        self.assertIn('left plan/r1/plan', self.said[-1])
+
+    def test_a_branch_that_cannot_be_read_is_left(self) -> None:
+        self.repo.refuse = {'ref'}
+        self.close()
+        self.assertNotIn('DELETE', [m for m, _path in self.writes()])
+        self.assertIn('HTTP 404', self.said[-1])
+
+    def test_a_close_that_fails_deletes_nothing(self) -> None:
+        self.repo.refuse = {'close'}
+        self.close()
+        self.assertNotIn('DELETE', [m for m, _path in self.writes()])
+
+    def test_a_delete_that_fails_is_said_and_raises_nothing(self) -> None:
+        self.repo.refuse = {'delete'}
+        self.close()
+        self.assertIn('HTTP 403', self.said[-1])
+
+    def test_a_deleted_branch_is_said(self) -> None:
+        self.close()
+        self.assertIn('deleted plan/r1/plan', self.said[-1])
 
 
 if __name__ == '__main__':

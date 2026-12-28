@@ -118,12 +118,15 @@ class Proposal:
     :param number: Its number.
     :param commit: The commit holding the plan.
     :param path: The plan file's path in the repository.
+    :param branch: The branch the pull request is from, deleted once
+        the plan is approved.
     """
 
     url: str
     number: int
     commit: str
     path: str
+    branch: str
 
 
 class PlanPull:
@@ -212,7 +215,13 @@ class PlanPull:
                 f'the plan of {stage_id} was committed, but its branch '
                 f'cannot be found'
             )
-        return Proposal(url=url, number=number, commit=commit, path=plan_path)
+        return Proposal(
+            url=url,
+            number=number,
+            commit=commit,
+            path=plan_path,
+            branch=self._branch(stage_id),
+        )
 
     def wait(self, proposal: Proposal, plan: str) -> Review:
         """
@@ -263,6 +272,54 @@ class PlanPull:
             ])
         except click.ClickException as exc:
             self._echo(f'[plan] could not close {proposal.url}: {exc}')
+            # Deleting the head branch of a pull request still open
+            # would close it with no comment saying why.
+            return
+        self._delete_branch(proposal)
+
+    def _delete_branch(self, proposal: Proposal) -> None:
+        """
+        Delete the plan's branch, if it still holds the approved commit.
+
+        Nothing reads the branch once the approval is taken: the plan
+        of record comes from the run's saved plan, and a resume checks
+        the approval at the approved commit, which the closed pull
+        request keeps readable (checked live on 2026-12-28, after
+        three plan branches were deleted by hand). A branch whose tip
+        moved holds work the runner did not push, so it is left.
+        Best-effort, like closing.
+
+        :param proposal: The plan's pull request, closed.
+        """
+        ref = f'repos/{self._slug}/git/ref/heads/{proposal.branch}'
+        try:
+            tip = self._repo.run_publish(
+                ['gh', 'api', ref, '--jq', '.object.sha']
+            ).strip()
+            if tip != proposal.commit:
+                self._echo(
+                    f'[plan] left {proposal.branch}: it moved to '
+                    f'{tip[:12]} after the approval of '
+                    f'{proposal.commit[:12]}'
+                )
+                return
+            self._repo.run_publish([
+                'gh', 'api', '--method', 'DELETE',
+                f'repos/{self._slug}/git/refs/heads/{proposal.branch}',
+            ])
+        except click.ClickException as exc:
+            self._echo(f'[plan] left {proposal.branch}: {exc}')
+            return
+        self._echo(f'[plan] deleted {proposal.branch}: the plan is approved')
+
+    def _branch(self, stage_id: str) -> str:
+        """
+        The branch a plan's pull request is from.
+
+        :param stage_id: The plan stage.
+        :returns: ``plan/<run>/<stage>``.
+        """
+        return f'plan/{self._run_id}/{stage_id}'
 
     def _push(
         self, stage_id: str, node: str, accepted: Sequence[str]
@@ -277,7 +334,7 @@ class PlanPull:
         :raises click.ClickException: When the pull request opened is
             not one of the repository's.
         """
-        branch = f'plan/{self._run_id}/{stage_id}'
+        branch = self._branch(stage_id)
         if stage_id not in self._opened:
             found = self._find_open(branch)
             if found is not None:
