@@ -2431,6 +2431,13 @@ failing demonstration is worse than not publishing.
 The PR body is then assembled from what actually ran:
 
 - **What shipped** — the module and its scope.
+- **What this pull request must say** — when the approved plan has a section
+  headed `Pull request text` (a section number before it is fine), that section,
+  copied word for word. A module whose heading names it in brackets, such as
+  `` ### `[m1]` ``, gets only its own subsection. It is capped at 8,000
+  characters, with a pointer to the plan. The planner is asked for the section,
+  with the statements themselves rather than the brief's rule, whenever the brief
+  says what the pull request must state.
 - **How it was designed** — links to `docs/plans/<name>-<module>.md` and the
   session record beside it.
 - **How it was proven** — the gate's command, its exit status, and its captured
@@ -2448,7 +2455,10 @@ titles and bodies and the issues findings are filed as, and GitHub notifies whoe
 is named after an `@`. A reviewer writing about the npm package `@types/node` would
 notify the account `types`. So every title and body is sent with each mention in a
 code span: it reads the same, and GitHub ignores mentions inside code. Code blocks,
-inline code, HTML comments, email addresses and URLs are left as they are.
+inline code, HTML comments, email addresses and URLs are left as they are. The
+plan's `Pull request text` is planner-written, so its closing keywords (`fixes
+#12` and the like) go in code spans too, and merging the pull request closes
+nothing it names. The summary line keeps its own.
 
 None of this makes an agent honest — it makes dishonesty **detectable at the
 stage that produced it**, instead of three gates later.

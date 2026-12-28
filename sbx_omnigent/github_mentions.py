@@ -1,5 +1,5 @@
 """
-GitHub mentions in text the pipeline sends to GitHub, made inert.
+GitHub mentions and closing keywords in text sent to GitHub, made inert.
 
 Moved out of :mod:`sbx_omnigent.worktrees`, whose publishing calls it,
 to keep that module from growing.
@@ -8,6 +8,8 @@ to keep that module from growing.
 from __future__ import annotations
 
 import re
+
+from sbx_omnigent.markdown_fences import fence_after
 
 #: A GitHub mention: ``@`` and a user or ``org/team`` handle, not
 #: preceded by a character that makes it part of something else (an
@@ -18,9 +20,16 @@ _MENTION_RE = re.compile(
     r'(?<![.-])'
 )
 
-#: A line opening (or closing) a fenced code block: up to three spaces,
-#: then three or more backticks or tildes.
-_FENCE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+#: A keyword GitHub closes an issue on when the pull request merges,
+#: with the reference it closes: ``#12``, ``owner/repo#12`` or the
+#: issue's URL.
+_CLOSING_RE = re.compile(
+    r'(?<![A-Za-z0-9_])'
+    r'(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+'
+    r'(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|#[0-9]+'
+    r'|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+)',
+    re.IGNORECASE,
+)
 
 #: Spans inside a paragraph GitHub never reads mentions in: an HTML
 #: comment, and an inline code span (a backtick run closed by a run of
@@ -30,16 +39,42 @@ _PROTECTED_INLINE_RE = re.compile(
 )
 
 
-def _neutralize_prose(text: str) -> str:
-    """Code-span every mention in text outside code and comments."""
+def _code_span_prose(text: str, pattern: re.Pattern[str]) -> str:
+    """Code-span each *pattern* match outside code and comments."""
     out: list[str] = []
     pos = 0
     for match in _PROTECTED_INLINE_RE.finditer(text):
-        out.append(_MENTION_RE.sub(lambda m: f'`{m.group(0)}`',
-                                   text[pos:match.start()]))
+        out.append(pattern.sub(lambda m: f'`{m.group(0)}`',
+                               text[pos:match.start()]))
         out.append(match.group(0))
         pos = match.end()
-    out.append(_MENTION_RE.sub(lambda m: f'`{m.group(0)}`', text[pos:]))
+    out.append(pattern.sub(lambda m: f'`{m.group(0)}`', text[pos:]))
+    return ''.join(out)
+
+
+def _code_span_outside_code(text: str, pattern: re.Pattern[str]) -> str:
+    """
+    Code-span each *pattern* match in *text*, leaving code alone.
+
+    :param text: Markdown.
+    :param pattern: What to put in code spans.
+    :returns: The same markdown, every match outside fenced blocks,
+        inline code and HTML comments in a code span.
+    """
+    out: list[str] = []
+    prose: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines(keepends=True):
+        after = fence_after(line, fence)
+        if fence is None and after is None:
+            prose.append(line)
+            continue
+        if fence is None:
+            out.append(_code_span_prose(''.join(prose), pattern))
+            prose = []
+        out.append(line)
+        fence = after
+    out.append(_code_span_prose(''.join(prose), pattern))
     return ''.join(out)
 
 
@@ -64,27 +99,25 @@ def neutralize_mentions(text: str) -> str:
     :returns: The same markdown with its mentions neutralized. Running
         it again changes nothing.
     """
-    out: list[str] = []
-    prose: list[str] = []
-    fence: str | None = None
-    for line in text.splitlines(keepends=True):
-        match = _FENCE_RE.match(line)
-        if fence is None:
-            if match is None:
-                prose.append(line)
-                continue
-            out.append(_neutralize_prose(''.join(prose)))
-            prose = []
-            fence = match.group(1)
-            out.append(line)
-            continue
-        out.append(line)
-        if (
-            match is not None
-            and match.group(1)[0] == fence[0]
-            and len(match.group(1)) >= len(fence)
-            and not line.strip()[len(match.group(1)):].strip()
-        ):
-            fence = None
-    out.append(_neutralize_prose(''.join(prose)))
-    return ''.join(out)
+    return _code_span_outside_code(text, _MENTION_RE)
+
+
+def neutralize_closing_keywords(text: str) -> str:
+    """
+    Put every issue-closing keyword and its reference in a code span.
+
+    Only for planner-written text copied into a pull request (its
+    plan's ``Pull request text``): a ``fixes #12`` there would close
+    issue 12 when the PR merges, and nobody approved that. The rest of
+    a PR body keeps its keywords, since a module's summary line closes
+    the module's own issue that way. GitHub reads no reference inside
+    code, as with mentions.
+
+    Left alone, as by :func:`neutralize_mentions`: fenced code blocks,
+    inline code spans and HTML comments.
+
+    :param text: Markdown about to go into a pull request.
+    :returns: The same markdown with its closing keywords inert.
+        Running it again changes nothing.
+    """
+    return _code_span_outside_code(text, _CLOSING_RE)

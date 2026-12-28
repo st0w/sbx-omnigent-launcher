@@ -52,6 +52,31 @@ def consolidation_instruction(module: Subtask | None) -> str:
     return base + plan_ending(None)
 
 
+#: What a plan says its pull request must state (see
+#: :mod:`sbx_omnigent.runner.parsing.pr_text`). Asked for here, not in
+#: the planner template: a Claude agent's template goes on its launch
+#: command line, which the planner's already fills.
+_PR_TEXT_ASK = (
+    '\n\nIf the brief says what the pull request must state, add a '
+    'section headed "Pull request text" (a section number before it is '
+    'fine). It is copied into the pull request word for word, so write '
+    'the statements themselves, as facts: which existing tests change '
+    'and why, or that none does; what the live run must confirm; '
+    'anything the change relies on but does not declare; and any case '
+    "left for a follow-up. Do not restate the brief's rule (such as "
+    '"the pull request names each changed test"): a pull request that '
+    'repeats the rule tells its reviewer nothing. Leave the section out '
+    'when the brief asks nothing of the pull request.'
+)
+
+#: How a flat plan splits that text between its increments' PRs.
+_PR_TEXT_PER_INCREMENT = (
+    ' When there are several increments, give each its own subsection '
+    'under it, with its id in brackets in the heading, such as '
+    '"[core]": each increment\'s pull request carries only its own.'
+)
+
+
 def plan_ending(module: Subtask | None) -> str:
     """
     What a plan must end with, for the builders and later modules.
@@ -60,7 +85,8 @@ def plan_ending(module: Subtask | None) -> str:
     the human supplied the module list: its plan ends with a work
     breakdown the test writer turns into the failing suite, and the
     decisions that bind later modules. The up-front planner ends with
-    the increments to build.
+    the increments to build. Both are asked first for what the pull
+    request must state, so that section never follows those blocks.
 
     :param module: The module being planned in a campaign, or ``None``
         for the up-front planner.
@@ -71,7 +97,8 @@ def plan_ending(module: Subtask | None) -> str:
             '\n\nInclude a concrete work breakdown with '
             'mechanically verifiable done-criteria the test writer '
             'can turn directly into a failing test suite.'
-            '\n\nFinally, if this module settled anything that '
+            + _PR_TEXT_ASK
+            + '\n\nFinally, if this module settled anything that '
             'CONSTRAINS a later module — a contract another module '
             'must consume, a convention, an alternative that was '
             'considered and rejected, an agreement reached with the '
@@ -81,7 +108,7 @@ def plan_ending(module: Subtask | None) -> str:
             'can act on it. Omit the block entirely if this module '
             'settled nothing that binds later work.'
         )
-    return (
+    return _PR_TEXT_ASK + _PR_TEXT_PER_INCREMENT + (
         '\n\nThen, as the FINAL section, output an ordered '
         'implementation plan under a line reading exactly '
         '"SUBTASKS:" — one line per independently-buildable increment, '
