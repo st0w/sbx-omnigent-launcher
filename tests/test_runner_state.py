@@ -9,6 +9,7 @@ import unittest
 
 from sbx_omnigent.pipeline.model import Subtask
 from sbx_omnigent.runner.errors import PipelineRunError
+from sbx_omnigent.runner.plan_approval.restored import SettledPlan
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.records.reviews import ReviewRecord
@@ -55,6 +56,7 @@ def _full_state() -> RunState:
             plan_version(1, '# Plan v1', 'approved'),
             plan_version(2, '# Plan', 'edited'),
         )},
+        plan_settled={'plan': SettledPlan(number=2)},
         picks=[
             JudgePick(
                 chunk='m1', stage='m1-judge',
@@ -125,6 +127,7 @@ class TestTheFormat(unittest.TestCase):
                     {'number': 2, 'text': '# Plan', 'source': 'edited'},
                 ]},
                 'plan_approvals': {},
+                'plan_settled': {'plan': {'number': 2, 'accepted': []}},
                 'judge_picks': [
                     _full_state().picks[0].model_dump(mode='json'),
                 ],

@@ -17,6 +17,7 @@ from sbx_omnigent.runner.ledger import DecisionLedger
 from sbx_omnigent.runner.lineage import seed_from
 from sbx_omnigent.runner.parsing.plans import parse_subtasks
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
+from sbx_omnigent.runner.plan_approval.restored import Settled
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.reader_turns import ReaderTurns
 from sbx_omnigent.runner.records.results import NodeResult
@@ -90,14 +91,25 @@ class ReaderStage:
             # assembled from the ledger, so seeding after would hand
             # this planner an empty one.
             self._ledger.seed_from(wt)
+        # A resume takes a plan an earlier attempt settled straight to
+        # approval, rather than planning it again from scratch.
+        settled = (
+            self._plan.restored(stage)
+            if planner and self._resume and self._interactive
+            else None
+        )
         session = self._driver.create(stage.run[0], wt, 'ro', stage.id)
-        out = self._driver.drive(session, self._turns.instruction(stage))
+        out = (
+            self._driver.drive(session, self._turns.instruction(stage))
+            if settled is None
+            else settled.version.text
+        )
         node = NodeResult(
             stage.id, 'reader', worktree=wt, session=session, output=out
         )
         self.ctx.nodes[stage.id] = node
         if planner:
-            self._settle_plan(stage, node, session, out)
+            self._settle_plan(stage, node, session, out, settled)
         else:
             self._disputes.halt_on_reader(stage)
 
@@ -107,6 +119,7 @@ class ReaderStage:
         node: NodeResult,
         session: str,
         out: str,
+        settled: Settled | None,
     ) -> None:
         """
         Make a planner's output the plan, approved or checked.
@@ -115,6 +128,8 @@ class ReaderStage:
         :param node: Its node, whose output becomes the plan.
         :param session: The planner's session.
         :param out: Its first reply.
+        :param settled: The version an earlier attempt settled, taken
+            to approval as it stands; ``None`` to plan.
         :raises PipelineRunError: On a plan check's dispute, unattended.
         """
         in_module = self._progress.active_subtask is not None
@@ -126,7 +141,9 @@ class ReaderStage:
             # aren't pre-warmable here, so it just awaits approval.
             if not in_module and self.ctx.config.prewarm:
                 self._writer.prewarm()
-            node.output = self._plan.await_approval(session, stage)
+            node.output = self._plan.await_approval(
+                session, stage, settled=settled
+            )
         else:
             # Unattended: an agy planner's reply lags its single turn,
             # so a turn can return empty under load — leaving the plan

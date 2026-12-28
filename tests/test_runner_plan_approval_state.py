@@ -17,6 +17,7 @@ from unittest import mock
 from sbx_omnigent.pipeline.load import load_pipeline
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.plan_approval.approved import ApprovedPlan
+from sbx_omnigent.runner.plan_approval.restored import SettledPlan
 from sbx_omnigent.runner.records.results import NodeResult
 from sbx_omnigent.runner.run import PipelineRunner
 from sbx_omnigent.runner.state import decode
@@ -33,6 +34,8 @@ stages:
   - {id: plan, run: plan}
   - {id: build, run: build, write: true, needs: [plan]}
 """
+
+_SETTLED = SettledPlan(number=2, accepted=(('plan-check', 'wrong'),))
 
 _APPROVED = ApprovedPlan(
     review=9, url='https://github.com/o/r/pull/7#pullrequestreview-9',
@@ -97,6 +100,36 @@ class TestTheApprovalIsKept(_StateCase):
         self.assertEqual(
             decode(payload, 'r1').plan_approvals, {'plan': _APPROVED}
         )
+
+
+class TestTheSettledVersionIsKept(_StateCase):
+    def test_it_is_written_into_the_run_state(self) -> None:
+        first = self.runner()
+        first._plan.settled = {'plan': _SETTLED}
+        self.assertEqual(
+            first._state_payload()['plan_settled'],
+            {'plan': _SETTLED.model_dump(mode='json')},
+        )
+
+    def test_a_resume_restores_it(self) -> None:
+        first = self.runner()
+        first._plan.settled = {'plan': _SETTLED}
+        resumed = self.resume(first._state_payload(), None)
+        self.assertEqual(resumed._plan.settled, {'plan': _SETTLED})
+
+    def test_a_malformed_entry_is_dropped(self) -> None:
+        first = self.runner()
+        first._plan.settled = {'plan': _SETTLED}
+        payload = first._state_payload()
+        payload['plan_settled']['m0-plan'] = {'number': 'two'}
+        self.assertEqual(
+            decode(payload, 'r1').plan_settled, {'plan': _SETTLED}
+        )
+
+    def test_state_from_before_it_restores_none(self) -> None:
+        payload = self.runner()._state_payload()
+        del payload['plan_settled']
+        self.assertEqual(decode(payload, 'r1').plan_settled, {})
 
 
 class TestAResumeChecksIt(_StateCase):

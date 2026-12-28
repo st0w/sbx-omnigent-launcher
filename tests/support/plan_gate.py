@@ -15,6 +15,7 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
 from sbx_omnigent.runner.progress import RunProgress
 from sbx_omnigent.runner.records.results import NodeResult
+from sbx_omnigent.runner.records.reviews import ReviewRecord
 from sbx_omnigent.swarm_session import PlanDecision
 from tests.support.plans import plan_text
 
@@ -70,6 +71,8 @@ class GateTest(unittest.TestCase):
         self.final_gate: mock.Mock | None = None
         self.decisions((self.plan, 'APPROVED'))
         self.completed: set[str] = set()
+        #: The run's review records, which a resume's proof reads.
+        self.reviews: list[ReviewRecord] = []
 
     def _notice(self, session: str, headline: str, details: str = '') -> bool:
         self.events.append(f'notice {headline}')
@@ -98,6 +101,8 @@ class GateTest(unittest.TestCase):
             self.ctx, progress=self.progress, driver=self.driver,
             capture=self.capture, checks=self.checks, source=self.source,
             parallel=_in_turn, complete=self.completed.update,
+            save_state=lambda: self.events.append('save'),
+            reviews=lambda: self.reviews,
             final_gate=self.final_gate,
         )
 

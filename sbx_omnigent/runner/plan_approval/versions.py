@@ -17,6 +17,7 @@ can read.
 from __future__ import annotations
 
 import difflib
+from collections.abc import Sequence
 
 from pydantic import StrictInt
 
@@ -98,6 +99,24 @@ class PlanVersions:
     def __init__(self) -> None:
         self._versions: list[PlanVersion] = []
         self._checked: PlanVersion | None = None
+
+    @classmethod
+    def resumed(
+        cls, versions: Sequence[PlanVersion], settled: PlanVersion
+    ) -> PlanVersions:
+        """
+        The versions an earlier attempt kept, for a resume to number on.
+
+        :param versions: The versions, oldest first, as the run state
+            kept them.
+        :param settled: The version that was final, which its checks
+            read last.
+        :returns: The versions, with *settled* as the one checked last.
+        """
+        resumed = cls()
+        resumed._versions = list(versions)
+        resumed._checked = settled
+        return resumed
 
     def all(self) -> tuple[PlanVersion, ...]:
         """:returns: Every version, oldest first."""
