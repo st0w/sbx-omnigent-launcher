@@ -20,6 +20,7 @@ from sbx_omnigent.runner.context import RunContext
 from sbx_omnigent.runner.errors import PipelineRunError
 from sbx_omnigent.runner.filing import FindingFiler
 from sbx_omnigent.runner.ledger import DecisionLedger
+from sbx_omnigent.runner.parsing.pr_text import pr_text_section
 from sbx_omnigent.runner.paths import plan_artifact_path, session_record_path
 from sbx_omnigent.runner.records.judging import JudgePick
 from sbx_omnigent.runner.records.results import _COMMIT_RE, ChunkSpan
@@ -119,6 +120,7 @@ class Publisher:
         plan_path: str,
         prior: str | None,
         subtasks: Sequence[Subtask],
+        approved_plan: str | None,
     ) -> None:
         """
         Publish one module's winner to ``pipeline/<run>-<module>``.
@@ -134,6 +136,9 @@ class Publisher:
         :param plan_path: Where its plan and records go.
         :param prior: The module that published before it, or ``None``.
         :param subtasks: The campaign's modules, for the ledger.
+        :param approved_plan: The plan that governs this module, whether
+            or not it commits a copy: what its pull request must say
+            comes from there.
         """
         if self.ctx.config.publish.mode == 'none':
             return
@@ -168,6 +173,7 @@ class Publisher:
         span = self._span(sub, winner, prior) if open_pr else None
         body = self.pr_body(
             winner, plan_path,
+            pr_text=pr_text_section(approved_plan, sub.id),
             summary=f'**[{sub.id}]** {sub.title}',
             review_doc=review_doc,
             pick_doc=pick_doc,
@@ -268,6 +274,9 @@ class Publisher:
             body=self.pr_body(
                 branch_node,
                 plan_artifact_path(self.ctx.config),
+                pr_text=pr_text_section(
+                    plan, module.id if module is not None else None
+                ),
                 summary=f'Pipeline `{self.ctx.config.name}`',
                 task=self.ctx.config.task,
                 review_doc=review_doc,
@@ -380,6 +389,7 @@ class Publisher:
         pick_doc: str | None = None,
         series_note: str | None = None,
         security_doc: str | None = None,
+        pr_text: str | None = None,
     ) -> str:
         """
         The pull-request body for a branch about to publish.
@@ -392,6 +402,7 @@ class Publisher:
         :param review_doc: Repo path of the committed reviewer reports.
         :param series_note: What a chained chunk's PR says first.
         :param security_doc: Repo path of the security scan summary.
+        :param pr_text: What the approved plan says the PR must state.
         :returns: The markdown body.
         """
         config = self.ctx.config
@@ -413,6 +424,7 @@ class Publisher:
             ),
             outcome=self.evidence.get(winner),
             security_doc=security_doc,
+            pr_text=pr_text,
         )
 
     def _votes(self) -> list[ReviewRecord]:

@@ -11,6 +11,7 @@ from sbx_omnigent.runner.records.judging import (
     retained_bundle_ref,
 )
 from sbx_omnigent.runner.records.reviews import ReviewRecord
+from sbx_omnigent.runner.render.pr_text import pr_text_lines
 
 #: Heading each verification step gets in a pull-request body, and
 #: whether its output is collapsed. A demonstration is the thing the
@@ -224,6 +225,7 @@ def render_pr_body(
     findings: list[tuple[str, str]] | None = None,
     outcome: verify.VerifyOutcome | None = None,
     security_doc: str | None = None,
+    pr_text: str | None = None,
 ) -> str:
     """
     Assemble a pull request a reviewer can trust without reading code.
@@ -253,9 +255,13 @@ def render_pr_body(
         evidence; ``None`` when the pipeline has no gate.
     :param security_doc: Repo path of the security scan summary, when
         a scan ran.
+    :param pr_text: What the approved plan says this pull request must
+        state, shown straight after the summary; ``None`` leaves the
+        body as it was.
     :returns: The markdown body.
     """
     parts = _pr_head_lines(summary, series_note)
+    parts += pr_text_lines(pr_text, plan_doc)
     parts += [
         'Built by an automated pipeline. Everything below is captured '
         'output from commands that ran in a fresh sandbox, on a clean '

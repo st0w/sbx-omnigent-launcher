@@ -263,6 +263,12 @@ class TestAModule(_CampaignTest):
         campaign.run(list(cfg.stages), per_module=True)
         return campaign
 
+    def test_each_module_publishes_with_its_own_plan(self) -> None:
+        self.run_both()
+        approved = [c.kwargs['approved_plan']
+                    for c in self.publisher.publish_module.call_args_list]
+        self.assertEqual(approved, ['out m0-plan', 'out m1-plan'])
+
     def test_each_module_runs_in_order_then_gates_and_publishes(self) -> None:
         self.run_both()
         self.assertEqual(self.module('m1'), [
@@ -382,6 +388,13 @@ class TestAFlatCampaign(_CampaignTest):
         plans = [c.kwargs['plan']
                  for c in self.publisher.publish_module.call_args_list]
         self.assertEqual(plans, ['# the one plan', None])
+
+    def test_every_module_publishes_with_the_one_plan(self) -> None:
+        # Each PR carries the plan's text, not only the first.
+        self.run_flat()
+        approved = [c.kwargs['approved_plan']
+                    for c in self.publisher.publish_module.call_args_list]
+        self.assertEqual(approved, ['# the one plan', '# the one plan'])
 
 
 class TestTheWinner(_CampaignTest):

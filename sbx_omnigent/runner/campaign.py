@@ -263,6 +263,7 @@ class Campaign:
             plan_path=plan_path,
             prior=self.progress.prior_module(),
             subtasks=self.progress.subtasks,
+            approved_plan=self._approved_plan(sub),
         )
 
     def _plan_for(
@@ -287,13 +288,23 @@ class Campaign:
         :returns: ``(plan, path)``; the plan is ``None`` when there is
             none to commit.
         """
+        commits = bool(self.ctx.config.subtasks) or first
+        plan = self._approved_plan(sub) if commits else None
+        return plan, chunk_plan_path(self.ctx.config, sub)
+
+    def _approved_plan(self, sub: Subtask) -> str | None:
+        """
+        The approved plan that governs *sub*.
+
+        :param sub: The module.
+        :returns: Its own planner's plan in per-module mode, the shared
+            plan of record otherwise, or ``None`` with no plan.
+        """
         if self.ctx.config.subtasks:
             node_id = planner_node_id(self.ctx.config, sub)
             node = self.ctx.nodes.get(node_id) if node_id else None
-            plan = node.output if node else None
-            return plan, chunk_plan_path(self.ctx.config, sub)
-        plan = self.progress.plan_of_record if first else None
-        return plan, chunk_plan_path(self.ctx.config, sub)
+            return node.output if node else None
+        return self.progress.plan_of_record
 
     def _release_sessions(self, mark: int) -> None:
         """

@@ -123,7 +123,7 @@ class _PublishTest(unittest.TestCase):
         args: dict[str, object] = {
             'first': False, 'plan': '# m1 plan',
             'plan_path': 'docs/plans/mods-m1.md', 'prior': None,
-            'subtasks': [_M0, _M1],
+            'subtasks': [_M0, _M1], 'approved_plan': '# m1 plan',
         }
         args.update(kw)
         publisher.publish_module(_M1, 'm1-build', **args)
@@ -346,6 +346,43 @@ class TestThePullRequestBody(_PublishTest):
             self.publish_m1(publisher)
         self.assertIs(render.call_args.kwargs['outcome'],
                       mock.sentinel.outcome)
+
+
+_WITH_TEXT = (
+    '# m1 plan\n\n## Pull request text\n\n### `[m0]`\n\nfor m0\n\n'
+    '### `[m1]` storage\n\nNo existing test was changed.\n'
+)
+
+
+class TestThePlansPullRequestText(_PublishTest):
+    """The approved plan's ``Pull request text`` reaches the PR."""
+
+    def body(self, **kw: object) -> str:
+        self.publish_m1(self.publisher(), **kw)
+        return str(self.wt.published[-1]['body'])
+
+    def test_the_modules_own_text_is_in_its_body(self) -> None:
+        body = self.body(approved_plan=_WITH_TEXT)
+        self.assertIn('No existing test was changed.', body)
+        self.assertNotIn('for m0', body)
+
+    def test_a_module_that_commits_no_plan_still_carries_it(self) -> None:
+        # A flat campaign commits its one plan with the first module.
+        body = self.body(plan=None, approved_plan=_WITH_TEXT)
+        self.assertIn('No existing test was changed.', body)
+        self.records.commit_plan.assert_not_called()
+
+    def test_a_plan_without_it_leaves_the_body_as_it_was(self) -> None:
+        self.assertEqual(
+            self.body(approved_plan='# m1 plan\n\n## Files\n'),
+            self.body(approved_plan=None),
+        )
+
+    def test_a_single_pass_carries_its_whole_section(self) -> None:
+        self.publisher().publish_run('build', plan=_WITH_TEXT, module=None)
+        body = str(self.wt.published[-1]['body'])
+        self.assertIn('for m0', body)
+        self.assertIn('No existing test was changed.', body)
 
 
 if __name__ == '__main__':
