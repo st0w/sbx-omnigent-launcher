@@ -180,11 +180,6 @@ class Publisher:
             series_note=series_note(span, None) if span else None,
             security_doc=security_doc,
         )
-        # The winner with every record above committed: the campaign
-        # branch moves here once this returns, so it is the commit the
-        # next chunk is built on, and where the next PR's own changes
-        # start.
-        seed = self.ctx.worktrees.hub_branch_tip(self.ctx.run_id, winner) or ''
         result = self.ctx.worktrees.publish_node(
             self.ctx.run_id, winner, self._publish_repo,
             title=(
@@ -199,6 +194,12 @@ class Publisher:
             remote_branch=f'pipeline/{self.ctx.run_id}-{sub.id}',
             open_pr=open_pr,
         )
+        # The winner with every record above committed, read after the
+        # push, which may merge the base's tip in first: the campaign
+        # branch moves here once this returns, so it is the commit the
+        # next chunk is built on, and where the next PR's own changes
+        # start.
+        seed = self.ctx.worktrees.hub_branch_tip(self.ctx.run_id, winner) or ''
         self.chunk_publishes[sub.id] = {
             'seed': seed if _COMMIT_RE.fullmatch(seed) else '',
             'pr': result.strip() if open_pr else '',

@@ -480,6 +480,19 @@ proposed (see [Approval on GitHub](#approval-on-github)).
 
    Leave **Workflows** off: a push that changes `.github/workflows/` is then
    refused, so a run can never change the repository's CI.
+
+   GitHub judges a new branch against the base branch as it is at push time,
+   not against the commit the run started from. So when the base changes a
+   workflow while a run is under way (a Dependabot bump of an action, say),
+   the run's branches carry the older copies, and GitHub reads that as the run
+   changing them. Before each push, the runner fetches the base's tip and, when
+   its `.github/workflows/` differs from the branch's, merges that tip into the
+   branch first. That covers the plan's pull request and each module's. A merge
+   rather than a copy of the files, so the pull request still shows only the
+   run's own changes; and only then, so a base that moved elsewhere costs a run
+   no merge. A merge that conflicts stops the push, naming the files and the
+   node's clone. Until 2026-12-27 such a push was refused, and the run stopped
+   with its plan settled and nowhere to go.
 2. Install it on the repositories runs publish to, and only those.
 3. Generate a private key, and keep it on the runner's host, readable only by
    the runner's user (mode `0600`). Whoever reads it can publish as the App.
