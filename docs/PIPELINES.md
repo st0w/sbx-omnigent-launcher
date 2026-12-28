@@ -845,6 +845,12 @@ cannot approve a pull request it opened.
 - The runner then comments with a link to your review and closes the pull
   request. The plan itself ships with the code as its plan of record, and the
   commit that adds it names your review.
+- It then deletes the plan's branch, since nothing reads it once the plan is
+  approved: a resume checks the approval at the approved commit, which the
+  closed pull request keeps readable. A branch someone pushed to after the
+  approval is left, and so is one whose pull request could not be closed;
+  either way a line says why. Runs before 2026-12-28 left their plan branches
+  behind; delete those by hand.
 - A resumed run whose plan is not yet approved finds the plan's open pull
   request and pushes to it again rather than opening another; a plan that
   changed needs a new approval.
