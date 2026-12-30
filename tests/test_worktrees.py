@@ -22,13 +22,10 @@ from sbx_omnigent.github_commands import (
     pr_create_command,
     pr_number,
 )
+from sbx_omnigent.mirrors import repo_key, repo_name
 from sbx_omnigent.publish_auth import _TOKEN_HELPER
-from sbx_omnigent.worktrees import (
-    WorktreeManager,
-    _repo_key,
-    _repo_name,
-    _validate_name,
-)
+from sbx_omnigent.safe_names import validate_name
+from sbx_omnigent.worktrees import WorktreeManager
 
 _GIT_ENV = {
     **os.environ,
@@ -66,17 +63,17 @@ def _make_upstream(parent: str) -> str:
 class TestPureHelpers(unittest.TestCase):
     def test_validate_name_ok(self) -> None:
         self.assertEqual(
-            _validate_name('swarm-a.1_x', 'swarm id'), 'swarm-a.1_x'
+            validate_name('swarm-a.1_x', 'swarm id'), 'swarm-a.1_x'
         )
 
     def test_validate_name_rejects_separators(self) -> None:
         for bad in ('a/b', '..', '.', 'a b', 'a$b', ''):
             with self.assertRaises(click.ClickException):
-                _validate_name(bad, 'swarm id')
+                validate_name(bad, 'swarm id')
 
     def test_repo_name(self) -> None:
-        self.assertEqual(_repo_name('https://github.com/org/repo.git'), 'repo')
-        self.assertEqual(_repo_name('git@github.com:org/repo'), 'repo')
+        self.assertEqual(repo_name('https://github.com/org/repo.git'), 'repo')
+        self.assertEqual(repo_name('git@github.com:org/repo'), 'repo')
 
     def test_github_slug_forms(self) -> None:
         for url in (
@@ -219,10 +216,10 @@ class TestTheRepositoryKey(unittest.TestCase):
 
     def test_same_named_repositories_get_different_keys(self) -> None:
         self.assertNotEqual(
-            _repo_key('https://github.com/org-a/app.git'),
-            _repo_key('https://github.com/org-b/app.git'),
+            repo_key('https://github.com/org-a/app.git'),
+            repo_key('https://github.com/org-b/app.git'),
         )
-        self.assertNotEqual(_repo_key('/a/app'), _repo_key('/b/app'))
+        self.assertNotEqual(repo_key('/a/app'), repo_key('/b/app'))
 
     def test_spellings_of_one_repository_share_a_key(self) -> None:
         for url in (
@@ -232,18 +229,18 @@ class TestTheRepositoryKey(unittest.TestCase):
         ):
             with self.subTest(url=url):
                 self.assertEqual(
-                    _repo_key(url), _repo_key('https://github.com/org/app.git')
+                    repo_key(url), repo_key('https://github.com/org/app.git')
                 )
 
     def test_a_relative_path_keys_as_its_absolute_one(self) -> None:
         self.assertEqual(
-            _repo_key('./proj'), _repo_key(os.path.abspath('proj'))
+            repo_key('./proj'), repo_key(os.path.abspath('proj'))
         )
 
     def test_it_is_readable_and_a_safe_name(self) -> None:
-        key = _repo_key('git@github.com:org/app.git')
+        key = repo_key('git@github.com:org/app.git')
         self.assertRegex(key, r'^app-[0-9a-f]{12}$')
-        self.assertEqual(_validate_name(key, 'repo key'), key)
+        self.assertEqual(validate_name(key, 'repo key'), key)
 
 
 class TestTheMirrorIsTheRightRepository(unittest.TestCase):

@@ -8,6 +8,14 @@ they print.
 
 from __future__ import annotations
 
+import os
+from typing import TYPE_CHECKING
+
+import click
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 #: Put before a ``git`` publish command's subcommand when a token is
 #: set, so the push authenticates with that token.
 #:
@@ -60,7 +68,7 @@ def redact(text: str, secret: str | None) -> str:
 #: Substrings that mark a failed publish as a CREDENTIAL failure
 #: rather than a repository one, lower-cased for matching. Only these
 #: earn the one re-read-and-retry in
-#: :meth:`WorktreeManager.run_publish` — a missing branch or a
+#: :meth:`PublishIdentity.run_publish` — a missing branch or a
 #: protected base must fail immediately, not get tried twice with a
 #: different token.
 #:
@@ -92,3 +100,123 @@ def looks_like_auth_failure(text: str) -> bool:
     """
     lowered = text.lower()
     return any(marker in lowered for marker in _AUTH_FAILURE_MARKERS)
+
+
+class PublishIdentity:
+    """
+    Runs publish commands as the identity that pushes and opens PRs.
+
+    :param run: Command runner, called as ``run(cmd)`` or
+        ``run(cmd, env=...)``.
+    :param publish_token: Token for the identity that pushes and opens
+        PRs (a dedicated pipeline account, say, rather than the human
+        running this), OR a zero-arg callable returning one. ``None`` =
+        use whatever git/gh credentials the host already has.
+        **Prefer the callable**: publish happens at the END of a run
+        that may have taken hours, and a token captured at startup can
+        be rotated or expired by then — which cost a finished module
+        its pull request. A callable is read lazily and re-read once if
+        the credential is rejected. See :meth:`run_publish`.
+    """
+
+    def __init__(
+        self,
+        *,
+        run: Callable[..., str],
+        publish_token: str | Callable[[], str | None] | None,
+    ) -> None:
+        self._run = run
+        # Normalise both forms to a provider so there is one code path.
+        # A plain string stays supported (tests and direct callers).
+        self._publish_token_provider: Callable[[], str | None] = (
+            publish_token
+            if callable(publish_token)
+            else (lambda: publish_token)
+        )
+        self._publish_token: str | None = None
+        self._publish_token_read = False
+
+    def publish_token(self, *, refresh: bool = False) -> str | None:
+        """
+        The publish credential, read lazily and cached.
+
+        LAZY on purpose. Publish is the LAST thing a run does, and a
+        run can take hours; a token read at startup and held in memory
+        is a token that may have been rotated or expired by the time it
+        is used. That is not hypothetical — it cost a finished module
+        its pull request, after every stage had passed.
+
+        :param refresh: Re-read even when a value is already cached.
+            Used once, after a credential is rejected.
+        :returns: The token, or ``None`` when the run publishes on the
+            host's own git/gh credentials.
+        """
+        if refresh or not self._publish_token_read:
+            self._publish_token = self._publish_token_provider()
+            self._publish_token_read = True
+        return self._publish_token
+
+    def run_publish(self, cmd: list[str]) -> str:
+        """
+        Run a publish command as the publish identity.
+
+        The token is injected into THIS child's environment only —
+        never into the manager's own process (where every later
+        subprocess would inherit it) and never into argv (where ``ps``
+        and the failure message would expose it). With no token
+        configured the command runs exactly as before, on the host's
+        own credentials. A ``git`` command gets a credential helper
+        that answers with the token (:func:`with_token_helper`): git
+        never reads ``GH_TOKEN`` itself.
+
+        A REJECTED credential — and only that, see
+        :func:`looks_like_auth_failure` — gets the token re-read once
+        and the command retried. A rotation mid-run is ordinary
+        (expiry, a re-issued PAT), and the alternative is throwing away
+        a whole finished module's publish over a value that is sitting
+        correct in the credential store.
+
+        :param cmd: The ``git push`` / ``gh`` argv.
+        :returns: Captured stdout.
+        :raises click.ClickException: On failure, with the token
+            scrubbed from the message.
+        """
+        token = self.publish_token()
+        if token is None:
+            return self._run(cmd)
+        cmd = with_token_helper(cmd)
+        try:
+            return self._run(cmd, env={**os.environ, 'GH_TOKEN': token})
+        except click.ClickException as exc:
+            # `from None` throughout: the original's traceback and args
+            # may carry the token.
+            detail = redact(str(exc), token)
+            if not looks_like_auth_failure(detail):
+                raise click.ClickException(detail) from None
+        try:
+            fresh = self.publish_token(refresh=True)
+        except Exception as exc:
+            # The re-read failed. Report the ORIGINAL rejection, which
+            # is the failure that matters, and name this as a footnote.
+            raise click.ClickException(
+                f'{detail}\n\n(the publish token was rejected, and '
+                f're-reading it also failed: {exc})'
+            ) from None
+        if fresh is None or fresh == token:
+            raise click.ClickException(
+                f'{detail}\n\n(the publish token was rejected, and '
+                f'the credential store still holds the same value — so '
+                f'the token itself is expired or lacks access to this '
+                f'repository, rather than being stale in this process.)'
+            ) from None
+        click.echo(
+            '[publish] the token was rejected and the credential store '
+            'now holds a different one (rotated mid-run?) — retrying '
+            'once with the current value.'
+        )
+        try:
+            return self._run(cmd, env={**os.environ, 'GH_TOKEN': fresh})
+        except click.ClickException as exc:
+            raise click.ClickException(
+                redact(str(exc), fresh)
+            ) from None

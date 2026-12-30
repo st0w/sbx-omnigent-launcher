@@ -33,7 +33,7 @@ from collections.abc import Callable
 import click
 
 from sbx_omnigent.runner.status import RECORD_SUFFIXES
-from sbx_omnigent.worktrees import _validate_name
+from sbx_omnigent.safe_names import validate_name
 
 #: The folder under the worktree root that holds every pipeline's runs.
 RUNS_DIR = 'runs'
@@ -80,8 +80,8 @@ def runs_root(
         when ``<worktree_root>/runs`` already belongs to an old run or
         a swarm.
     """
-    name = _validate_name(pipeline_name, 'pipeline name')
-    run = _validate_name(run_id, 'run id')
+    name = validate_name(pipeline_name, 'pipeline name')
+    run = validate_name(run_id, 'run id')
     for suffix in RECORD_SUFFIXES:
         if suffix in run:
             raise click.ClickException(

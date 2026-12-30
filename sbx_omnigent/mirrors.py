@@ -20,12 +20,15 @@ flag changes nothing.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import urllib.parse
 from collections.abc import Callable
 
 import click
+
+from sbx_omnigent.safe_names import validate_name
 
 #: Runs a git command and returns its output.
 Git = Callable[[list[str]], str]
@@ -57,6 +60,42 @@ def repo_identity(repo_url: str) -> str:
         remote = repo_url.rstrip('/')
         return remote[:-4] if remote.endswith('.git') else remote
     return os.path.realpath(repo_url)
+
+
+def repo_name(repo_url: str) -> str:
+    """
+    Derive the canonical mirror's base name from a repo URL.
+
+    :param repo_url: e.g. ``"https://github.com/org/repo.git"`` or
+        ``"git@github.com:org/repo"``.
+    :returns: The last path segment with ``.git`` stripped, e.g.
+        ``"repo"``.
+    :raises click.ClickException: If no safe name can be derived.
+    """
+    last = repo_url.rstrip('/').split('/')[-1]
+    if ':' in last:
+        last = last.rsplit(':', 1)[-1]
+    name = last[:-4] if last.endswith('.git') else last
+    return validate_name(name, 'repo name')
+
+
+def repo_key(repo_url: str) -> str:
+    """
+    Name a repository's mirror and build cache under the canonical root.
+
+    The name alone is not enough: ``org-a/app`` and ``org-b/app`` both
+    give ``app``, and keyed by it a run for one was cut from the
+    other's mirror and published that history to the repository it
+    was meant for. So a short hash of the whole repository follows the
+    readable name.
+
+    :param repo_url: A remote URL or a local path.
+    :returns: ``<name>-<12 hex>``, e.g. ``"app-3f2a9c1b0d4e"``.
+    :raises click.ClickException: If no safe name can be derived.
+    """
+    identity = repo_identity(repo_url)
+    digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:12]
+    return f'{repo_name(identity)}-{digest}'
 
 
 def display_url(url: str) -> str:

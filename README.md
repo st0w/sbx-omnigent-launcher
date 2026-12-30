@@ -1257,7 +1257,11 @@ sbx-omnigent-launcher/
     │                         #   prompts, parsing, records and render it uses
     ├── sbx_access/           # optional `omni-sbx-service`: sbx work for
     │                         #   runners of their own users (docs/CLOUD.md)
-    ├── worktrees.py          # host-side git: canonical mirror, worktrees, publish
+    ├── worktrees.py          # host-side git: WorktreeManager, built from:
+    ├── swarm_worktrees.py    #   canonical mirror + a swarm's worktree
+    ├── run_git/              #   a pipeline run's hub and node clones
+    ├── publish_auth.py       #   pushes and gh calls as the publish identity
+    ├── github_calls.py       #   issues, labels and PR edits on GitHub
     ├── swarm_session.py      # create/drive managed sessions over HTTP+SSE
     ├── swarm.py              # SwarmOrchestrator + `omni-sbx-swarm` CLI (coordinator)
     ├── agy.py                # `omni-sbx-agy`: trusted-box bootstrap + token harvester
