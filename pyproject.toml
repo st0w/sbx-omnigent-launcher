@@ -65,6 +65,7 @@ packages = [
     "sbx_omnigent",
     "sbx_omnigent.git_guard",
     "sbx_omnigent.pipeline",
+    "sbx_omnigent.run_git",
     "sbx_omnigent.runner",
     "sbx_omnigent.runner.parsing",
     "sbx_omnigent.runner.plan_approval",

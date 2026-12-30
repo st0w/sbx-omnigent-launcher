@@ -3,7 +3,7 @@
 Two records outlive their run: the bundles of implementations a judge
 did not choose, and the disk measurements. Both sit under the canonical
 root, never the worktree root. Everything the launcher deletes goes
-through ``WorktreeManager._remove_under_root``, which refuses anything
+through ``RunDisposal.remove_under_root``, which refuses anything
 outside ``worktree_root``, so no teardown can sweep them. A completed
 run also deletes its own run folder, so a record kept there would
 survive only the runs that failed. That bias is what made the planning

@@ -20,7 +20,6 @@ from pathlib import Path
 
 import click
 
-from sbx_omnigent.tracked_issues import TrackedIssue
 from sbx_omnigent.worktrees import WorktreeManager
 
 
@@ -419,7 +418,7 @@ class TestPipelineWorktrees(unittest.TestCase):
         _git(Path(impl), '-c', 'user.email=a@a', '-c', 'user.name=a',
              'commit', '-m', 'the agent committed this itself')
         self.assertTrue(self.mgr.node_ahead_of_hub('run1', 'impl-a'))
-        self.assertEqual(self.mgr._porcelain(impl), '')
+        self.assertEqual(self.mgr.clone_state.porcelain(impl), '')
         # Committing it through the manager pushes it to the hub.
         self.mgr.commit_node('run1', 'impl-a', message='reconciled')
         self.assertFalse(self.mgr.node_ahead_of_hub('run1', 'impl-a'))
@@ -464,7 +463,7 @@ class TestPipelineWorktrees(unittest.TestCase):
     def test_no_hub_branch_or_no_clone_does_not_match(self) -> None:
         self.mgr.create_run('run1', self.repo)
         self.mgr.create_node_worktree('run1', 'impl-a')
-        _git(Path(self.mgr._run_repo('run1')), 'branch', '-D',
+        _git(Path(self.mgr.run_files.run_repo('run1')), 'branch', '-D',
              'pl/run1/impl-a')
         self.assertFalse(self.mgr.node_matches_hub('run1', 'impl-a'))
         self.assertFalse(self.mgr.node_matches_hub('run1', 'never-cut'))
@@ -477,12 +476,11 @@ class TestPipelineWorktrees(unittest.TestCase):
         impl = self.mgr.create_node_worktree('run1', 'impl-a')
         target = Path(impl) / 'README.md'
         target.write_text('first\n', encoding='utf-8')
-        once = self.mgr._tree_fingerprint(impl)
+        state = self.mgr.clone_state
+        once = state.tree_fingerprint(impl)
         target.write_text('second, quite different\n', encoding='utf-8')
-        twice = self.mgr._tree_fingerprint(impl)
-        self.assertEqual(
-            self.mgr._porcelain(impl), self.mgr._porcelain(impl)
-        )
+        twice = state.tree_fingerprint(impl)
+        self.assertEqual(state.porcelain(impl), state.porcelain(impl))
         self.assertNotEqual(once, twice)
 
     def test_the_settle_fingerprint_is_stable_when_nothing_changes(
@@ -492,8 +490,8 @@ class TestPipelineWorktrees(unittest.TestCase):
         impl = self.mgr.create_node_worktree('run1', 'impl-a')
         (Path(impl) / 'README.md').write_text('x\n', encoding='utf-8')
         self.assertEqual(
-            self.mgr._tree_fingerprint(impl),
-            self.mgr._tree_fingerprint(impl),
+            self.mgr.clone_state.tree_fingerprint(impl),
+            self.mgr.clone_state.tree_fingerprint(impl),
         )
 
     def test_the_settle_fingerprint_notices_an_untracked_file_growing(
@@ -505,9 +503,10 @@ class TestPipelineWorktrees(unittest.TestCase):
         impl = self.mgr.create_node_worktree('run1', 'impl-a')
         new = Path(impl) / 'fresh.py'
         new.write_text('a\n', encoding='utf-8')
-        small = self.mgr._tree_fingerprint(impl)
+        state = self.mgr.clone_state
+        small = state.tree_fingerprint(impl)
         new.write_text('a\nb\nc\n', encoding='utf-8')
-        self.assertNotEqual(small, self.mgr._tree_fingerprint(impl))
+        self.assertNotEqual(small, state.tree_fingerprint(impl))
 
     def test_reseed_missing_worktree_raises(self) -> None:
         self.mgr.create_run('run1', self.repo)
@@ -540,124 +539,6 @@ class TestPipelineWorktrees(unittest.TestCase):
         for bad in ('/etc/passwd', '../escape.md', 'docs/../../x', ''):
             with self.assertRaises(click.ClickException):
                 self.mgr.write_tracked_file(wt, bad, 'x')
-
-    def test_create_issue_argv_and_label_fallback(self) -> None:
-        # A label the repo does not have makes `gh` refuse the WHOLE
-        # call, which would lose the finding. Retry once without it.
-        calls: list[list[str]] = []
-
-        def run_publish(cmd):
-            calls.append(cmd)
-            if '--label' in cmd:
-                raise click.ClickException('could not add label: finding')
-            return 'https://github.com/org/proj/issues/7\n'
-
-        self.mgr.run_publish = run_publish
-        url = self.mgr.create_issue(
-            'https://github.com/org/proj', title='t', body='b',
-            labels=('finding',),
-        )
-        self.assertEqual(url, 'https://github.com/org/proj/issues/7')
-        self.assertEqual(len(calls), 2, 'it did not retry without label')
-        self.assertIn('--label', calls[0])
-        self.assertNotIn('--label', calls[1])
-        self.assertEqual(calls[1][:5],
-                         ['gh', 'issue', 'create', '-R', 'org/proj'])
-
-    def test_create_issue_applies_every_label(self) -> None:
-        calls: list[list[str]] = []
-        self.mgr.run_publish = lambda cmd: (calls.append(cmd), 'u')[1]
-        self.mgr.create_issue(
-            'https://github.com/org/proj', title='t', body='b',
-            labels=('finding', 'security-high'),
-        )
-        argv = calls[0]
-        given = [argv[i + 1] for i, a in enumerate(argv) if a == '--label']
-        self.assertEqual(given, ['finding', 'security-high'])
-
-    def test_create_issue_without_labels_does_not_retry(self) -> None:
-        calls: list[list[str]] = []
-
-        def boom(cmd):
-            calls.append(cmd)
-            raise click.ClickException('offline')
-
-        self.mgr.run_publish = boom
-        self.assertIsNone(self.mgr.create_issue(
-            'https://github.com/org/proj', title='t', body='b'
-        ))
-        self.assertEqual(len(calls), 1)
-
-    def _labels(self, existing: str, fail_create: bool = False):
-        calls: list[list[str]] = []
-
-        def run_publish(cmd):
-            calls.append(cmd)
-            if cmd[:3] == ['gh', 'label', 'list']:
-                return existing
-            if fail_create:
-                raise click.ClickException('HTTP 403')
-            return ''
-
-        self.mgr.run_publish = run_publish
-        ok = self.mgr.ensure_labels('https://github.com/org/proj', (
-            ('security-high', 'd93f0b', 'High severity'),
-            ('security-low', 'c5def5', 'Low severity'),
-        ))
-        return ok, calls
-
-    def test_ensure_labels_creates_only_the_missing_ones(self) -> None:
-        ok, calls = self._labels(
-            '[{"name": "finding"}, {"name": "Security-High"}]'
-        )
-        self.assertTrue(ok)
-        listing, *creates = calls
-        self.assertEqual(
-            listing[:5], ['gh', 'label', 'list', '-R', 'org/proj']
-        )
-        self.assertIn('--json', listing)
-        self.assertEqual(len(creates), 1)
-        self.assertEqual(
-            creates[0][:6],
-            ['gh', 'label', 'create', 'security-low', '-R', 'org/proj'],
-        )
-        self.assertIn('c5def5', creates[0])
-        self.assertNotIn('--force', creates[0])
-
-    def test_ensure_labels_reports_a_failed_create(self) -> None:
-        ok, _calls = self._labels('[]', fail_create=True)
-        self.assertFalse(ok)
-
-    def test_ensure_labels_creates_nothing_when_it_cannot_list(self) -> None:
-        for listing in ('not json', '{"name": "x"}', '[{"nom": "x"}]'):
-            with self.subTest(listing=listing):
-                ok, calls = self._labels(listing)
-                self.assertFalse(ok)
-                self.assertEqual(len(calls), 1)
-
-    def test_issue_listing_includes_closed_and_reports_failure(
-        self,
-    ) -> None:
-        # state=all matters: re-filing something a human already closed
-        # is the one behaviour that would make the tracker worthless.
-        seen: list[list[str]] = []
-        listing = '[{"url": "u", "title": "t", "body": "b"}]'
-        self.mgr.run_publish = lambda cmd: (seen.append(cmd), listing)[1]
-        self.assertEqual(
-            self.mgr.list_issues('https://github.com/org/proj'),
-            [TrackedIssue(url='u', title='t', body='b')],
-        )
-        self.assertIn('--state', seen[0])
-        self.assertIn('all', seen[0])
-
-        def boom(cmd):
-            raise click.ClickException('offline')
-
-        self.mgr.run_publish = boom
-        # None, not '' — unreadable must not read as "no issues".
-        self.assertIsNone(
-            self.mgr.list_issues('https://github.com/org/proj')
-        )
 
     def test_read_tracked_file_round_trips(self) -> None:
         # The findings ledger is append-only and human-edited, so the

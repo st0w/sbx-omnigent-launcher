@@ -26,7 +26,7 @@ from sbx_omnigent.mirrors import repo_identity
 from sbx_omnigent.runner.pipeline_source import RECORD, PipelineSource
 from sbx_omnigent.runner.repo_pipeline import RepoPipeline, read_pipeline
 from sbx_omnigent.runner.run_folder import RUNS_DIR
-from sbx_omnigent.worktrees import _validate_name
+from sbx_omnigent.safe_names import validate_name
 
 #: Reads the pipeline: :func:`read_pipeline`'s shape.
 Read = Callable[..., RepoPipeline]
@@ -86,7 +86,7 @@ def find_resumed(
     :raises click.ClickException: For an invalid run id, a record that
         cannot be read, no such run, or more than one.
     """
-    run = _validate_name(run_id, 'run id')
+    run = validate_name(run_id, 'run id')
     runs = os.path.join(base, RUNS_DIR)
     found = [
         (name, source)
