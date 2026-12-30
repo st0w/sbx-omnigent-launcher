@@ -23,7 +23,16 @@ Wants=network-online.target
 After=network-online.target omnigent-server.service omni-sbx-service.socket
 
 [Service]
-Type=exec
+# The start waits until the runner says it has started, which it does
+# once it has signed in, read its pipeline and passed its disk and
+# credential checks. So a refusal, an expired Codex login say, fails
+# the agent's `systemctl start` too, rather than a run it was told had
+# started. Only the runner itself may say so. The egress check and the
+# image build, which can take minutes, come after. A runner that has
+# not said so in 15 minutes is stopped, and the start fails.
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=15min
 User=run-PROJECT
 Group=run-PROJECT
 WorkingDirectory=~

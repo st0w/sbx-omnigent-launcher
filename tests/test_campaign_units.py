@@ -221,6 +221,21 @@ class TestTheTemplatesAgree(unittest.TestCase):
             f'{_setup_constant("ENV_DIR")}/PROJECT.env',
         )
 
+    def test_the_start_waits_for_the_runners_checks(self) -> None:
+        # The runner says it has started only once its credentials
+        # pass (sbx_omnigent/runner/systemd_ready.py), so an agent's
+        # start fails on a dead one instead of returning 0.
+        self.assertEqual(_service_settings(_UNIT)['Type'], 'notify')
+
+    def test_only_the_runner_may_say_it_has_started(self) -> None:
+        self.assertEqual(_service_settings(_UNIT)['NotifyAccess'], 'main')
+
+    def test_the_wait_for_the_checks_is_bounded(self) -> None:
+        self.assertNotIn(
+            _service_settings(_UNIT).get('TimeoutStartSec', 'infinity'),
+            ('infinity', '0'),
+        )
+
     def test_a_run_that_ends_is_not_started_again(self) -> None:
         self.assertEqual(_service_settings(_UNIT)['Restart'], 'no')
 

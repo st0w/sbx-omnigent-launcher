@@ -62,6 +62,7 @@ from sbx_omnigent.runner.server_client import (
     share_target,
 )
 from sbx_omnigent.runner.status import RunStatus, status_path
+from sbx_omnigent.runner.systemd_ready import notify_ready
 from sbx_omnigent.sbx_access.access import SbxAccess, sbx_access
 from sbx_omnigent.sbx_access.host_facts import HostFacts
 from sbx_omnigent.swarm_session import SwarmSessionClient
@@ -409,6 +410,15 @@ def main(
         config, access.host() if sbx_service else None,
         skip_login=skip_codex_check,
     )
+    # An agy pipeline needs a live harvester or every agy turn dies
+    # unauthenticated. Through the sbx service, the service's user
+    # runs it, and it is checked here, with the other credentials.
+    if sbx_service and not skip_agy_check:
+        require_served_agy(config, access.host())
+    # A unit an agent starts waits for this (Type=notify), so a refusal
+    # above fails the agent's `systemctl start` rather than a run it
+    # was told had started. What follows can take minutes.
+    notify_ready()
     # Last, because it boots a VM: a host the setup or gate needs is
     # found missing here, not after every review has passed.
     preflight_egress(
@@ -418,17 +428,10 @@ def main(
     # harvester and the run, so a failed build costs no turn.
     pipeline_image = ensure_pipeline_image(config, access, vm_budget)
     harvester: subprocess.Popen[bytes] | None = None
-    if not skip_agy_check:
-        # An agy pipeline needs a live harvester or every agy turn dies
-        # unauthenticated. Start one (and stop it at the end) rather
-        # than making the human remember a second background command.
-        # Through the sbx service, the service's user runs it.
-        if sbx_service:
-            require_served_agy(config, access.host())
-        else:
-            harvester = ensure_agy_harvester(
-                config, auto=not no_auto_harvest
-            )
+    if not skip_agy_check and not sbx_service:
+        # Start one (and stop it at the end) rather than making the
+        # human remember a second background command.
+        harvester = ensure_agy_harvester(config, auto=not no_auto_harvest)
     try:
         _drive(
             config,

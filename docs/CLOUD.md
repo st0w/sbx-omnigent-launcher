@@ -572,6 +572,17 @@ anything holding it could approve the plan. A GitHub App's installation
 token never does (see "Publishing as a GitHub App" in
 [PIPELINES.md](PIPELINES.md#publishing-as-a-github-app)).
 
+The start waits for the runner's checks. The unit is `Type=notify`, so
+`systemctl start` returns only once the runner has signed in, read its
+pipeline and passed its disk, Codex and agy checks. A refusal there, an
+expired Codex login or an agy harvester that needs a new login say,
+fails the agent's start. Before this, the start returned 0 and the run
+ended seconds later, and the agent, which cannot read the journal, found
+out only when no planner came. The egress check and the image build come
+after the start returns, since they can take minutes, so a failure there
+ends a run the agent was told had started. A runner that has not passed
+its checks in 15 minutes is stopped, and the start fails.
+
 **Once per project**, as root, after the runner and the agent's account
 are set up:
 
@@ -622,9 +633,11 @@ are set up:
 **Checks**, with a run id no run has used:
 
 - As the agent, `systemctl start omni-example-campaign@<run-id>.service`
-  starts the run, and `journalctl -u omni-example-campaign@<run-id>`
-  shows the runner reading the pipeline from GitHub and waiting for
-  your review of the plan.
+  returns once the runner's checks pass, `systemctl show -p Type -p
+  ActiveState omni-example-campaign@<run-id>` says `notify` and
+  `active`, and `journalctl -u omni-example-campaign@<run-id>` shows the
+  runner reading the pipeline from GitHub and waiting for your review
+  of the plan.
 - As the agent, `systemctl stop` of that run, `systemctl start` of
   another project's run or of any other unit, and `systemctl
   set-environment` are refused.
