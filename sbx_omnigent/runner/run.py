@@ -32,24 +32,22 @@ Node kinds (derived from a stage):
 
 from __future__ import annotations
 
-import functools
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 
-import click
-
-from sbx_omnigent import disk_metrics, run_image
+from sbx_omnigent import run_image
 from sbx_omnigent.pipeline.image_spec import image_tag
 from sbx_omnigent.pipeline.model import (
     PipelineConfig,
     PipelineStage,
     _iter_stages,
 )
-from sbx_omnigent.runner import state
 from sbx_omnigent.runner.briefing import Briefing
 from sbx_omnigent.runner.campaign import Campaign, CampaignHooks
 from sbx_omnigent.runner.captures import TurnCapture
+from sbx_omnigent.runner.checkpoint import RunCheckpoint
 from sbx_omnigent.runner.context import RunContext
+from sbx_omnigent.runner.disk_samples import DiskSamples
 from sbx_omnigent.runner.disputes import Disputes
 from sbx_omnigent.runner.errors import (
     PipelineRunError,
@@ -69,15 +67,8 @@ from sbx_omnigent.runner.limits import (
     _DEFAULT_TURN_TIMEOUT_S,
 )
 from sbx_omnigent.runner.parallel import ParallelNodes
-from sbx_omnigent.runner.parsing.verdicts import (
-    check_finished,
-)
 from sbx_omnigent.runner.pipeline_source import PipelineSource
 from sbx_omnigent.runner.plan_approval.approval import PlanApproval
-from sbx_omnigent.runner.plan_approval.resumed import (
-    confirm_resumed,
-    resumed_plans,
-)
 from sbx_omnigent.runner.plan_approval.source import (
     ApprovalSource,
     FinalGate,
@@ -85,9 +76,9 @@ from sbx_omnigent.runner.plan_approval.source import (
     SessionApproval,
 )
 from sbx_omnigent.runner.progress import RunProgress
-from sbx_omnigent.runner.prompts.checks import _CHECK_COMPLETE
 from sbx_omnigent.runner.provision import Provisioner
 from sbx_omnigent.runner.publish import Publisher
+from sbx_omnigent.runner.publish_target import PublishTarget
 from sbx_omnigent.runner.reader_turns import ReaderTurns
 from sbx_omnigent.runner.records.results import (
     NodeResult,
@@ -102,10 +93,10 @@ from sbx_omnigent.runner.session_disposal import SessionDisposal
 from sbx_omnigent.runner.session_driver import SessionDriver
 from sbx_omnigent.runner.session_registry import SessionRegistry
 from sbx_omnigent.runner.session_release import SessionRelease
+from sbx_omnigent.runner.stage_dispatch import StageDispatch
 from sbx_omnigent.runner.stage_kinds import (
     checks_a_planner,
     is_planner,
-    stage_kind,
 )
 from sbx_omnigent.runner.stages.check import CheckStage
 from sbx_omnigent.runner.stages.judge import JudgeStage
@@ -152,7 +143,8 @@ class PipelineRunner:
         automated runs (and unit tests).
     :param resume: Continue a previous run of this id: reuse its hub,
         skip the stages it already finished, and re-cut only what is
-        left. See :meth:`_load_state`.
+        left. See
+        :meth:`~sbx_omnigent.runner.checkpoint.RunCheckpoint.restore`.
     :param swap_age_s: Returns the agy swap secret's age in seconds (or
         ``None`` when unknown), checked before every agy turn. Defaults
         to the harvest's age as *access* reads it; injected in tests.
@@ -258,6 +250,9 @@ class PipelineRunner:
             vm_reads=(
                 access.vm_reads() if access is not None else LocalReads()
             ),
+        )
+        self._disk = DiskSamples(
+            self._ctx, host=self._host, progress=self._progress
         )
         self._book = ReviewBook(
             self._ctx, progress=self._progress, save_state=self._save_state
@@ -367,13 +362,11 @@ class PipelineRunner:
                 status=self._status,
             ),
             parallel=self._parallel,
-            # Read at call time: a resume replaces the set.
-            complete=lambda ids: self._completed.update(ids),
+            complete=self._completed.update,
             save_state=self._save_state,
             reviews=lambda: self._book.reviews,
             final_gate=final_gate,
         )
-        self._final_gate = final_gate
         self._reader_turns = ReaderTurns(
             self._ctx,
             progress=self._progress,
@@ -438,27 +431,22 @@ class PipelineRunner:
             chunk_picks=self._book.module_picks,
             save_state=self._save_state,
         )
-        self._publisher.preflight()
-        self._campaign = Campaign(
+        self._checkpoint = RunCheckpoint(
             self._ctx,
+            completed=self._completed,
             progress=self._progress,
+            registry=self._registry,
+            ledger=self._ledger,
+            triage=self._triage,
+            harness=self._harness,
+            book=self._book,
+            release=self._release,
+            plan=self._plan,
             publisher=self._publisher,
-            filing=self._filing,
-            keep=keep,
-            hooks=CampaignHooks(
-                run_stage=self._exec_top_level,
-                gate=self._verify_winner,
-                save_state=self._save_state,
-                dispose_prewarmed=self._release.dispose_prewarmed,
-                session_count=lambda: len(self._registry.sessions),
-                dispose_sessions_since=(
-                    lambda mark: self._disposal.dispose(
-                        self._registry.sessions[mark:]
-                    )
-                ),
-                sample_disk=self._sample_disk,
-            ),
+            disposal=self._disposal,
+            final_gate=final_gate,
         )
+        self._publisher.preflight()
         self._review = ReviewStage(
             self._ctx,
             book=self._book,
@@ -480,12 +468,60 @@ class PipelineRunner:
             redrive_writer=self._redrive_writer,
             run_review=self._review.run,
         )
+        self._stages = StageDispatch(
+            self._ctx,
+            completed=self._completed,
+            runs={
+                'writer': self._writer.run,
+                'judge': self._judge.run,
+                'verify': self._verify.run,
+                'check': self._checks.run,
+                'scan': self._scan.run,
+                'review': self._review.run,
+                'reader': self._reader.run,
+            },
+            status=self._status,
+            progress=self._progress,
+            briefing=self._briefing,
+            forfeits=self._forfeits,
+            parallel=self._parallel,
+            book=self._book,
+            release=self._release,
+            sample_disk=self._disk.sample,
+            save_state=self._save_state,
+        )
         self._gate = VerifyGate(
             self._ctx,
             egress=gate_egress,
             redrive_writer=self._redrive_writer,
-            rerun_stage=self._rerun_stage,
+            rerun_stage=self._stages.rerun_stage,
             access=access,
+        )
+        self._target = PublishTarget(
+            self._ctx,
+            progress=self._progress,
+            gate=self._gate,
+            publisher=self._publisher,
+        )
+        self._campaign = Campaign(
+            self._ctx,
+            progress=self._progress,
+            publisher=self._publisher,
+            filing=self._filing,
+            keep=keep,
+            hooks=CampaignHooks(
+                run_stage=self._stages.exec_top_level,
+                gate=self._target.verify_winner,
+                save_state=self._save_state,
+                dispose_prewarmed=self._release.dispose_prewarmed,
+                session_count=lambda: len(self._registry.sessions),
+                dispose_sessions_since=(
+                    lambda mark: self._disposal.dispose(
+                        self._registry.sessions[mark:]
+                    )
+                ),
+                sample_disk=self._disk.sample,
+            ),
         )
 
 
@@ -510,7 +546,7 @@ class PipelineRunner:
         if self._resume:
             # A resume refused here leaves the last attempt's record.
             self._wt.create_run(self._run_id, self._config.repo, reuse=True)
-            self._load_state()
+            self._checkpoint.restore()
         # A new run is claimed before its clone, so a clone that fails
         # does not leave an earlier run's outcome standing. The command
         # has already refused a new run whose folder exists.
@@ -579,14 +615,14 @@ class PipelineRunner:
                 else:
                     # The planner runs ONCE (+ proposes the chunk list).
                     for stage in planner:
-                        self._exec_top_level(stage)
+                        self._stages.exec_top_level(stage)
                     if self._campaign.applies(build):
                         self._campaign.run(build, per_module=False)
                     else:
                         for stage in build:
-                            self._exec_top_level(stage)
-                        self._verify_publish_target(build)
-                        self._publish()
+                            self._stages.exec_top_level(stage)
+                        self._target.verify_publish_target(build)
+                        self._target.publish()
                 finished = True
             except _Blocked as exc:
                 blocked = exc.stage_id
@@ -604,331 +640,15 @@ class PipelineRunner:
             nodes=dict(self._nodes),
         )
 
-    def _load_state(self) -> None:
-        """
-        Restore a previous attempt's bookkeeping.
-
-        What is restored, and what is refused, is
-        :func:`sbx_omnigent.runner.state.decode`'s to decide. The active
-        module is not restored: the campaign loop sets it again as it
-        reaches each module.
-
-        :raises PipelineRunError: If there is no state to resume, it
-            was written by an incompatible version, or a finished plan's
-            approval on GitHub does not hold.
-        """
-        restored = state.decode(
-            self._wt.read_run_state(self._run_id), self._run_id
-        )
-        self._completed = restored.completed
-        self._progress.completed_chunks = restored.completed_chunks
-        self._publisher.chunk_publishes = restored.chunk_publishes
-        self._book.reviewed_ok = restored.reviewed_ok
-        self._registry.stale = restored.sessions
-        self._ledger.decisions = restored.decisions
-        self._ledger.referrals = restored.referrals
-        self._triage.dispositions = restored.dispositions
-        self._triage.blocking_claims = restored.blocking_claims
-        self._harness.recorded = restored.harness_versions
-        self._book.reviews = restored.reviews
-        self._release.reader_turns = restored.reader_turns
-        self._plan.history = restored.plan_history
-        self._plan.approvals = restored.plan_approvals
-        self._plan.settled = restored.plan_settled
-        self._book.picks = restored.picks
-        self._progress.plan_of_record = restored.plan_of_record
-        self._publisher.published = restored.published
-        self._progress.last_branch_node = restored.last_branch_node
-        self._progress.subtasks = restored.subtasks
-        self._nodes.update(restored.nodes)
-        done = len(self._completed)
-        published = len(self._progress.completed_chunks)
-        click.echo(
-            f'[resume] run {self._run_id}: {done} stage(s) already '
-            f'complete, {published} chunk(s) published'
-            + (
-                ' — plan of record restored'
-                if self._progress.plan_of_record
-                else ''
-            )
-        )
-        self._disposal.dispose_stale()
-        if self._final_gate is not None:
-            # A finished plan is built on as saved, not planned again,
-            # so its approval on GitHub is checked again first.
-            confirm_resumed(
-                self._final_gate,
-                resumed_plans(
-                    self._config,
-                    completed=self._completed,
-                    published=self._progress.completed_chunks,
-                ),
-                approvals=self._plan.approvals,
-                nodes=self._nodes,
-            )
-
-    def _state_payload(self) -> dict:
-        """
-        Snapshot everything a run cannot rebuild from git.
-
-        Sessions are recorded for ONE purpose: so a resume can dispose
-        the VMs the previous attempt left running. Under --keep they
-        accumulate for the whole run, which is exactly the leak a
-        resume needs to clear, and undisposed handles ride along with
-        them. See :mod:`sbx_omnigent.runner.state` for the rest.
-
-        :returns: A JSON-serializable snapshot of the run.
-        """
-        return state.encode(
-            state.RunState(
-                run_id=self._run_id,
-                pipeline=self._config.name,
-                plan_of_record=self._progress.plan_of_record,
-                subtasks=self._progress.subtasks,
-                active_subtask=(
-                    self._progress.module_id
-                ),
-                active_is_first=self._progress.active_is_first,
-                completed=self._completed,
-                sessions=list(self._registry.outstanding()),
-                decisions=self._ledger.decisions,
-                referrals=self._ledger.referrals,
-                dispositions=self._triage.dispositions,
-                blocking_claims=self._triage.blocking_claims,
-                harness_versions=self._harness.recorded,
-                completed_chunks=self._progress.completed_chunks,
-                chunk_publishes=self._publisher.chunk_publishes,
-                reviewed_ok=self._book.reviewed_ok,
-                reviews=self._book.reviews,
-                reader_turns=self._release.reader_turns,
-                plan_history=self._plan.history,
-                plan_approvals=self._plan.approvals,
-                plan_settled=self._plan.settled,
-                picks=self._book.picks,
-                last_branch_node=self._progress.last_branch_node,
-                published=self._publisher.published,
-                nodes=self._nodes,
-            )
-        )
-
     def _save_state(self) -> None:
         """
-        Persist the run snapshot; never fail the run over it.
+        Persist the run snapshot; see
+        :meth:`~sbx_omnigent.runner.checkpoint.RunCheckpoint.save`.
 
-        Called as the run advances rather than at the end, so a crash
-        leaves behind what has been achieved so far — most importantly
-        the plan a human already sat through and approved.
-
-        Locked: the payload walks the session list and the node map,
-        and nodes of one stage now run at the same time, so an append
-        from another node mid-walk would raise "changed size during
-        iteration" — a crash in the one routine whose whole job is to
-        make a crash survivable.
+        A method of the runner, not the checkpoint's, because the parts
+        that save state are built before the checkpoint that holds them.
         """
-        with self._lock:
-            self._wt.write_run_state(self._run_id, self._state_payload())
-
-    def _verify_winner(
-        self, winner: str, stages: Sequence[PipelineStage]
-    ) -> None:
-        """
-        Run the pre-publish gate on *winner* and keep its evidence.
-
-        See :class:`sbx_omnigent.runner.gate.VerifyGate`.
-
-        :param winner: The node whose branch is about to publish.
-        :param stages: The stages that ran, in order.
-        :raises PipelineRunError: If the gate does not pass.
-        """
-        outcome = self._gate.check(winner, stages)
-        if outcome is not None:
-            self._publisher.evidence[winner] = outcome
-
-    def _rerun_stage(self, stage: PipelineStage) -> None:
-        """
-        Run *stage* again, its earlier completion cleared.
-
-        :meth:`_exec_stage` skips anything already recorded done.
-
-        :param stage: The stage.
-        """
-        self._completed.discard(stage.id)
-        self._exec_stage(stage)
-
-    def _verify_publish_target(
-        self, stages: Sequence[PipelineStage]
-    ) -> None:
-        """
-        Run the gate on the branch a single-pass run will publish.
-
-        :param stages: The stages that ran, in order.
-        """
-        if self._config.verify is None:
-            return
-        node_id = self._resolve_publish_node()
-        node = self._nodes.get(node_id) if node_id else None
-        if node is None:
-            return
-        branch_node = node.selected if node.kind == 'judge' else node_id
-        if branch_node:
-            self._verify_winner(branch_node, stages)
-
-    def _sample_disk(self, event: str) -> None:
-        """
-        Record what this run is holding on disk right now.
-
-        Off unless :data:`sbx_omnigent.disk_metrics.ENABLE_ENV_VAR` is
-        set — measuring a 26 GB build tree means walking its inodes, and
-        a full cadre has five of them across ~8 boundaries.
-
-        Sampled at every stage boundary rather than once at the end,
-        because the preflight predicts a concurrent PEAK and only a time
-        series shows one. Records the sbx snapshot store alongside, so
-        the same run also answers whether ``per_vm_gb`` is right.
-
-        Never raises, never fails a run: instrumentation that can cost a
-        module is worse than no instrumentation.
-
-        :param event: What boundary this is, e.g. ``"chunk-peak"``.
-        """
-        if not disk_metrics.enabled():
-            return
-        try:
-            records = disk_metrics.sample(
-                run_id=self._run_id,
-                event=event,
-                run_dir=self._wt.run_dir(self._run_id),
-                chunk=self._progress.module_id,
-                kinds={
-                    node: result.kind
-                    for node, result in self._nodes.items()
-                },
-                store_layers=self._host.store_layers(),
-                free=self._host.free_bytes,
-            )
-            written = disk_metrics.append(
-                self._wt.metrics_path(self._run_id), records
-            )
-        except Exception:
-            # sample() never raises by contract. Guarded anyway:
-            # instrumentation must never be what fails a run.
-            return
-        if written:
-            click.echo(
-                f'[disk] {event}: recorded {len(records)} measurement(s) '
-                f'to {self._wt.metrics_path(self._run_id)}.'
-            )
-
-    def _exec_top_level(self, stage: PipelineStage) -> None:
-        """
-        Run a top-level stage; a blocked review may forfeit a candidate.
-
-        :param stage: A stage from the pipeline's top-level list.
-        :raises _Blocked: When the blocked review has no rival candidate
-            left to carry the run.
-        """
-        planning = is_planner(stage, self._config)
-        self._status.stage(
-            stage.id, module=self._progress.module_id, planning=planning
-        )
-        try:
-            self._exec_stage(stage)
-        except _Blocked as exc:
-            if stage.parallel or stage_kind(stage) != 'review':
-                raise
-            if not self._forfeits.forfeit_to_a_judge(stage, exc):
-                raise
-        if planning:
-            self._status.plan(self._briefing.approved_plan())
-
-    def _exec_stage(self, stage: PipelineStage) -> None:
-        if stage.parallel:
-            # partial binds each node NOW; a bare closure over the loop
-            # variable would hand every thread the last node.
-            try:
-                self._parallel(
-                    stage.id,
-                    [
-                        (sub.id, functools.partial(self._exec_stage, sub))
-                        for sub in stage.parallel
-                    ],
-                )
-            except _Blocked as exc:
-                # Only a review gate raises this, and only one
-                # candidate's review is in each sub-stage. `_parallel`
-                # re-raises the first failure, so recover every
-                # blocked sibling from the recorded verdicts rather
-                # than that one exception.
-                blocked = [exc] + [
-                    _Blocked(sub.id, self._book.rounds_spent(sub.id))
-                    for sub in stage.parallel
-                    if sub.id != exc.stage_id
-                    and (node := self._nodes.get(sub.id)) is not None
-                    and node.verdict == 'BLOCKING'
-                ]
-                if not self._forfeits.forfeit_blocked_reviews(stage, blocked):
-                    raise
-            return
-        if self._skip_as_completed(stage):
-            return
-        kind = stage_kind(stage)
-        # No cap on how many nodes run at once: the host's VM budget
-        # decides, since every VM waits for room on it (see
-        # :mod:`sbx_omnigent.runner.vm_room`). A per-run cap of four
-        # could not see the other runs on the host, so it bounded
-        # nothing a second run did.
-        run = {
-            'writer': self._writer.run,
-            'judge': self._judge.run,
-            'verify': self._verify.run,
-            'check': self._checks.run,
-            'scan': self._scan.run,
-            'review': self._review.run,
-        }.get(kind, self._reader.run)
-        run(stage)
-        with self._lock:
-            self._completed.add(stage.id)
-        # BEFORE the session release, so the sample sees the worktree
-        # while the node is still whole. Off unless asked.
-        self._sample_disk(f'stage-complete:{stage.id}')
-        self._release.after_stage(stage, kind)
-        # Checkpoint AS the run advances: a crash then costs only the
-        # node that failed, not the approved plan behind it.
-        self._save_state()
-
-    def _skip_as_completed(self, stage: PipelineStage) -> bool:
-        """
-        Whether a stage is skipped as already complete, saying why.
-
-        A plan check is completed inside the plan stage's approval
-        (#49), so reaching it afterwards is not a resume and says
-        nothing. A contract check recorded complete without a reply
-        that says it finished is NOT skipped: an older launcher recorded
-        a pass for a check whose turn ended while it waited on a
-        background test run, and that must not stand on resume.
-
-        :param stage: The stage about to run.
-        :returns: ``True`` to skip it.
-        """
-        if stage.id not in self._completed:
-            return False
-        target = self._stage_by_id.get(stage.checks) if stage.checks else None
-        if target is not None and is_planner(target, self._config):
-            return True
-        node = self._nodes.get(stage.id)
-        if target is not None and not check_finished(
-            node.output if node is not None else None
-        ):
-            self._completed.discard(stage.id)
-            self._nodes.pop(stage.id, None)
-            click.echo(
-                f'[resume] {stage.id}: recorded as complete, but its reply '
-                f'never ended with {_CHECK_COMPLETE}, so it never finished. '
-                f'Running it again.'
-            )
-            return False
-        click.echo(f'[resume] skipping {stage.id} (already complete)')
-        return True
+        self._checkpoint.save()
 
     # ── node executors ────────────────────────────────────────────
 
@@ -949,33 +669,4 @@ class PipelineRunner:
         """
         self._writer.redrive(
             stage_id, findings, message=message, instruction=instruction
-        )
-
-    # ── publish ───────────────────────────────────────────────────
-
-    def _resolve_publish_node(self) -> str | None:
-        want = self._config.publish.branch
-        if want is not None:
-            return want
-        return self._progress.last_branch_node
-
-    def _publish(self) -> str | None:
-        if self._config.publish.mode == 'none':
-            return None
-        node_id = self._resolve_publish_node()
-        if node_id is None:
-            return None
-        node = self._nodes.get(node_id)
-        if node is None:
-            raise PipelineRunError(
-                f'publish target {node_id!r} did not run'
-            )
-        # A judge publishes its selected candidate's branch.
-        branch_node = node.selected if node.kind == 'judge' else node_id
-        if branch_node is None:
-            return None
-        return self._publisher.publish_run(
-            branch_node,
-            plan=self._progress.plan_of_record,
-            module=self._progress.active_subtask,
         )

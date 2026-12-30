@@ -79,7 +79,7 @@ class TestTheRunsImageIsRecorded(_RunnerTest):
         ended = RunResult(run_id='r1', status='completed')
         with mock.patch.object(
             runner, '_drive_to_completion', return_value=ended
-        ), mock.patch.object(runner, '_load_state'):
+        ), mock.patch.object(runner._checkpoint, 'restore'):
             runner.run()
         return runner
 
@@ -189,7 +189,7 @@ class TestWhenTheRunIsClaimed(_RunnerTest):
         runner = self.runner(resume=True)
         ended = RunResult(run_id='r1', status='completed')
         with (
-            mock.patch.object(runner, '_load_state'),
+            mock.patch.object(runner._checkpoint, 'restore'),
             mock.patch.object(
                 runner, '_drive_to_completion', return_value=ended
             ),
@@ -207,8 +207,10 @@ class TestEachStage(_RunnerTest):
             seen.update(self.status.record)
             runner._progress.plan_of_record = 'THE PLAN'
 
-        with mock.patch.object(runner, '_exec_stage', side_effect=executed):
-            runner._exec_top_level(runner._stage_by_id[stage_id])
+        with mock.patch.object(
+            runner._stages, 'exec_stage', side_effect=executed
+        ):
+            runner._stages.exec_top_level(runner._stage_by_id[stage_id])
         return seen
 
     def test_a_planner_is_planning_while_it_runs(self) -> None:

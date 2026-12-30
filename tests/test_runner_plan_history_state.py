@@ -57,7 +57,7 @@ class TestThePlanHistoryIsKept(unittest.TestCase):
         runner = self.runner()
         runner._plan.history = dict(_HISTORY)
         self.assertEqual(
-            runner._state_payload()['plan_history']['plan'][1],
+            runner._checkpoint.payload()['plan_history']['plan'][1],
             {'number': 2, 'text': 'v2', 'source': 'edited'},
         )
 
@@ -65,9 +65,9 @@ class TestThePlanHistoryIsKept(unittest.TestCase):
         first = self.runner()
         first._plan.history = dict(_HISTORY)
         resumed = self.runner(resume=True)
-        self.wt.read_run_state.return_value = first._state_payload()
+        self.wt.read_run_state.return_value = first._checkpoint.payload()
         with mock.patch('click.echo'):
-            resumed._load_state()
+            resumed._checkpoint.restore()
         self.assertEqual(resumed._records._plan_history(), _HISTORY)
 
 

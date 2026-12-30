@@ -177,7 +177,7 @@ class TestTheRunsHost(unittest.TestCase):
         ), mock.patch.object(
             disk_metrics, 'sample', return_value=[]
         ) as sample:
-            runner._sample_disk('e')
+            runner._disk.sample('e')
         kwargs = sample.call_args.kwargs
         self.assertEqual(kwargs['store_layers'], (4, 8 * _GB))
         self.assertEqual(kwargs['free'](), 500 * _GB)
