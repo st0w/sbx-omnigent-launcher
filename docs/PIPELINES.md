@@ -2031,6 +2031,18 @@ candidate even is, and one spends half an hour on code the other never sees.
 Late work is settled and committed as `<node>: late write`; a clean worktree
 costs nothing, and a reconcile that fails never fails the review.
 
+**A write cut off half-way never reaches a branch.** Many tools save a file by
+writing `<name>.tmp.<pid>.<...>` and renaming it into place. Cut off between the
+two, by a VM stopped mid-write or a host power cycle, the temporary file stays
+behind, and a resume once committed it into a writer's branch while the change
+it carried never reached the file it was for. Every clone an agent writes in
+hides that shape (a digit after `.tmp.`, at any depth) in its local exclude
+list, which is never committed, so no commit takes it and it never looks like
+new work. Each commit of a node's work names what it held back, and the file
+that may lack the change: `[commit] <node>: left out <leftover>: a write that
+never finished; <file> may lack that change.` The leftover stays in the worktree,
+and a tracked file of that shape is committed as usual.
+
 **A finished VM is freed, not held to publish.** A reader, a judge, and any
 writer nothing can loop back to are done the moment their stage completes —
 every turn on one happens inside its own stage, and only two things re-drive a

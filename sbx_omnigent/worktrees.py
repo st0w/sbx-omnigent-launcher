@@ -37,6 +37,12 @@ from typing import TYPE_CHECKING
 import click
 
 from sbx_omnigent.base_sync import bring_base_workflows
+from sbx_omnigent.clone_excludes import (
+    exclude_leftovers,
+    leftover_line,
+    leftover_writes,
+    write_ignored,
+)
 from sbx_omnigent.github_commands import (
     github_slug,
     pr_create_command,
@@ -64,16 +70,6 @@ _TASK_BRANCH_PREFIX = 'task/'
 #: filesystem directory AND a branch component, so keep it conservative.
 _SAFE_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 
-
-#: The folder ``git update-index --test-untracked-cache`` leaves behind
-#: when its test fails, excluded in every clone an agent writes in.
-#: Omnigent's runner runs that test in the agent's repository, and on an
-#: sbx mount it fails: editing a file changes its folder's timestamp,
-#: which git's test does not allow. Git then leaves its scratch folder
-#: (``newfile``, ``new-dir/new``) at the top of the repository, where a
-#: ``git add -A`` committed it into a writer's branch and a tests-only
-#: stage was failed for it. Anchored to the top, where git makes it.
-GIT_PROBE_EXCLUDE = '/mtime-test-*/'
 
 #: A git object id, short or full, SHA-1 or SHA-256.
 _OBJECT_ID_RE = re.compile(r'[0-9a-f]{7,64}')
@@ -503,7 +499,7 @@ class WorktreeManager:
                 f'origin/{base}',
             ]
         )
-        self._exclude(worktree, GIT_PROBE_EXCLUDE)
+        exclude_leftovers(worktree)
         return worktree
 
     def commit_worktree(
@@ -1122,7 +1118,7 @@ class WorktreeManager:
         # its own real .git so git works inside the mounted VM.
         self._run(['git', 'clone', '--no-checkout', repo, path])
         self._run(['git', '-C', path, 'checkout', '-B', branch, start])
-        self._exclude(path, GIT_PROBE_EXCLUDE)
+        exclude_leftovers(path)
         # Register the branch on the hub so downstream inheritance,
         # judge comparison, and publish can see it before any commit.
         # A replaced node force-pushes: it is re-cutting a branch only
@@ -1135,56 +1131,16 @@ class WorktreeManager:
         self, worktree_path: str, name: str, content: str
     ) -> None:
         """
-        Write ``name`` into a node worktree and git-ignore it there.
+        Write ``name`` into a node worktree, hidden from git there.
 
-        Used to hand an agent a large turn as a file it reads instead
-        of an over-long paste (see ``SessionDriver.drive``). The
-        file is added to the clone's ``.git/info/exclude`` so it is
-        (a) never staged by :meth:`commit_node`'s ``git add -A`` and
-        (b) never shown by the settle-wait's ``git status --porcelain``
-        — an un-ignored helper file would falsely satisfy the settle
-        before the agent has written anything. The exclude entry is
-        written BEFORE the file, so it is ignored the instant it exists.
+        See :func:`sbx_omnigent.clone_excludes.write_ignored`.
 
-        :param worktree_path: The node's clone directory (the agent's
-            mounted working directory).
-        :param name: Filename to write at the worktree root; a bare
-            filename with no path separators.
+        :param worktree_path: The node's clone directory.
+        :param name: A bare filename.
         :param content: File contents.
         :raises click.ClickException: If *name* is not a bare filename.
         """
-        if '/' in name or name in ('', '.', '..'):
-            raise click.ClickException(
-                f'ignored-file name must be a bare filename: {name!r}'
-            )
-        self._exclude(worktree_path, name)
-        with open(
-            os.path.join(worktree_path, name), 'w', encoding='utf-8'
-        ) as fh:
-            fh.write(content)
-
-    @staticmethod
-    def _exclude(worktree_path: str, pattern: str) -> None:
-        """
-        Add *pattern* to a clone's ``.git/info/exclude``, once.
-
-        The local exclude list is never committed, so nothing it hides
-        reaches the repository's own ``.gitignore``.
-
-        :param worktree_path: The clone directory.
-        :param pattern: One gitignore pattern.
-        """
-        exclude = os.path.join(worktree_path, '.git', 'info', 'exclude')
-        os.makedirs(os.path.dirname(exclude), exist_ok=True)
-        existing = ''
-        if os.path.exists(exclude):
-            with open(exclude, encoding='utf-8') as fh:
-                existing = fh.read()
-        if pattern not in existing.split():
-            with open(exclude, 'a', encoding='utf-8') as fh:
-                if existing and not existing.endswith('\n'):
-                    fh.write('\n')
-                fh.write(f'{pattern}\n')
+        write_ignored(worktree_path, name, content)
 
     def read_run_artifact(self, run_id: str, relpath: str) -> str | None:
         """
@@ -1581,6 +1537,10 @@ class WorktreeManager:
                 f'no worktree for node {node_id!r}: {path}'
             )
         self._take_back(path)
+        # Before the status: a clone made before a pattern was added.
+        exclude_leftovers(path)
+        for rel in leftover_writes(self._run, path):
+            click.echo(leftover_line(node_id, rel))
         branch = self.node_branch(run_id, node_id)
         before = self.hub_branch_tip(run_id, node_id)
         status = self._run(['git', '-C', path, 'status', '--porcelain'])
