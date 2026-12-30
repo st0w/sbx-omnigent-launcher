@@ -72,12 +72,12 @@ class _StateCase(unittest.TestCase):
         first._completed.add('plan')
         first._nodes['plan'] = NodeResult('plan', 'reader', output='PLAN')
         first._progress.plan_of_record = 'PLAN'
-        return first._state_payload()
+        return first._checkpoint.payload()
 
     def resume(self, payload: dict, gate: mock.Mock | None) -> PipelineRunner:
         resumed = self.runner(resume=True, gate=gate)
         self.wt.read_run_state.return_value = payload
-        resumed._load_state()
+        resumed._checkpoint.restore()
         return resumed
 
 
@@ -107,27 +107,27 @@ class TestTheSettledVersionIsKept(_StateCase):
         first = self.runner()
         first._plan.settled = {'plan': _SETTLED}
         self.assertEqual(
-            first._state_payload()['plan_settled'],
+            first._checkpoint.payload()['plan_settled'],
             {'plan': _SETTLED.model_dump(mode='json')},
         )
 
     def test_a_resume_restores_it(self) -> None:
         first = self.runner()
         first._plan.settled = {'plan': _SETTLED}
-        resumed = self.resume(first._state_payload(), None)
+        resumed = self.resume(first._checkpoint.payload(), None)
         self.assertEqual(resumed._plan.settled, {'plan': _SETTLED})
 
     def test_a_malformed_entry_is_dropped(self) -> None:
         first = self.runner()
         first._plan.settled = {'plan': _SETTLED}
-        payload = first._state_payload()
+        payload = first._checkpoint.payload()
         payload['plan_settled']['m0-plan'] = {'number': 'two'}
         self.assertEqual(
             decode(payload, 'r1').plan_settled, {'plan': _SETTLED}
         )
 
     def test_state_from_before_it_restores_none(self) -> None:
-        payload = self.runner()._state_payload()
+        payload = self.runner()._checkpoint.payload()
         del payload['plan_settled']
         self.assertEqual(decode(payload, 'r1').plan_settled, {})
 
@@ -160,7 +160,7 @@ class TestAResumeChecksIt(_StateCase):
         self.resume(payload, None)
 
     def test_a_run_still_planning_checks_nothing(self) -> None:
-        payload = self.runner()._state_payload()
+        payload = self.runner()._checkpoint.payload()
         self.resume(payload, self.gate)
         self.gate.confirm.assert_not_called()
 

@@ -77,14 +77,15 @@ class _Drive(unittest.TestCase):
         self.campaign.applies.side_effect = (
             lambda build: modules >= 2 and bool(build)
         )
+        stages = mock.Mock(name='stages')
+        stages.exec_top_level.side_effect = (
+            lambda stage: self.top.append(stage.id)
+        )
         fakes = {
-            '_exec_top_level': mock.Mock(
-                side_effect=lambda stage: self.top.append(stage.id)
-            ),
+            '_stages': stages,
             '_campaign': self.campaign,
             '_disposal': mock.Mock(name='disposal'),
-            '_publish': mock.Mock(name='publish'),
-            '_verify_publish_target': mock.Mock(name='verify target'),
+            '_target': mock.Mock(name='publish target'),
         }
         for name, fake in fakes.items():
             patcher = mock.patch.object(runner, name, fake)

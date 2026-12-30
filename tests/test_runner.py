@@ -31,6 +31,7 @@ from sbx_omnigent import (
     agy,
     background,
     codex,
+    disk_metrics,
     egress,
     harness_versions,
     pane,
@@ -745,7 +746,7 @@ class TestAnUnverifiedReviewGoesBackToTheReviewers(_Base):
     )
 
     def _go(self, text, replies):
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result, sc, wt = self._run(text, replies)
         printed = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         return result, sc, wt, printed
@@ -1098,7 +1099,7 @@ class TestAReaderDisputeHaltsTheRun(_Base):
         self.assertEqual(result.status, 'completed')
 
     def test_a_near_miss_is_reported_not_halted_on(self) -> None:
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result, _sc, _wt = self._run(
                 _CONTRACT_CHECK,
                 {**_CONTRACT_CHECK_REPLIES, 'check': NEAR_MISS_REPLY},
@@ -1196,7 +1197,7 @@ class TestTheRunnerWaitsForBackgroundWork(_Base):
         ))
         sc.items_for_label['check'] = items
         sc.status_for_label['check'] = {'status': 'idle'}
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result, sc, wt = self._run(_CHECKS_TESTS, {}, sc=sc)
         printed = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         return result, sc, wt, printed
@@ -1218,7 +1219,7 @@ class TestTheRunnerWaitsForBackgroundWork(_Base):
     def test_a_finished_reply_does_not_wait_on_a_server(self) -> None:
         sc = FakeSC(dict(_CHECKS_TESTS_REPLIES))
         sc.items_for_label['check'] = [[], [_bg_launch(1)]]
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result, _sc, _wt = self._run(_CHECKS_TESTS, {}, sc=sc)
         printed = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         self.assertEqual(result.status, 'completed')
@@ -1231,7 +1232,7 @@ class TestTheRunnerWaitsForBackgroundWork(_Base):
         sc.raw_writer_replies = True
         sc.items_for_label['build'] = [[], started, woke, woke]
         sc.status_for_label['build'] = {'status': 'idle'}
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             result, sc, wt = self._run(_LINEAR, {}, sc=sc)
         self.assertEqual(result.status, 'completed')
         self.assertNotIn(W._WRITER_FINISH_ASK, _messages_for(sc, 'build'))
@@ -1456,7 +1457,7 @@ class TestAContractCheck(_Base):
             '- test_parse_empty already passes on the unmodified tree\n'
             '- requirement 4 has no test\n\nCHECK COMPLETE'
         )
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result, _sc, _wt = self._go(reply)
         self.assertEqual(result.status, 'completed')
         printed = ' '.join(str(c.args[0]) for c in echo.call_args_list)
@@ -1609,7 +1610,7 @@ class TestTwoContractChecks(_Base):
     def _halted(self, **replies: str):
         sc = FakeSC({**_TWO_CHECKS_REPLIES, **replies})
         wt = self._wt()
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             with self.assertRaises(R.PipelineRunError) as caught:
                 self._run(_TWO_CHECKS, {}, sc=sc, wt=wt)
         printed = ' '.join(str(c.args[0]) for c in echo.call_args_list)
@@ -1711,7 +1712,7 @@ class TestThePlanCheckInsideApproval(_Base):
             'tests': 't', 'build': 'b',
         })
         sc.approval_phrases = list(phrases)
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result, sc, wt = self._run(
                 _PLAN_CHECKED, {}, sc=sc, wt=wt,
                 interactive_plan=interactive,
@@ -2086,7 +2087,7 @@ class TestACheckMustSayItFinished(_Base):
             'CHECK COMPLETE\n\nafterword',
         ):
             with self.subTest(text=text):
-                self.assertTrue(R.check_finished(text))
+                self.assertTrue(V.check_finished(text))
 
     def test_the_words_mid_sentence_are_not(self) -> None:
         for text in (
@@ -2097,7 +2098,7 @@ class TestACheckMustSayItFinished(_Base):
             'CHECK COMPLETE soon',
         ):
             with self.subTest(text=text):
-                self.assertFalse(R.check_finished(text))
+                self.assertFalse(V.check_finished(text))
 
     # ── what the checker is told ──────────────────────────────────
 
@@ -2247,7 +2248,7 @@ class TestAResumeRerunsACheckThatNeverFinished(_Base):
             agent_ids={n: f'ag-{n}' for n in cfg.agents},
             swap_age_s=lambda: 0.0, resume=True,
         )
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             result = runner.run()
         printed = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         return result, sc, printed
@@ -4413,7 +4414,7 @@ class TestEachModulesPullRequestListsItsOwnFindings(_Base):
         )
         wt = FakeWT()
         wt.return_pr_urls = True
-        with mock.patch.object(R.click, 'echo'):
+        with mock.patch.object(click, 'echo'):
             self._run(text, {
                 'm0-plan': 'D0', 'm1-plan': 'D1',
                 'm0-review-sec':
@@ -4501,7 +4502,7 @@ class TestAChunkPullRequestLinksItsOwnChanges(_Base):
     def _race(self, wt=None, text=None):
         wt = wt if wt is not None else FakeWT()
         wt.return_pr_urls = True
-        with mock.patch.object(R.click, 'echo') as echo:
+        with mock.patch.object(click, 'echo') as echo:
             result, _sc, wt = self._run(
                 text or _pr_modules(),
                 {'m0-plan': 'D0', 'm1-plan': 'D1', 'm2-plan': 'D2'},
@@ -4770,7 +4771,7 @@ class TestATopLevelBlockedReviewForfeits(_Base):
 
     def _race(self, text, replies, **kw):
         sc = FakeSC(dict(replies))
-        with mock.patch.object(R.click, 'echo') as echo:
+        with mock.patch.object(click, 'echo') as echo:
             result, _sc, wt = self._run(
                 text, dict(replies), sc=sc, max_review_rounds=1, **kw
             )
@@ -5012,7 +5013,7 @@ class TestEnvironmentLimitsAreSurfacedOncePerStage(_Base):
 
     def _run_env(self, replies, source=_COMPETE_REVIEWED, wt=None):
         wt = wt if wt is not None else FakeWT()
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             self._run(source, dict(replies), wt=wt)
         said = [
             str(c.args[0]) for c in echo.call_args_list if c.args
@@ -5484,7 +5485,7 @@ class TestFindingsAreFiledAsIssues(_Base):
         # basis is exactly how a tracker fills with duplicates.
         wt = FakeWT()
         wt.issue_bodies = None
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             self._run_gh(wt=wt)
         self.assertEqual(wt.issues, [])
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list)
@@ -5790,7 +5791,7 @@ class TestAReviewerThatLostItsRunner(_Base):
 
     def test_the_retry_is_announced_with_why_nothing_is_lost(self) -> None:
         sc = self._sc_failing_first()
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             self._run(_LINEAR, {}, sc=sc)
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         self.assertIn('attempt 1 died', said)
@@ -6102,7 +6103,7 @@ class TestABlockingReportIsKeptOnTheRecord(_Base):
         # no report is the one a writer cannot act on, and it was
         # recorded as silently as a good one.
         runner = self._runner()
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             runner._book.record_review(
                 'review', 'bugs', 1, 'BLOCKING', 'sess-1',
                 'VERDICT: BLOCKING',
@@ -6551,7 +6552,7 @@ class TestTheReviewedClaimSurvivesAResume(_Base):
 
     def test_a_resume_restores_it(self) -> None:
         runner, _sc, _wt = self._resumed(self._finished_state())
-        runner._load_state()
+        runner._checkpoint.restore()
         self.assertEqual(runner._book.reviewed_ok, {'impl-a', 'impl-b'})
         self.assertTrue(runner._judge._all_reviewed(['impl-a', 'impl-b']))
 
@@ -6577,7 +6578,7 @@ class TestTheReviewedClaimSurvivesAResume(_Base):
         state = self._finished_state()
         del state['reviewed_ok']
         runner, _sc, _wt = self._resumed(state)
-        runner._load_state()
+        runner._checkpoint.restore()
         self.assertEqual(runner._book.reviewed_ok, set())
         self.assertFalse(runner._judge._all_reviewed(['impl-a', 'impl-b']))
 
@@ -7022,7 +7023,7 @@ class TestTheReviewBudgetBoundsTheBranch(_Base):
         runner = self._runner(cap=3)
         self._review_until_blocked(runner)
         self.assertNotIn(
-            'review_rounds', ' '.join(runner._state_payload())
+            'review_rounds', ' '.join(runner._checkpoint.payload())
         )
 
 
@@ -7658,7 +7659,7 @@ class TestAWriterMustSayItFinished(_Base):
         sc = FakeSC({'plan': 'PLAN', 'build': build, 'review-sec': review})
         sc.raw_writer_replies = True
         wt = FakeWT()
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             try:
                 result = self._run(_LINEAR, {}, sc=sc, wt=wt)[0]
             except R.PipelineRunError as exc:
@@ -7721,7 +7722,7 @@ class TestAWriterMustSayItFinished(_Base):
             agent_ids={n: f'ag-{n}' for n in cfg.agents},
             swap_age_s=lambda: 0.0,
         )
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             with self.assertRaises(R.PipelineRunError):
                 runner.run()
         self.assertNotIn('build', runner._completed)
@@ -7808,7 +7809,7 @@ class TestCtrlCStopsTheRunNow(_Base):
         sc.turn_outcomes['review-sec'] = ['lost']
         runner = self._runner(sc)
         holder['runner'] = runner
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             with self.assertRaises(KeyboardInterrupt):
                 runner.run()
         reviews = [
@@ -7962,7 +7963,7 @@ class _ScanBase(_Base):
 
         with mock.patch.object(
             security_scan, 'collect_report', side_effect=read
-        ) as reader, mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        ) as reader, mock.patch('click.echo') as echo:
             try:
                 result = self._run(_SCANNED_PIPELINE, {}, sc=sc, wt=wt)[0]
             except R.PipelineRunError as exc:
@@ -8078,7 +8079,7 @@ class TestASecurityScanStage(_ScanBase):
         with mock.patch.object(
             security_scan, 'collect_report',
             return_value=_scan_report('', '20261114-120001'),
-        ), mock.patch('sbx_omnigent.runner.run.click.echo'):
+        ), mock.patch('click.echo'):
             self._run(text, {}, sc=sc)
         self.assertIn('at high effort', sc.message_for_label('scan'))
 
@@ -8152,7 +8153,7 @@ class TestTheScanReportsAreKept(_ScanBase):
         with mock.patch.object(
             security_scan, 'collect_report',
             side_effect=security_scan.ScanReportError('x is a symlink'),
-        ), mock.patch('sbx_omnigent.runner.run.click.echo'):
+        ), mock.patch('click.echo'):
             with self.assertRaises(R.PipelineRunError) as caught:
                 self._run(_SCANNED_PIPELINE, {}, sc=sc)
         self.assertIn('x is a symlink', str(caught.exception))
@@ -8209,7 +8210,7 @@ class TestScanFindingsAreLabelled(_Base):
         )
 
     def _publish(self, runner):
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             runner._filing.publish('build', 'docs/plans/demo-reviews.md')
 
     def _labels_of(self, wt, needle):
@@ -8302,7 +8303,7 @@ class TestScanFindingsAreLabelled(_Base):
     def test_a_local_ledger_leaves_out_earlier_rounds(self) -> None:
         wt = FakeWT()
         runner = self._runner(wt, text=_SCANNED_PIPELINE)
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             runner._filing.publish('build', 'docs/plans/demo-reviews.md')
         ledger = '\n'.join(text for _t, _rel, text in wt.tracked_files)
         self.assertIn('Medium problem', ledger)
@@ -8340,7 +8341,7 @@ class TestTheSecuritySummary(_Base):
             runner._stage_by_id['scan'], round_no, report
         )
         findings = security_scan.parse_report(jsonl)
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             runner._scan._record(
                 runner._stage_by_id['scan'], round_no, findings,
                 'a' * 40, saved,
@@ -8348,7 +8349,7 @@ class TestTheSecuritySummary(_Base):
         return runner._book.reviews.pop()
 
     def _summary(self, runner, wt):
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             runner._filing.publish('build', 'docs/plans/demo-reviews.md')
             path = runner._security.commit_summary(
                 'build', 'docs/plans/demo.md', module=None
@@ -8467,7 +8468,7 @@ class TestTheSecuritySummary(_Base):
             return_value=_scan_report(
                 _scan_jsonl('MEDIUM'), '20261114-120001'
             ),
-        ), mock.patch('sbx_omnigent.runner.run.click.echo'):
+        ), mock.patch('click.echo'):
             result, _sc, wt = self._run(
                 text, {}, sc=sc, interactive_plan=False
             )
@@ -8859,7 +8860,7 @@ class TestAPlanCheckReadsItsPlansTree(_Base):
             agent_ids={n: f'ag-{n}' for n in cfg.agents},
             swap_age_s=lambda: 0.0, resume=True,
         )
-        with mock.patch('sbx_omnigent.runner.run.click.echo'):
+        with mock.patch('click.echo'):
             runner.run()
         self.assertIn('D1', sc.message_for_label('m1-plan-check'))
         self.assertEqual(
@@ -9833,7 +9834,7 @@ class TestBlockedOnAModalPrompt(_Base):
         with mock.patch.object(
             pane, 'capture_pane', return_value=pane_text
         ):
-            with mock.patch.object(R.click, 'echo') as echo:
+            with mock.patch.object(click, 'echo') as echo:
                 with self.assertRaises(R.PipelineRunError):
                     self._run(_LINEAR, dict(_LINEAR_REPLIES), sc=sc)
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list if c.args)
@@ -9866,7 +9867,7 @@ class TestLaunchIsVerified(_Base):
         with mock.patch.object(
             pane, 'capture_pane', return_value=pane_text
         ):
-            with mock.patch.object(R.click, 'echo') as echo:
+            with mock.patch.object(click, 'echo') as echo:
                 result, _sc, wt = self._run(
                     _LINEAR, dict(_LINEAR_REPLIES), sc=sc
                 )
@@ -9933,7 +9934,7 @@ class TestHarnessVersionsAreRecorded(_Base):
         with mock.patch.object(
             pane, 'capture_pane', return_value=pane_text
         ):
-            with mock.patch.object(R.click, 'echo') as echo:
+            with mock.patch.object(click, 'echo') as echo:
                 try:
                     result, _sc, wt = self._run(
                         _LINEAR, dict(_LINEAR_REPLIES), sc=sc
@@ -10112,17 +10113,16 @@ class TestDiskMetricsAreOptIn(_Base):
         """Switch the recorder on; yields its (sample, append) mocks."""
         records = [{'x': 1}]
         with (
-            mock.patch.object(R.disk_metrics, 'enabled', return_value=True),
+            mock.patch.object(disk_metrics, 'enabled', return_value=True),
             mock.patch(
                 'sbx_omnigent.orphans.layer_bytes', return_value=layers
             ),
             mock.patch.object(
-                R.disk_metrics, 'sample',
+                disk_metrics, 'sample',
                 return_value=records, side_effect=sample_raises,
             ) as sample,
-            mock.patch.object(
-                R.disk_metrics, 'append', return_value=True
-            ) as append,
+            mock.patch.object(disk_metrics, 'append', return_value=True)
+            as append,
         ):
             yield sample, append
 
@@ -10131,7 +10131,7 @@ class TestDiskMetricsAreOptIn(_Base):
         return [c.kwargs['event'] for c in sample.call_args_list]
 
     def test_a_normal_run_records_nothing(self) -> None:
-        with mock.patch.object(R.disk_metrics, 'append') as append:
+        with mock.patch.object(disk_metrics, 'append') as append:
             self._run(_LINEAR, dict(_LINEAR_REPLIES))
         append.assert_not_called()
 
@@ -10664,7 +10664,7 @@ class TestAResumeDisposesEachVmOnce(_Base):
             swap_age_s=lambda: 0.0,
         )
         with contextlib.redirect_stdout(io.StringIO()):
-            runner._load_state()
+            runner._checkpoint.restore()
         self.assertEqual(sc.disposed, ['s1', 's2'])
 
 
@@ -10788,7 +10788,7 @@ class TestDiskPreflight(_Base):
 
     def test_a_parallel_group_of_gates_is_still_sequential(self) -> None:
         # `parallel:` means isolated BRANCHES, not concurrent
-        # execution — _exec_stage walks a group one child at a time —
+        # execution — exec_stage walks a group one child at a time —
         # so grouping gates does not raise the peak.
         cfg = self._cfg(
             'name: pg\nrepo: ./p\npublish: none\ntask: |\n  go\n'
@@ -11141,7 +11141,7 @@ class TestResume(_Base):
         # It must not fail, but it must not be silent either: this is
         # the record that cannot be reconstructed afterwards.
         state = self._finished_state(['plan'])
-        with mock.patch.object(R.click, 'echo') as echo:
+        with mock.patch.object(click, 'echo') as echo:
             _r, _sc, wt = self._resume(state)
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list if c.args)
         self.assertIn('no session record', said)
@@ -12036,7 +12036,7 @@ class TestAGateFixIsCheckedAgainInOrder(_Base):
             security_scan, 'collect_report', side_effect=scan
         ), mock.patch.object(
             verify, 'run_verification', side_effect=gate
-        ) as gate_calls, mock.patch('sbx_omnigent.runner.run.click.echo'):
+        ) as gate_calls, mock.patch('click.echo'):
             result = self._run(text, {}, sc=sc, wt=wt)[0]
         return result, sc, wt, gate_calls
 
@@ -12595,7 +12595,7 @@ class TestTeardownPreservesAFailedRun(_Base):
         self.assertIn('r1', wt.disposed)
 
     def test_the_kept_path_and_resume_command_are_reported(self) -> None:
-        with mock.patch.object(R.click, 'echo') as echo:
+        with mock.patch.object(click, 'echo') as echo:
             self._failing()
         said = ' '.join(
             str(c.args[0]) for c in echo.call_args_list if c.args
@@ -12713,7 +12713,7 @@ class TestALostWriterTurnIsRetried(_Base):
         self.assertEqual(result.status, 'completed')
 
     def test_the_retry_is_announced(self) -> None:
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             self._run(_TDD, {}, sc=self._sc('lost'))
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         self.assertIn('[retry] build', said)
@@ -12952,7 +12952,7 @@ class TestCrossModuleContext(_Base):
     def test_decisions_survive_a_crash(self) -> None:
         runner, _wt, _sc = self._runner()
         runner._ledger.decisions = [('m0', 'ULIDs'), ('m1', 'diff in the DB')]
-        payload = runner._state_payload()
+        payload = runner._checkpoint.payload()
         self.assertEqual(
             payload['decisions'],
             [
@@ -12962,16 +12962,16 @@ class TestCrossModuleContext(_Base):
         )
         resumed, wt2, _sc2 = self._runner(resume=True)
         wt2.state_to_load = payload
-        resumed._load_state()
+        resumed._checkpoint.restore()
         self.assertEqual(resumed._ledger.decisions, runner._ledger.decisions)
 
     def test_a_state_without_decisions_resumes_clean(self) -> None:
         # State written by an older build carries no ledger.
         runner, wt, _sc = self._runner(resume=True)
-        payload = runner._state_payload()
+        payload = runner._checkpoint.payload()
         payload.pop('decisions')
         wt.state_to_load = payload
-        runner._load_state()
+        runner._checkpoint.restore()
         self.assertEqual(runner._ledger.decisions, [])
 
 
@@ -13762,7 +13762,7 @@ class TestAVmThatNeverStartedIsRetriedApart(_Base):
 
     def test_the_retry_says_the_vm_never_started(self) -> None:
         sc = self._sc('review-sec', 'unavailable')
-        with mock.patch('sbx_omnigent.runner.run.click.echo') as echo:
+        with mock.patch('click.echo') as echo:
             self._run(_LINEAR, {}, sc=sc)
         said = ' '.join(str(c.args[0]) for c in echo.call_args_list)
         self.assertIn('never started', said)
