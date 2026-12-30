@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import click
 from click.testing import CliRunner, Result
 
 from sbx_omnigent.runner import cli
@@ -31,6 +32,8 @@ class _Starting(unittest.TestCase):
         self.image: object = None
         self.verify: object = None
         self.skip_agy = True
+        #: Side effects for named fakes, by the name each replaces.
+        self.effects: dict[str, mock.Mock] = {}
 
     def start(self, *args: str, env: dict[str, str] | None = None) -> Result:
         loaded = mock.Mock(name='config')
@@ -54,7 +57,10 @@ class _Starting(unittest.TestCase):
             'ensure_agy_harvester': mock.Mock(return_value=None),
             'require_served_agy': mock.Mock(),
             'require_served_codex': mock.Mock(),
+            'notify_ready': mock.Mock(return_value=False),
         }
+        for name, effect in self.effects.items():
+            replaced[name].side_effect = effect.side_effect
         with contextlib.ExitStack() as stack:
             self.patched = {
                 name: stack.enter_context(mock.patch.object(cli, name, new))
@@ -198,6 +204,56 @@ class TestCodex(_Starting):
         self.patched['preflight_codex_auth'].assert_called_once()
         self.patched['preflight_codex_login'].assert_called_once()
         self.patched['require_served_codex'].assert_not_called()
+
+
+class TestTellingSystemd(_Starting):
+    """
+    systemd hears the run has started only after its credential checks,
+    so an agent's ``systemctl start`` fails on a dead one; the egress
+    check and the image build, which can take minutes, come after.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.skip_agy = False
+        self.events: list[str] = []
+        for name, step in (
+            ('require_served_codex', 'codex'),
+            ('require_served_agy', 'agy'),
+            ('notify_ready', 'ready'),
+            ('preflight_egress', 'egress'),
+            ('ensure_pipeline_image', 'image'),
+            ('ensure_agy_harvester', 'harvester'),
+        ):
+            self.effects[name] = self._step(step)
+
+    def _step(self, step: str) -> mock.Mock:
+        returns = {'image': _TAG, 'ready': False}.get(step)
+        return mock.Mock(
+            side_effect=lambda *a, **k: self.events.append(step) or returns
+        )
+
+    def test_after_the_credentials_before_the_slow_steps(self) -> None:
+        result = self.start('--sbx-service', '/run/sbx.sock')
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(
+            self.events, ['codex', 'agy', 'ready', 'egress', 'image']
+        )
+
+    def test_a_runner_with_its_own_sbx_tells_it_before_egress(self) -> None:
+        result = self.start(env={'OMNI_SBX_SERVICE': ''})
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertLess(
+            self.events.index('ready'), self.events.index('egress')
+        )
+
+    def test_a_refused_credential_tells_systemd_nothing(self) -> None:
+        self.effects['require_served_codex'] = mock.Mock(
+            side_effect=click.ClickException('expired')
+        )
+        result = self.start('--sbx-service', '/run/sbx.sock')
+        self.assertEqual(result.exit_code, 1)
+        self.assertNotIn('ready', self.events)
 
 
 if __name__ == '__main__':
