@@ -1029,7 +1029,7 @@ A run occupies the host **twice over**, and the estimate counts both terms:
 
 | Term | How many | Default each |
 | --- | --- | --- |
-| microVMs | one per node that is still re-drivable, plus one for the verification gate, plus the *largest single* review stage's reviewers. A reviewer is freed once its round votes; a reader, a judge, and any writer no gate can loop back to are freed when their stage completes. Under `--keep` nothing is freed and they all sum | 3.5 GB |
+| microVMs | one per node that is still re-drivable, plus one for the verification gate, plus the *busiest single* stage: its reviewers, reader, judge, check or final writer. A reviewer is freed once its round votes; a reader, a judge, and any writer no gate can loop back to are freed when their stage completes. The nodes of a `parallel:` block run at once, so they count together as one stage. Under `--keep` nothing is freed and they all sum | 3.5 GB |
 | host worktrees | one per **writer** — the only nodes that build into their clone. A reader's or judge's tree is ~100 KB (a node clone is local, so its objects are hardlinked), and so is a review round's source-only snapshot. | 4.0 GB |
 | headroom | for the host itself | 5 GB |
 
