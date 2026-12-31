@@ -18,7 +18,8 @@ import click
 
 from sbx_omnigent import orphans
 from sbx_omnigent.pipeline.model import PipelineConfig, _iter_stages
-from sbx_omnigent.runner.stage_kinds import stage_kind, writer_is_terminal
+from sbx_omnigent.runner.preflight.vm_peak import max_concurrent_vms
+from sbx_omnigent.runner.stage_kinds import stage_kind
 from sbx_omnigent.sbx_access.host_facts import HostFacts
 from sbx_omnigent.vm_budget.disk import (
     DiskReservations,
@@ -29,66 +30,6 @@ from sbx_omnigent.vm_budget.record import BudgetError
 
 #: Bytes per GB, as ``disk:`` counts them.
 _GB = 1_000_000_000
-
-
-def max_concurrent_vms(
-    config: PipelineConfig, *, reclaim: bool = True
-) -> int:
-    """
-    How many microVMs one pass through the DAG stands up at once.
-
-    One VM per node, and one per reviewer agent in a review stage.
-    Campaign runs loop this same set per chunk and dispose each chunk's
-    VMs as it publishes (see
-    :meth:`~sbx_omnigent.runner.campaign.Campaign._release_sessions`),
-    so a pass is also the campaign's peak — unless ``--keep``
-    suppresses that reclaim, which :func:`preflight_disk` accounts
-    for.
-
-Only WRITERS now sum. Everything else is freed before the peak:
-
-    - A review stage's VMs go as soon as its votes are in, so two
-      review stages are never up together and only the LARGEST one
-      counts. ``parallel:`` does not change that — it means isolated
-      BRANCHES, not concurrent execution; :meth:`_exec_stage` walks a
-      group's children one at a time.
-    - A reader, a judge or a contract check is freed the moment its
-      stage completes (see
-      :meth:`PipelineRunner._release_completed_session`): none is ever
-      driven again, so holding one to publish was pure waste.
-    - A writer nothing can loop back to is freed the same way (see
-      :func:`writer_is_terminal`). Only writers a review gate or the
-      verification gate can re-drive keep their VMs to publish.
-
-    :param config: The parsed pipeline.
-    :param reclaim: Whether finished VMs are freed (false under
-        ``--keep``, where every node of every round accumulates).
-    :returns: The peak concurrent VM count.
-    """
-    total = 0
-    reviewers: list[int] = []
-    for stage in _iter_stages(config.stages):
-        if stage.parallel or not stage.run:
-            continue  # a parallel group's children are yielded too
-        kind = stage_kind(stage)
-        if kind == 'review':
-            if reclaim:
-                reviewers.append(len(stage.run))
-            else:
-                total += len(stage.run)
-        elif reclaim and (
-            kind in ('reader', 'judge', 'check', 'scan')
-            or (kind == 'writer' and writer_is_terminal(config, stage.id))
-        ):
-            continue  # freed at stage completion, never re-driven
-        else:
-            total += 1
-    total += max(reviewers, default=0)
-    if config.verify is not None:
-        # The pre-publish gate stands up one more sandbox, alongside the
-        # chunk's nodes (they are disposed at publish, which is AFTER).
-        total += 1
-    return total
 
 
 def writer_worktrees(config: PipelineConfig) -> int:

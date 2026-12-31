@@ -66,7 +66,6 @@ from sbx_omnigent.runner.parsing.plans import (
     plan_shape_failures,
 )
 from sbx_omnigent.runner.preflight.disk import (
-    max_concurrent_vms,
     preflight_disk,
     writer_worktrees,
 )
@@ -79,6 +78,7 @@ from sbx_omnigent.runner.preflight.harnesses import (
     preflight_agy,
     preflight_codex_login,
 )
+from sbx_omnigent.runner.preflight.vm_peak import max_concurrent_vms
 from sbx_omnigent.runner.prompts import writer as W
 from sbx_omnigent.runner.prompts.checks import (
     _CHECK_FINISH,
@@ -4167,9 +4167,9 @@ class TestWriterIsTerminal(_Base):
         # time one changed without the other it demanded 14 GB that no
         # longer got used.
         cfg = self._cfg(_TDD_JUDGE)
-        # Freed: writers impl-a/impl-b/refactor (all re-drivable) plus
-        # the largest single review stage. `tests` is terminal and the
-        # judge is a reader-shaped node, so neither is part of a peak.
+        # Held: writers impl-a/impl-b/refactor (all re-drivable), plus
+        # the busiest single stage. `tests` is terminal and the judge
+        # and each review are one VM, each up only in its own stage.
         self.assertEqual(max_concurrent_vms(cfg), 4)
         # --keep frees nothing: 4 writers + judge + 3 reviewers.
         self.assertEqual(max_concurrent_vms(cfg, reclaim=False), 8)
@@ -10708,111 +10708,6 @@ class TestPreflightIsResumeAware(_Base):
 
 class TestDiskPreflight(_Base):
     """A host that fills mid-run corrupts its guests: refuse first."""
-
-    def test_only_writers_and_one_review_stage_sum(self) -> None:
-        # _LINEAR is plan(reader) + build(writer) + review(sec). The
-        # reader is freed the moment its stage completes and is never
-        # driven again, so it is not part of any peak: build + sec = 2.
-        self.assertEqual(max_concurrent_vms(self._cfg(_LINEAR)), 2)
-
-    def test_keep_counts_the_reader_too(self) -> None:
-        # --keep frees nothing, so everything accumulates.
-        self.assertEqual(
-            max_concurrent_vms(self._cfg(_LINEAR), reclaim=False), 3
-        )
-
-    def test_a_finished_judge_is_not_part_of_the_peak(self) -> None:
-        # It has already picked; nothing re-drives a judge. Holding it
-        # to publish is what put 6 GB out of reach of a refactor build
-        # on a live 17 GB host.
-        cfg = self._cfg(_COMPETE)          # impl-a + impl-b + pick
-        self.assertEqual(max_concurrent_vms(cfg), 2)
-        self.assertEqual(max_concurrent_vms(cfg, reclaim=False), 3)
-
-    def test_counts_each_reviewer_in_a_consensus_gate(self) -> None:
-        # A review stage runs one session PER reviewer agent, so a
-        # two-reviewer gate costs two VMs, not one. Here: build +
-        # (sec, bugs) = 3.
-        cfg = self._cfg(
-            'name: gate\nrepo: ./p\npublish: none\ntask: |\n  go\n'
-            'agents:\n'
-            '  build: {template: coder, model: claude-sonnet-5}\n'
-            '  sec: {template: security-reviewer, model: claude-sonnet-5}\n'
-            '  bugs: {template: bug-reviewer, model: claude-sonnet-5}\n'
-            'stages:\n'
-            '  - {id: build, run: build, write: true}\n'
-            '  - id: rev\n'
-            '    run: [sec, bugs]\n'
-            '    needs: [build]\n'
-            '    gate: consensus\n'
-            '    on_block: build\n'
-        )
-        self.assertEqual(max_concurrent_vms(cfg), 3)
-
-    def _three_gates(self) -> str:
-        # The shape the live cadre uses: two isolated writers,
-        # each with its own consensus gate, plus one on the refactor.
-        return (
-            'name: cadre\nrepo: ./p\npublish: none\ntask: |\n  go\n'
-            'agents:\n'
-            '  a: {template: coder, model: claude-sonnet-5}\n'
-            '  b: {template: coder, model: claude-sonnet-5}\n'
-            '  ref: {template: refactoring, model: claude-sonnet-5}\n'
-            '  sec: {template: security-reviewer, model: claude-sonnet-5}\n'
-            '  bugs: {template: bug-reviewer, model: claude-sonnet-5}\n'
-            'stages:\n'
-            '  - id: impl\n'
-            '    parallel:\n'
-            '      - {id: a, run: a, write: true}\n'
-            '      - {id: b, run: b, write: true}\n'
-            '  - id: rev-a\n    run: [sec, bugs]\n    needs: [a]\n'
-            '    gate: consensus\n    on_block: a\n'
-            '  - id: rev-b\n    run: [sec, bugs]\n    needs: [b]\n'
-            '    gate: consensus\n    on_block: b\n'
-            '  - {id: ref, run: ref, write: true, from: a, needs: [rev-a]}\n'
-            '  - id: rev-r\n    run: [sec, bugs]\n    needs: [ref]\n'
-            '    gate: consensus\n    on_block: ref\n'
-        )
-
-    def test_only_the_largest_review_stage_counts(self) -> None:
-        # Reviewers are freed as soon as their votes are in, so the
-        # three gates here are never up together: 3 writers + 2
-        # reviewers, not 3 + 6. Summing them demanded 14 GB of disk
-        # that no longer gets used, which refused runs that fit.
-        cfg = self._cfg(self._three_gates())
-        self.assertEqual(max_concurrent_vms(cfg), 5)
-
-    def test_keep_sums_every_gate_because_nothing_is_freed(self) -> None:
-        cfg = self._cfg(self._three_gates())
-        self.assertEqual(max_concurrent_vms(cfg, reclaim=False), 9)
-
-    def test_a_parallel_group_of_gates_is_still_sequential(self) -> None:
-        # `parallel:` means isolated BRANCHES, not concurrent
-        # execution — exec_stage walks a group one child at a time —
-        # so grouping gates does not raise the peak.
-        cfg = self._cfg(
-            'name: pg\nrepo: ./p\npublish: none\ntask: |\n  go\n'
-            'agents:\n'
-            '  a: {template: coder, model: claude-sonnet-5}\n'
-            '  sec: {template: security-reviewer, model: claude-sonnet-5}\n'
-            '  bugs: {template: bug-reviewer, model: claude-sonnet-5}\n'
-            'stages:\n'
-            '  - {id: a, run: a, write: true}\n'
-            '  - id: gates\n'
-            '    parallel:\n'
-            '      - id: g1\n        run: [sec, bugs]\n'
-            '        needs: [a]\n        gate: consensus\n'
-            '        on_block: a\n'
-            '      - id: g2\n        run: [sec, bugs]\n'
-            '        needs: [a]\n        gate: consensus\n'
-            '        on_block: a\n'
-        )
-        self.assertEqual(max_concurrent_vms(cfg), 3)  # a + 2, not a + 4
-
-    def test_counts_both_writers_in_a_parallel_group(self) -> None:
-        # A parallel group is counted by its CHILDREN, never twice —
-        # here impl-a + impl-b (the judge is freed when it finishes).
-        self.assertEqual(max_concurrent_vms(self._cfg(_COMPETE)), 2)
 
     def test_ample_disk_passes(self) -> None:
         preflight_disk(self._cfg(_LINEAR), usage=_Usage(500_000_000_000))
